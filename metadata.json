@@ -1,0 +1,6 @@
+{
+  "name": "ThermGrid Biophysical Heat Telemetry",
+  "description": "Stateless biophysical heat-balance telemetry and route simulation using Liljegren WBGT, 2D apparent-wind vectors, Copernicus DEM, and Open-Meteo ERA5 radiation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

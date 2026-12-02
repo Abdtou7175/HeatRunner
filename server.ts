@@ -1,0 +1,661 @@
+import "dotenv/config";
+import express from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  DisciplineMode,
+  HourlyWeatherPoint,
+  RouteSegment,
+} from "./src/types/telemetry.ts";
+import { enrichRouteContext, syntheticDiurnalWeather } from "./src/server/externalApis.ts";
+import {
+  calibrateCardiacDrift,
+  computeFeasibilityMatrix,
+  runReferenceBenchmarks,
+  runSegmentPhysics,
+} from "./src/server/physics.ts";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PORT = 3000;
+
+function linearInterp(x: number, xs: number[], ys: number[]): number {
+  if (x <= xs[0]) return ys[0];
+  if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  const i = Math.floor(x);
+  const frac = x - i;
+  const y0 = ys[i] ?? ys[0];
+  const y1 = ys[i + 1] ?? y0;
+  return y0 + frac * (y1 - y0);
+}
+
+function circularInterpDeg(x: number, xs: number[], degs: number[]): number {
+  if (x <= xs[0]) return ((degs[0] % 360) + 360) % 360;
+  if (x >= xs[xs.length - 1]) return ((degs[degs.length - 1] % 360) + 360) % 360;
+  const i = Math.floor(x);
+  const frac = x - i;
+  const a0 = ((degs[i] ?? degs[0]) * Math.PI) / 180;
+  const a1 = ((degs[i + 1] ?? degs[i] ?? degs[0]) * Math.PI) / 180;
+  const sx = Math.sin(a0) * (1 - frac) + Math.sin(a1) * frac;
+  const cx = Math.cos(a0) * (1 - frac) + Math.cos(a1) * frac;
+  return ((Math.atan2(sx, cx) * 180) / Math.PI + 360) % 360;
+}
+
+function buildDemoRoute(): RouteSegment[] {
+  const n = 248;
+  const centerLat = 23.614;
+  const centerLon = 58.472;
+  const rx = 0.022;
+  const ry = 0.015;
+  const segs: RouteSegment[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const t0 = (2 * Math.PI * i) / n;
+    const t1 = (2 * Math.PI * (i + 1)) / n;
+    const lat0 = centerLat + ry * Math.sin(t0);
+    const lon0 = centerLon + rx * Math.cos(t0);
+    const lat1 = centerLat + ry * Math.sin(t1);
+    const lon1 = centerLon + rx * Math.cos(t1);
+
+    const dlat = ((lat1 - lat0) * Math.PI) / 180;
+    const dlon = (((lon1 - lon0) * Math.PI) / 180) * Math.cos((lat0 * Math.PI) / 180);
+    const br = ((Math.atan2(dlon, dlat) * 180) / Math.PI + 360) % 360;
+
+    const ele = 8.0 + 22.0 * Math.max(0.0, Math.sin(2.0 * t0));
+    const eleNext = 8.0 + 22.0 * Math.max(0.0, Math.sin(2.0 * t1));
+    const grade = (eleNext - ele) / 50.0;
+
+    let surf = "asphalt";
+    let alb = 0.12;
+    const frac = i / n;
+    if (frac > 0.35 && frac < 0.55) {
+      surf = "concrete";
+      alb = 0.25;
+    } else if (frac > 0.7 && frac < 0.85) {
+      surf = "park_path";
+      alb = 0.22;
+    }
+
+    const hr = 148.0 + 18.0 * frac + 6.0 * Math.max(0.0, grade * 10.0);
+    const cadence = 176.0 - 4.0 * Math.max(0.0, grade * 10.0) - 3.5 * frac + 1.5 * Math.sin(t0 * 2);
+    segs.push({
+      lat: Number(lat0.toFixed(6)),
+      lon: Number(lon0.toFixed(6)),
+      ele: Number(ele.toFixed(2)),
+      bearing: Number(br.toFixed(2)),
+      grade: Number(grade.toFixed(4)),
+      dist_m: 50.0,
+      hr: Number(hr.toFixed(1)),
+      cadence: Number(cadence.toFixed(1)),
+      velocity_ms: Number((3.75 - 0.35 * Math.max(0.0, grade * 10.0) - 0.15 * frac).toFixed(2)),
+      albedo: alb,
+      surface: surf,
+    });
+  }
+  return segs;
+}
+
+function validateSegments(raw: unknown): RouteSegment[] | null {
+  if (!Array.isArray(raw) || raw.length < 2 || raw.length > 5000) return null;
+  const out: RouteSegment[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return null;
+    const s = item as Record<string, unknown>;
+    const lat = Number(s.lat);
+    const lon = Number(s.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+      return null;
+    }
+    out.push({
+      lat,
+      lon,
+      ele: Number.isFinite(Number(s.ele)) ? Number(s.ele) : 10.0,
+      bearing: Number.isFinite(Number(s.bearing)) ? Number(s.bearing) : 0.0,
+      grade: Number.isFinite(Number(s.grade)) ? Math.max(-0.45, Math.min(0.45, Number(s.grade))) : 0.0,
+      dist_m: Number.isFinite(Number(s.dist_m)) && Number(s.dist_m) > 0 ? Number(s.dist_m) : 50.0,
+      hr: s.hr != null && Number.isFinite(Number(s.hr)) ? Number(s.hr) : null,
+      cadence:
+        s.cadence != null && Number.isFinite(Number(s.cadence)) && Number(s.cadence) > 0
+          ? Math.max(20, Math.min(260, Number(s.cadence)))
+          : null,
+      velocity_ms: s.velocity_ms != null && Number.isFinite(Number(s.velocity_ms)) ? Number(s.velocity_ms) : null,
+      albedo: Number.isFinite(Number(s.albedo)) ? Math.max(0.05, Math.min(0.85, Number(s.albedo))) : 0.16,
+      surface: typeof s.surface === "string" ? s.surface.slice(0, 40) : "asphalt",
+    });
+  }
+  return out;
+}
+
+function getAppBaseUrl(): string {
+  const raw = process.env.APP_URL || `http://localhost:${PORT}`;
+  return raw.replace(/\/+$/, "");
+}
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: "8mb" }));
+
+  // ---------------------------------------------------------------------------
+  // BIOPHYSICAL TELEMETRY API ROUTES
+  // ---------------------------------------------------------------------------
+  app.get("/api/demo-route", (_req, res) => {
+    res.json({
+      name: "Coastal Urban Loop (12.4 km)",
+      segments: buildDemoRoute(),
+    });
+  });
+
+  app.post("/api/enrich", async (req, res) => {
+    try {
+      const segments = validateSegments(req.body?.segments);
+      if (!segments) {
+        res.status(400).json({ error: "Invalid route segments payload (expected 2–5000 valid points)." });
+        return;
+      }
+      const dateRaw = typeof req.body?.date_iso === "string" ? req.body.date_iso : "";
+      const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw)
+        ? dateRaw
+        : new Date().toISOString().slice(0, 10);
+      const useMetar = Boolean(req.body?.use_metar);
+      const tzName = typeof req.body?.tz_name === "string" ? req.body.tz_name.slice(0, 64) : "auto";
+      const tzOffsetMin = Number.isFinite(Number(req.body?.tz_offset_min))
+        ? Math.max(-720, Math.min(840, Number(req.body.tz_offset_min)))
+        : 0;
+
+      const enriched = await enrichRouteContext(segments, dateIso, useMetar, tzName, tzOffsetMin);
+      res.json(enriched);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Enrichment failure" });
+    }
+  });
+
+  app.post("/api/simulate", (req, res) => {
+    try {
+      const segments = validateSegments(req.body?.segments);
+      if (!segments) {
+        res.status(400).json({ error: "Invalid route segments payload." });
+        return;
+      }
+      const mode: DisciplineMode = req.body?.mode === "cycling" ? "cycling" : "running";
+      const startHour = Number.isFinite(Number(req.body?.start_hour))
+        ? Math.max(0, Math.min(23.5, Number(req.body.start_hour)))
+        : 9.5;
+      const targetSpeedMs = Number.isFinite(Number(req.body?.target_speed_ms))
+        ? Math.max(0.8, Math.min(18.0, Number(req.body.target_speed_ms)))
+        : 3.77;
+      const wantDynamicPace = Boolean(req.body?.use_dynamic_pace);
+      const massKg = Number.isFinite(Number(req.body?.mass_kg))
+        ? Math.max(40, Math.min(140, Number(req.body.mass_kg)))
+        : 70.0;
+      const tzOffsetMin = Number.isFinite(Number(req.body?.tz_offset_min))
+        ? Math.max(-720, Math.min(840, Number(req.body.tz_offset_min)))
+        : 0;
+
+      const dateRaw = typeof req.body?.date_iso === "string" ? req.body.date_iso : "";
+      const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(dateRaw)
+        ? dateRaw
+        : new Date().toISOString().slice(0, 10);
+      // Convert user's local midnight (dateIso 00:00) into exact UTC unix seconds for solar zenith
+      const dateBaseTs = Date.parse(`${dateIso}T00:00:00Z`) / 1000 - tzOffsetMin * 60;
+
+      const hourlyRaw = req.body?.hourly_weather as HourlyWeatherPoint[] | undefined;
+      const hourly =
+        Array.isArray(hourlyRaw) && hourlyRaw.length >= 24
+          ? hourlyRaw
+          : syntheticDiurnalWeather(segments[0].lat);
+
+      const n = segments.length;
+      const hIdx = hourly.map((_, idx) => idx);
+      const taArr = hourly.map((h) => Number(h.ta_c));
+      const tdArr = hourly.map((h) => Number(h.td_c));
+      const pArr = hourly.map((h) => Number(h.p_mb));
+      const wsArr = hourly.map((h) => Number(h.wind_speed_10m));
+      const wdArr = hourly.map((h) => Number(h.wind_dir_10m));
+      const dniArr = hourly.map((h) => Number(h.dni));
+      const dhiArr = hourly.map((h) => Number(h.dhi));
+
+      // Compute recorded baseline speed so dynamic per-segment pace has a strict failsafe
+      let recSpeedSum = 0;
+      let recSpeedCount = 0;
+      for (let i = 0; i < n; i++) {
+        const v = segments[i].velocity_ms;
+        if (v != null && Number.isFinite(v) && v >= 0.8 && v <= 18.0) {
+          recSpeedSum += v;
+          recSpeedCount++;
+        }
+      }
+      const dynamicPaceActive =
+        wantDynamicPace && recSpeedCount >= Math.max(2, Math.floor(n * 0.5));
+      const meanRecordedMs = dynamicPaceActive ? recSpeedSum / recSpeedCount : targetSpeedMs;
+      const paceScaleFactor = dynamicPaceActive && meanRecordedMs > 0 ? targetSpeedMs / meanRecordedMs : 1.0;
+
+      const lat = new Float64Array(n);
+      const lon = new Float64Array(n);
+      const bearingDeg = new Float64Array(n);
+      const grade = new Float64Array(n);
+      const unixTs = new Float64Array(n);
+      const taC = new Float64Array(n);
+      const tdC = new Float64Array(n);
+      const pMb = new Float64Array(n);
+      const windSpeed10m = new Float64Array(n);
+      const windFromDeg = new Float64Array(n);
+      const dniWm2 = new Float64Array(n);
+      const diffuseWm2 = new Float64Array(n);
+      const albedo = new Float64Array(n);
+      const vMove = new Float64Array(n);
+
+      let elapsedS = 0;
+      for (let i = 0; i < n; i++) {
+        const s = segments[i];
+        const segBaseVel =
+          dynamicPaceActive && s.velocity_ms != null && s.velocity_ms >= 0.8 && s.velocity_ms <= 18.0
+            ? s.velocity_ms
+            : meanRecordedMs;
+        const vSeg = dynamicPaceActive
+          ? Math.max(0.8, Math.min(18.0, segBaseVel * paceScaleFactor))
+          : targetSpeedMs;
+
+        elapsedS += s.dist_m / vSeg;
+        const ts = dateBaseTs + startHour * 3600 + elapsedS;
+        const hrFloat = Math.max(0, Math.min(23.999, (ts - dateBaseTs) / 3600));
+
+        lat[i] = s.lat;
+        lon[i] = s.lon;
+        bearingDeg[i] = s.bearing;
+        grade[i] = s.grade;
+        unixTs[i] = ts;
+        taC[i] = linearInterp(hrFloat, hIdx, taArr);
+        tdC[i] = linearInterp(hrFloat, hIdx, tdArr);
+        pMb[i] = linearInterp(hrFloat, hIdx, pArr);
+        windSpeed10m[i] = linearInterp(hrFloat, hIdx, wsArr);
+        windFromDeg[i] = circularInterpDeg(hrFloat, hIdx, wdArr);
+        dniWm2[i] = linearInterp(hrFloat, hIdx, dniArr);
+        diffuseWm2[i] = linearInterp(hrFloat, hIdx, dhiArr);
+        albedo[i] = s.albedo;
+        vMove[i] = vSeg;
+      }
+
+      const sim = runSegmentPhysics(
+        {
+          lat,
+          lon,
+          bearingDeg,
+          grade,
+          unixTs,
+          taC,
+          tdC,
+          pMb,
+          windSpeed10m,
+          windFromDeg,
+          dniWm2,
+          diffuseWm2,
+          albedo,
+          vMove,
+        },
+        mode,
+        massKg
+      );
+
+      const matrix = computeFeasibilityMatrix(
+        segments,
+        hourly,
+        dateBaseTs,
+        mode,
+        massKg,
+        dynamicPaceActive
+      );
+
+      let taMin = Infinity;
+      let taMax = -Infinity;
+      let sumTa = 0;
+      let sumTd = 0;
+      let sumRh = 0;
+      let sumVpd = 0;
+      let sumPres = 0;
+      let sumWind10m = 0;
+      let sumWindSin = 0;
+      let sumWindCos = 0;
+      let sumVapp = 0;
+      let minVapp = Infinity;
+      let sumDni = 0;
+      let sumDhi = 0;
+      let sumAlb = 0;
+      let eleMin = Infinity;
+      let eleMax = -Infinity;
+      let eleGain = 0;
+      let sumTnw = 0;
+      let sumTg = 0;
+      let peakWbgt = -Infinity;
+      let sumWbgt = 0;
+      let sumHProd = 0;
+      let sumRPlusC = 0;
+      let sumPAero = 0;
+      let sumEMax = 0;
+      let sumS = 0;
+      let sumSweat = 0;
+      let sumDrift = 0;
+      let sumSolarZ = 0;
+      let sumGhi = 0;
+      let sumSpeed = 0;
+      let sumHr = 0;
+      let countHr = 0;
+      let maxHr = -Infinity;
+      let sumCad = 0;
+      let countCad = 0;
+      let maxCad = -Infinity;
+      let deadzoneCount = 0;
+
+      const segmentOutputs = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const ta = taC[i];
+        const td = tdC[i];
+        const rh = sim.rhPct[i];
+        const vpd = sim.vpdKpa[i];
+        const ws10 = windSpeed10m[i];
+        const wd10 = windFromDeg[i];
+        const va = sim.vAppMs[i];
+        const dni = dniWm2[i];
+        const dhi = diffuseWm2[i];
+        const alb = albedo[i];
+        const ele = segments[i].ele;
+        const w = sim.wbgtEff[i];
+        const vSeg = vMove[i];
+        const segHr = segments[i].hr;
+        const segCad = segments[i].cadence ?? null;
+
+        if (ta < taMin) taMin = ta;
+        if (ta > taMax) taMax = ta;
+        sumTa += ta;
+        sumTd += td;
+        sumRh += rh;
+        sumVpd += vpd;
+        sumPres += pMb[i];
+        sumWind10m += ws10;
+        const wdRad = (wd10 * Math.PI) / 180;
+        sumWindSin += Math.sin(wdRad);
+        sumWindCos += Math.cos(wdRad);
+        sumVapp += va;
+        if (va < minVapp) minVapp = va;
+        sumDni += dni;
+        sumDhi += dhi;
+        sumAlb += alb;
+        sumSpeed += vSeg;
+        if (segHr != null && Number.isFinite(segHr) && segHr > 25) {
+          sumHr += segHr;
+          countHr++;
+          if (segHr > maxHr) maxHr = segHr;
+        }
+        if (segCad != null && Number.isFinite(segCad) && segCad > 20) {
+          sumCad += segCad;
+          countCad++;
+          if (segCad > maxCad) maxCad = segCad;
+        }
+        if (ele < eleMin) eleMin = ele;
+        if (ele > eleMax) eleMax = ele;
+        if (i > 0 && ele > segments[i - 1].ele) {
+          eleGain += ele - segments[i - 1].ele;
+        }
+        sumTnw += sim.tnwC[i];
+        sumTg += sim.tgC[i];
+        if (w > peakWbgt) peakWbgt = w;
+        sumWbgt += w;
+        sumHProd += sim.hProdW[i];
+        sumRPlusC += sim.rPlusCW[i];
+        sumPAero += sim.pAeroW[i];
+        sumEMax += sim.eMaxW[i];
+        sumS += sim.sNetW[i];
+        sumSweat += sim.sweatLHr[i];
+        sumDrift += sim.coreDriftCHr[i];
+        sumSolarZ += sim.solarZenithDeg[i];
+        sumGhi += sim.ghiWm2[i];
+        if (sim.deadzone[i] === 1) deadzoneCount++;
+
+        segmentOutputs[i] = {
+          idx: i,
+          lat: segments[i].lat,
+          lon: segments[i].lon,
+          ele: segments[i].ele,
+          bearing: segments[i].bearing,
+          surface: segments[i].surface,
+          ta_c: Number(ta.toFixed(1)),
+          td_c: Number(td.toFixed(1)),
+          rh_pct: Number(rh.toFixed(1)),
+          vpd_kpa: Number(vpd.toFixed(2)),
+          wind_10m_ms: Number(ws10.toFixed(1)),
+          wind_from_deg: Math.round(wd10),
+          dni_wm2: Math.round(dni),
+          albedo: Number(alb.toFixed(2)),
+          wbgt_eff: Number(w.toFixed(2)),
+          tnw_c: Number(sim.tnwC[i].toFixed(2)),
+          tg_c: Number(sim.tgC[i].toFixed(2)),
+          v_app_ms: Number(va.toFixed(2)),
+          p_aero_w: Number(sim.pAeroW[i].toFixed(1)),
+          h_prod_w: Number(sim.hProdW[i].toFixed(0)),
+          r_plus_c_w: Number(sim.rPlusCW[i].toFixed(0)),
+          e_max_w: Number(sim.eMaxW[i].toFixed(0)),
+          s_net_w: Number(sim.sNetW[i].toFixed(1)),
+          sweat_l_hr: Number(sim.sweatLHr[i].toFixed(2)),
+          core_drift_c_hr: Number(sim.coreDriftCHr[i].toFixed(2)),
+          deadzone: sim.deadzone[i] === 1,
+          v_seg_ms: Number(vSeg.toFixed(2)),
+          hr: segHr != null ? Number(segHr.toFixed(1)) : null,
+          cadence: segCad != null ? Number(segCad.toFixed(1)) : null,
+        };
+      }
+
+      const meanWindDeg = ((Math.atan2(sumWindSin, sumWindCos) * 180) / Math.PI + 360) % 360;
+      const estDurationHr = elapsedS / 3600;
+      const meanSweat = sumSweat / n;
+
+      res.json({
+        solver_latency_ms: sim.latencyMs,
+        matrix_latency_ms: matrix.matrix_latency_ms,
+        summary: {
+          ta_min_c: Number(taMin.toFixed(1)),
+          ta_mean_c: Number((sumTa / n).toFixed(1)),
+          ta_max_c: Number(taMax.toFixed(1)),
+          td_mean_c: Number((sumTd / n).toFixed(1)),
+          rh_mean_pct: Number((sumRh / n).toFixed(1)),
+          vpd_mean_kpa: Number((sumVpd / n).toFixed(2)),
+          pressure_mean_mb: Number((sumPres / n).toFixed(1)),
+          wind_10m_mean_ms: Number((sumWind10m / n).toFixed(1)),
+          wind_from_mean_deg: Math.round(meanWindDeg),
+          v_app_mean_ms: Number((sumVapp / n).toFixed(2)),
+          v_app_min_ms: Number(minVapp.toFixed(2)),
+          dni_mean_wm2: Math.round(sumDni / n),
+          dhi_mean_wm2: Math.round(sumDhi / n),
+          mean_albedo: Number((sumAlb / n).toFixed(2)),
+          ele_min_m: Number(eleMin.toFixed(0)),
+          ele_max_m: Number(eleMax.toFixed(0)),
+          ele_gain_m: Math.round(eleGain),
+          mean_tnw_c: Number((sumTnw / n).toFixed(1)),
+          mean_tg_c: Number((sumTg / n).toFixed(1)),
+          peak_wbgt_c: Number(peakWbgt.toFixed(2)),
+          mean_wbgt_c: Number((sumWbgt / n).toFixed(2)),
+          mean_h_prod_w: Math.round(sumHProd / n),
+          mean_r_plus_c_w: Math.round(sumRPlusC / n),
+          mean_p_aero_w: Number((sumPAero / n).toFixed(1)),
+          mean_e_max_w: Math.round(sumEMax / n),
+          mean_s_net_w: Number((sumS / n).toFixed(1)),
+          mean_sweat_l_hr: Number(meanSweat.toFixed(2)),
+          total_fluid_loss_l: Number((meanSweat * estDurationHr).toFixed(2)),
+          est_duration_min: Math.round(estDurationHr * 60),
+          mean_core_drift_c_hr: Number((sumDrift / n).toFixed(2)),
+          deadzone_count: deadzoneCount,
+          mean_solar_zenith_deg: Number((sumSolarZ / n).toFixed(1)),
+          mean_ghi_wm2: Math.round(sumGhi / n),
+          dynamic_pace_active: dynamicPaceActive,
+          mean_speed_ms: Number((sumSpeed / n).toFixed(2)),
+          pace_scale_factor: Number(paceScaleFactor.toFixed(3)),
+          hr_mean_bpm: countHr > 0 ? Math.round(sumHr / countHr) : null,
+          hr_max_bpm: countHr > 0 ? Math.round(maxHr) : null,
+          cadence_mean: countCad > 0 ? Math.round(sumCad / countCad) : null,
+          cadence_max: countCad > 0 ? Math.round(maxCad) : null,
+        },
+        segments: segmentOutputs,
+        matrix,
+      });
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Simulation failure" });
+    }
+  });
+
+  app.post("/api/calibrate", (req, res) => {
+    try {
+      const segments = validateSegments(req.body?.segments);
+      const wbgtEff = req.body?.wbgt_eff;
+      const sNetW = req.body?.s_net_w;
+      if (!segments || !Array.isArray(wbgtEff) || !Array.isArray(sNetW)) {
+        res.status(400).json({ error: "Invalid calibration payload." });
+        return;
+      }
+      const result = calibrateCardiacDrift(
+        segments,
+        wbgtEff.map((v: unknown) => Number(v)),
+        sNetW.map((v: unknown) => Number(v))
+      );
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : "Calibration failure" });
+    }
+  });
+
+  app.get("/api/benchmarks", (_req, res) => {
+    res.json(runReferenceBenchmarks());
+  });
+
+  // ---------------------------------------------------------------------------
+  // STRAVA OAUTH V3 POPUP ROUTES (Iframe-compliant per oauth-integration skill)
+  // ---------------------------------------------------------------------------
+  app.get("/api/auth/strava/url", (_req, res) => {
+    const clientId = process.env.STRAVA_CLIENT_ID;
+    const redirectUri = `${getAppBaseUrl()}/auth/callback`;
+    if (!clientId) {
+      res.json({ configured: false, redirectUri, url: null });
+      return;
+    }
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      approval_prompt: "auto",
+      scope: "read,activity:read",
+    });
+    res.json({
+      configured: true,
+      redirectUri,
+      url: `https://www.strava.com/oauth/authorize?${params.toString()}`,
+    });
+  });
+
+  const stravaCallbackHandler = async (req: express.Request, res: express.Response) => {
+    const code = typeof req.query.code === "string" ? req.query.code : "";
+    const clientId = process.env.STRAVA_CLIENT_ID;
+    const clientSecret = process.env.STRAVA_CLIENT_SECRET;
+
+    if (!code || !clientId || !clientSecret) {
+      res.status(400).send("<p>Missing Strava OAuth code or server credentials.</p>");
+      return;
+    }
+
+    try {
+      const tokenRes = await fetch("https://www.strava.com/oauth/token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: clientId,
+          client_secret: clientSecret,
+          code,
+          grant_type: "authorization_code",
+        }),
+      });
+      if (!tokenRes.ok) {
+        res.status(400).send("<p>Strava token exchange failed.</p>");
+        return;
+      }
+      const tokenData = (await tokenRes.json()) as {
+        access_token?: string;
+        athlete?: { firstname?: string; lastname?: string };
+      };
+      const payload = JSON.stringify({
+        type: "STRAVA_OAUTH_SUCCESS",
+        accessToken: tokenData.access_token ?? "",
+        athleteName: [tokenData.athlete?.firstname, tokenData.athlete?.lastname]
+          .filter(Boolean)
+          .join(" "),
+      });
+      res.send(`<!doctype html>
+        <html>
+          <body>
+            <script>
+              if (window.opener) {
+                window.opener.postMessage(${payload}, '*');
+                window.close();
+              } else {
+                window.location.href = '/';
+              }
+            </script>
+            <p>Strava connected. This window should close automatically.</p>
+          </body>
+        </html>`);
+    } catch {
+      res.status(500).send("<p>Strava OAuth callback error.</p>");
+    }
+  };
+
+  app.get(["/auth/callback", "/auth/callback/"], stravaCallbackHandler);
+
+  app.get("/api/strava/activities", async (req, res) => {
+    const auth = req.headers.authorization;
+    if (!auth || !auth.startsWith("Bearer ")) {
+      res.status(401).json({ error: "Missing Strava Bearer token." });
+      return;
+    }
+    try {
+      const r = await fetch("https://www.strava.com/api/v3/athlete/activities?per_page=10", {
+        headers: { Authorization: auth },
+      });
+      if (!r.ok) {
+        res.status(r.status).json({ error: `Strava API returned ${r.status}` });
+        return;
+      }
+      const list = (await r.json()) as Array<Record<string, unknown>>;
+      res.json(
+        list.map((a) => ({
+          id: a.id,
+          name: a.name,
+          type: a.type,
+          distance_km: typeof a.distance === "number" ? Number((a.distance / 1000).toFixed(2)) : 0,
+          start_date: a.start_date_local,
+        }))
+      );
+    } catch {
+      res.status(502).json({ error: "Unable to query Strava activities." });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // VITE / STATIC SERVING
+  // ---------------------------------------------------------------------------
+  if (process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: "spa",
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, "dist");
+    app.use(express.static(distDir));
+    app.get("*", (_req, res) => {
+      res.sendFile(path.join(distDir, "index.html"));
+    });
+  }
+
+  runReferenceBenchmarks();
+
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`ThermGrid server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer();
