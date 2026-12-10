@@ -16,16 +16,32 @@ import type {
   RouteSegment,
   SimulateResponse,
 } from "./types/telemetry";
+import {
+  deleteSavedRoute,
+  listSavedRoutes,
+  makeRouteSlotId,
+  saveRouteSlot,
+  type SavedRouteSlot,
+} from "./utils/routeLibrary";
 import { formatHourClock, getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
 
 export default function App() {
   const [routeName, setRouteName] = useState("Loading Demo Route...");
   const [segments, setSegments] = useState<RouteSegment[]>([]);
   const [dateIso, setDateIso] = useState(() => getTodayLocalIso());
+  const [originalDateIso, setOriginalDateIso] = useState<string | null>(null);
   const [dateSource, setDateSource] = useState<"file" | "manual" | "demo">("demo");
   const tzInfo = getUserTimeZoneInfo(dateIso);
   const [startHour, setStartHour] = useState(9.5);
   const [targetSpeedMs, setTargetSpeedMs] = useState(1000 / 265); // 4:25 /km
+  const [massKg, setMassKg] = useState<number>(() => {
+    try {
+      const raw = Number(localStorage.getItem("thermgrid_mass_kg"));
+      return Number.isFinite(raw) && raw >= 40 && raw <= 140 ? Math.round(raw) : 70;
+    } catch {
+      return 70;
+    }
+  });
   const [useDynamicPace, setUseDynamicPace] = useState(true);
   const [mode, setMode] = useState<DisciplineMode>("running");
   const [useMetar, setUseMetar] = useState(false);
@@ -37,14 +53,37 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [modal, setModal] = useState<ModalState>({ type: "closed" });
 
+  // Browser-persisted GPX/Strava route slots (never stores OAuth tokens)
+  const [savedRoutes, setSavedRoutes] = useState<SavedRouteSlot[]>([]);
+  const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
+  const [saveFeedback, setSaveFeedback] = useState(false);
+
   // Strava access token stored strictly in React memory (never localStorage/cookies)
   const [stravaToken, setStravaToken] = useState<string | null>(null);
   const [stravaAthlete, setStravaAthlete] = useState<string | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const latestParamsRef = useRef({ useMetar, startHour, targetSpeedMs, mode, useDynamicPace });
-  latestParamsRef.current = { useMetar, startHour, targetSpeedMs, mode, useDynamicPace };
+  const latestParamsRef = useRef({
+    useMetar,
+    startHour,
+    targetSpeedMs,
+    massKg,
+    mode,
+    useDynamicPace,
+    dateIso,
+    dateSource,
+  });
+  latestParamsRef.current = {
+    useMetar,
+    startHour,
+    targetSpeedMs,
+    massKg,
+    mode,
+    useDynamicPace,
+    dateIso,
+    dateSource,
+  };
 
   const { hasRecordedPace, recordedMeanSpeedMs } = useMemo(() => {
     const valid = segments
@@ -64,7 +103,8 @@ export default function App() {
       hr: number,
       spd: number,
       disc: DisciplineMode,
-      dynamicPace: boolean = latestParamsRef.current.useDynamicPace
+      dynamicPace: boolean = latestParamsRef.current.useDynamicPace,
+      mass: number = latestParamsRef.current.massKg
     ) => {
       if (segs.length < 2) return;
       const tz = getUserTimeZoneInfo(dIso);
@@ -79,7 +119,7 @@ export default function App() {
           target_speed_ms: spd,
           use_dynamic_pace: dynamicPace,
           mode: disc,
-          mass_kg: 70.0,
+          mass_kg: mass,
           tz_offset_min: tz.offsetMinutes,
         }),
       });
@@ -101,7 +141,8 @@ export default function App() {
       hr: number,
       spd: number,
       disc: DisciplineMode,
-      dynamicPace: boolean = latestParamsRef.current.useDynamicPace
+      dynamicPace: boolean = latestParamsRef.current.useDynamicPace,
+      mass: number = latestParamsRef.current.massKg
     ) => {
       if (rawSegs.length < 2) return;
       setIsLoading(true);
@@ -141,7 +182,7 @@ export default function App() {
             setSegments(updatedSegs);
           }
         }
-        await runSimulation(updatedSegs, enriched, dIso, hr, spd, disc, dynamicPace);
+        await runSimulation(updatedSegs, enriched, dIso, hr, spd, disc, dynamicPace, mass);
       } catch (err) {
         setModal({
           type: "error",
@@ -153,6 +194,42 @@ export default function App() {
       }
     },
     [runSimulation]
+  );
+
+  const persistRouteSlot = useCallback(
+    async (
+      name: string,
+      segs: RouteSegment[],
+      dIso: string,
+      hr: number,
+      meanSpd: number,
+      sport: DisciplineMode,
+      origDateIso: string | null = null
+    ) => {
+      if (segs.length < 2) return;
+      const id = makeRouteSlotId(name, segs);
+      const cleanTitle = name.replace(/\s*\([^)]*km\)\s*$/i, "").trim() || "Saved Route";
+      const distanceKm = Number(((segs.length * 50) / 1000).toFixed(1));
+      const slot: SavedRouteSlot = {
+        id,
+        name: cleanTitle,
+        distanceKm,
+        segCount: segs.length,
+        sport,
+        savedAtIso: new Date().toISOString(),
+        dateIso: dIso,
+        originalDateIso: origDateIso,
+        startHour: hr,
+        meanSpeedMs: Number(meanSpd.toFixed(2)),
+        hasHr: segs.some((s) => s.hr != null && s.hr > 30),
+        hasCadence: segs.some((s) => s.cadence != null && s.cadence > 20),
+        segments: segs,
+      };
+      const updated = await saveRouteSlot(slot);
+      setSavedRoutes(updated);
+      setActiveSlotId(id);
+    },
+    []
   );
 
   const loadDemoRoute = useCallback(async () => {
@@ -169,8 +246,10 @@ export default function App() {
         : targetSpeedMs;
       setRouteName(data.name);
       setSegments(data.segments);
+      setActiveSlotId(null);
       setTargetSpeedMs(demoMeanSpd);
       setDateIso(todayIso);
+      setOriginalDateIso(null);
       setDateSource("demo");
       setCalibration(null);
       await enrichAndSimulate(
@@ -180,7 +259,8 @@ export default function App() {
         startHour,
         demoMeanSpd,
         mode,
-        useDynamicPace
+        useDynamicPace,
+        latestParamsRef.current.massKg
       );
     } catch (err) {
       setIsLoading(false);
@@ -235,9 +315,11 @@ export default function App() {
           ? msg.meanSpeedMs
           : p.targetSpeedMs;
 
+      const origDate = msg.hasRealTimestamp && msg.dateIso ? msg.dateIso : null;
       setRouteName(nextName);
       setSegments(msg.segments);
       setDateIso(nextDate);
+      setOriginalDateIso(origDate);
       setDateSource(msg.hasRealTimestamp ? "file" : "demo");
       setMode(nextMode);
       setTargetSpeedMs(nextSpeed);
@@ -245,6 +327,7 @@ export default function App() {
         setStartHour(nextHour);
       }
       setCalibration(null);
+      persistRouteSlot(nextName, msg.segments, nextDate, nextHour, nextSpeed, nextMode, origDate);
       enrichAndSimulate(
         msg.segments,
         nextDate,
@@ -252,10 +335,12 @@ export default function App() {
         nextHour,
         nextSpeed,
         nextMode,
-        p.useDynamicPace
+        p.useDynamicPace,
+        p.massKg
       );
     };
 
+    listSavedRoutes().then(setSavedRoutes);
     loadDemoRoute();
 
     return () => {
@@ -435,30 +520,66 @@ export default function App() {
     URL.revokeObjectURL(a.href);
   };
 
+  const handleSaveCurrentRoute = async () => {
+    if (segments.length < 2) return;
+    await persistRouteSlot(
+      routeName,
+      segments,
+      dateIso,
+      startHour,
+      targetSpeedMs,
+      mode,
+      originalDateIso
+    );
+    setSaveFeedback(true);
+    setTimeout(() => setSaveFeedback(false), 1600);
+  };
+
+  const handleLoadSavedSlot = (slot: SavedRouteSlot) => {
+    const p = latestParamsRef.current;
+    const slotOrigDate =
+      slot.originalDateIso !== undefined ? slot.originalDateIso : slot.dateIso || null;
+    const preserveCustomDate = p.dateSource === "manual";
+    const nextDate = preserveCustomDate ? p.dateIso : slot.dateIso || getTodayLocalIso();
+    const nextHour = preserveCustomDate ? p.startHour : slot.startHour;
+    setRouteName(`${slot.name} (${slot.distanceKm} km)`);
+    setSegments(slot.segments);
+    setActiveSlotId(slot.id);
+    setOriginalDateIso(slotOrigDate);
+    setMode(slot.sport);
+    setTargetSpeedMs(slot.meanSpeedMs);
+    if (!preserveCustomDate) {
+      setDateIso(nextDate);
+      setDateSource(slotOrigDate ? "file" : "demo");
+      setStartHour(nextHour);
+    }
+    setCalibration(null);
+    enrichAndSimulate(
+      slot.segments,
+      nextDate,
+      p.useMetar,
+      nextHour,
+      slot.meanSpeedMs,
+      slot.sport,
+      p.useDynamicPace,
+      p.massKg
+    );
+  };
+
+  const handleDeleteSavedSlot = async (id: string) => {
+    const updated = await deleteSavedRoute(id);
+    setSavedRoutes(updated);
+    if (activeSlotId === id) setActiveSlotId(null);
+  };
+
   return (
     <div className="min-h-screen bg-[var(--black-ink)] text-[var(--black-ink)]">
-      <TopBar routeName={routeName} onOpenBenchmarks={handleOpenBenchmarks} />
+      <TopBar />
 
       <main className="bento-grid-shell">
-        {/* HERO HEADLINE CELL */}
-        <section className="col-span-12 bg-[var(--orange-vivid)] px-5 py-5 flex flex-col justify-between">
-          <div className="flex flex-col gap-3">
-            <h1
-              className="font-display font-extrabold uppercase tracking-tighter leading-[0.9] text-[clamp(2rem,4.3vw,3.9rem)]"
-              style={{ textWrap: "balance" }}
-            >
-              First-Principles Thermal Route Telemetry.
-            </h1>
-            <p className="max-w-[68ch] text-sm font-semibold leading-relaxed">
-              Second-by-second biophysical heat strain modeling for running and cycling routes with
-              50-meter segments, gridded radiation, 2D apparent-wind vectors, and Liljegren WBGT physics.
-            </p>
-          </div>
-        </section>
-
-        {/* INGESTION & ACTION BUTTON BAR */}
+        {/* INGESTION & ACTION BUTTON BAR + SAVED ROUTE SLOTS */}
         <section
-          className="col-span-12 bg-[var(--grey-paper)] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3"
+          className="col-span-12 bg-[var(--grey-paper)] px-5 py-3.5 flex flex-col gap-3"
           aria-label="Activity ingestion and solver triggers"
         >
           <div className="flex flex-wrap gap-2 items-center">
@@ -472,7 +593,16 @@ export default function App() {
             <button
               type="button"
               onClick={() =>
-                runSimulation(segments, enrichData, dateIso, startHour, targetSpeedMs, mode, useDynamicPace)
+                runSimulation(
+                  segments,
+                  enrichData,
+                  dateIso,
+                  startHour,
+                  targetSpeedMs,
+                  mode,
+                  useDynamicPace,
+                  massKg
+                )
               }
               className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -501,12 +631,60 @@ export default function App() {
             </button>
             <button
               type="button"
+              disabled={segments.length < 2}
+              onClick={handleSaveCurrentRoute}
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {saveFeedback ? "Saved Slot ✓" : "Save Route"}
+            </button>
+            <button
+              type="button"
               onClick={handleCalibrate}
               className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
             >
               Calibrate Cardiac Drift
             </button>
           </div>
+
+          {savedRoutes.length > 0 && (
+            <div className="pt-2.5 border-t border-[var(--black-ink)]/25 flex flex-wrap items-center gap-2">
+              <span className="font-mono-tech text-[11px] font-bold uppercase text-[var(--grey-dark)] mr-1 whitespace-nowrap">
+                Saved Routes:
+              </span>
+              {savedRoutes.map((slot) => {
+                const isActive = activeSlotId === slot.id;
+                return (
+                  <div
+                    key={slot.id}
+                    className={`inline-flex items-stretch border border-[var(--black-ink)] font-mono-tech text-[11px] ${
+                      isActive
+                        ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                        : "bg-[var(--white)] text-[var(--black-ink)]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSavedSlot(slot)}
+                      className="px-2.5 py-1 font-bold uppercase hover:underline cursor-pointer whitespace-nowrap tabular-nums"
+                    >
+                      {slot.name} · {slot.distanceKm} km{slot.hasHr ? " · HR" : ""}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSavedSlot(slot.id)}
+                      aria-label={`Remove saved route ${slot.name}`}
+                      title="Remove saved route"
+                      className={`px-2 py-1 border-l border-[var(--black-ink)]/40 font-bold cursor-pointer hover:bg-[var(--orange-vivid)] hover:text-[var(--black-ink)] ${
+                        isActive ? "text-[var(--grey-paper)]" : "text-[var(--grey-mid)]"
+                      }`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* 3D THERMAL RIBBON VIEWPORT + WHAT-IF CONTROLS */}
@@ -514,10 +692,12 @@ export default function App() {
 
         <SimulationControls
           dateIso={dateIso}
+          originalDateIso={originalDateIso}
           dateSource={dateSource}
           tzLabel={tzInfo.shortName}
           startHour={startHour}
           targetSpeedMs={targetSpeedMs}
+          massKg={massKg}
           mode={mode}
           useMetar={useMetar}
           useDynamicPace={useDynamicPace}
@@ -526,7 +706,7 @@ export default function App() {
           simData={simData}
           onDateChange={(nextDate) => {
             setDateIso(nextDate);
-            setDateSource("manual");
+            setDateSource(originalDateIso && nextDate === originalDateIso ? "file" : "manual");
             enrichAndSimulate(
               segments,
               nextDate,
@@ -534,20 +714,84 @@ export default function App() {
               startHour,
               targetSpeedMs,
               mode,
-              useDynamicPace
+              useDynamicPace,
+              massKg
+            );
+          }}
+          onRestoreOriginalDate={() => {
+            if (!originalDateIso) return;
+            setDateIso(originalDateIso);
+            setDateSource("file");
+            enrichAndSimulate(
+              segments,
+              originalDateIso,
+              useMetar,
+              startHour,
+              targetSpeedMs,
+              mode,
+              useDynamicPace,
+              massKg
             );
           }}
           onStartHourChange={(hr) => setStartHour(hr)}
           onStartHourCommit={() =>
-            runSimulation(segments, enrichData, dateIso, startHour, targetSpeedMs, mode, useDynamicPace)
+            runSimulation(
+              segments,
+              enrichData,
+              dateIso,
+              startHour,
+              targetSpeedMs,
+              mode,
+              useDynamicPace,
+              massKg
+            )
           }
           onTargetSpeedChange={(spd) => setTargetSpeedMs(spd)}
           onTargetSpeedCommit={() =>
-            runSimulation(segments, enrichData, dateIso, startHour, targetSpeedMs, mode, useDynamicPace)
+            runSimulation(
+              segments,
+              enrichData,
+              dateIso,
+              startHour,
+              targetSpeedMs,
+              mode,
+              useDynamicPace,
+              massKg
+            )
+          }
+          onMassKgChange={(nextMass) => {
+            const clamped = Math.max(40, Math.min(140, Math.round(nextMass)));
+            setMassKg(clamped);
+            try {
+              localStorage.setItem("thermgrid_mass_kg", String(clamped));
+            } catch {
+              // Ignore storage quota errors
+            }
+          }}
+          onMassKgCommit={() =>
+            runSimulation(
+              segments,
+              enrichData,
+              dateIso,
+              startHour,
+              targetSpeedMs,
+              mode,
+              useDynamicPace,
+              massKg
+            )
           }
           onDynamicPaceChange={(enabled) => {
             setUseDynamicPace(enabled);
-            runSimulation(segments, enrichData, dateIso, startHour, targetSpeedMs, mode, enabled);
+            runSimulation(
+              segments,
+              enrichData,
+              dateIso,
+              startHour,
+              targetSpeedMs,
+              mode,
+              enabled,
+              massKg
+            );
           }}
           onMatchRecordedPace={() => {
             setTargetSpeedMs(recordedMeanSpeedMs);
@@ -558,14 +802,24 @@ export default function App() {
               startHour,
               recordedMeanSpeedMs,
               mode,
-              useDynamicPace
+              useDynamicPace,
+              massKg
             );
           }}
           onModeChange={(nextMode) => {
             const nextSpeed = nextMode === "running" ? 1000 / 265 : 32 / 3.6;
             setMode(nextMode);
             setTargetSpeedMs(nextSpeed);
-            runSimulation(segments, enrichData, dateIso, startHour, nextSpeed, nextMode, useDynamicPace);
+            runSimulation(
+              segments,
+              enrichData,
+              dateIso,
+              startHour,
+              nextSpeed,
+              nextMode,
+              useDynamicPace,
+              massKg
+            );
           }}
           onMetarChange={(nextMetar) => {
             setUseMetar(nextMetar);
@@ -576,11 +830,21 @@ export default function App() {
               startHour,
               targetSpeedMs,
               mode,
-              useDynamicPace
+              useDynamicPace,
+              massKg
             );
           }}
           onRecalculate={() =>
-            runSimulation(segments, enrichData, dateIso, startHour, targetSpeedMs, mode, useDynamicPace)
+            runSimulation(
+              segments,
+              enrichData,
+              dateIso,
+              startHour,
+              targetSpeedMs,
+              mode,
+              useDynamicPace,
+              massKg
+            )
           }
           onReset={() => {
             const defaultSpd = hasRecordedPace ? recordedMeanSpeedMs : 1000 / 265;
@@ -589,9 +853,15 @@ export default function App() {
             setDateSource("demo");
             setStartHour(9.5);
             setMode("running");
+            setMassKg(70);
+            try {
+              localStorage.setItem("thermgrid_mass_kg", "70");
+            } catch {
+              // Ignore storage errors
+            }
             setUseDynamicPace(true);
             setTargetSpeedMs(defaultSpd);
-            enrichAndSimulate(segments, todayIso, useMetar, 9.5, defaultSpd, "running", true);
+            enrichAndSimulate(segments, todayIso, useMetar, 9.5, defaultSpd, "running", true, 70);
           }}
         />
 

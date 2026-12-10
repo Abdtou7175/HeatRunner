@@ -1,13 +1,20 @@
 import React from "react";
 import type { DisciplineMode, SimulateResponse } from "../types/telemetry";
-import { daysAgoLocalIso, formatHourClock, getTodayLocalIso } from "../utils/timezone";
+import {
+  daysAgoLocalIso,
+  daysOffsetLocalIso,
+  formatHourClock,
+  getTodayLocalIso,
+} from "../utils/timezone";
 
 interface SimulationControlsProps {
   dateIso: string;
+  originalDateIso: string | null;
   dateSource: "file" | "manual" | "demo";
   tzLabel: string;
   startHour: number;
   targetSpeedMs: number;
+  massKg: number;
   mode: DisciplineMode;
   useMetar: boolean;
   useDynamicPace: boolean;
@@ -15,10 +22,13 @@ interface SimulationControlsProps {
   recordedMeanSpeedMs: number;
   simData: SimulateResponse | null;
   onDateChange: (nextDateIso: string) => void;
+  onRestoreOriginalDate: () => void;
   onStartHourChange: (hour: number) => void;
   onStartHourCommit: () => void;
   onTargetSpeedChange: (speedMs: number) => void;
   onTargetSpeedCommit: () => void;
+  onMassKgChange: (massKg: number) => void;
+  onMassKgCommit: () => void;
   onDynamicPaceChange: (enabled: boolean) => void;
   onMatchRecordedPace: () => void;
   onModeChange: (mode: DisciplineMode) => void;
@@ -39,10 +49,12 @@ export function formatPaceOrSpeed(speedMs: number, mode: DisciplineMode): string
 
 export const SimulationControls: React.FC<SimulationControlsProps> = ({
   dateIso,
+  originalDateIso,
   dateSource,
   tzLabel,
   startHour,
   targetSpeedMs,
+  massKg,
   mode,
   useMetar,
   useDynamicPace,
@@ -50,10 +62,13 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   recordedMeanSpeedMs,
   simData,
   onDateChange,
+  onRestoreOriginalDate,
   onStartHourChange,
   onStartHourCommit,
   onTargetSpeedChange,
   onTargetSpeedCommit,
+  onMassKgChange,
+  onMassKgCommit,
   onDynamicPaceChange,
   onMatchRecordedPace,
   onModeChange,
@@ -67,10 +82,12 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       ? Math.round(1000 / Math.max(targetSpeedMs, 0.5))
       : Math.round(targetSpeedMs * 3.6);
   const todayIso = getTodayLocalIso();
+  const maxForecastIso = daysOffsetLocalIso(7);
   const deltaDays = Math.round(
     (Date.parse(`${todayIso}T00:00:00Z`) - Date.parse(`${dateIso}T00:00:00Z`)) / 86400000
   );
-  const isHistorical = deltaDays > 1;
+  const isForecast = deltaDays < 0;
+  const isNonLiveDate = Math.abs(deltaDays) > 1;
 
   return (
     <section
@@ -82,42 +99,73 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           <span>What-If Simulator</span>
         </div>
 
-        {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA OR HISTORICAL OVERRIDE IN LOCAL TIMEZONE) */}
+        {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA, HISTORICAL ERA5, OR 7-DAY FORECAST) */}
         <div className="mt-3 flex flex-col gap-1.5">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="activity-date">
             <span>ACTIVITY DATE ({tzLabel})</span>
-            {dateSource === "file" && (
+            {isForecast ? (
+              <span className="text-[11px] uppercase text-[var(--cobalt)] font-bold tabular-nums">
+                Forecast (+{Math.abs(deltaDays)}d)
+              </span>
+            ) : dateSource === "file" ? (
               <span className="text-[11px] uppercase text-[var(--orange-safety)]">From GPX</span>
-            )}
+            ) : null}
           </label>
-          <div className="flex gap-1.5 items-center">
+          <div className="flex flex-wrap gap-1.5 items-center">
             <input
               id="activity-date"
               type="date"
               value={dateIso}
               min="1980-01-01"
-              max={todayIso}
+              max={maxForecastIso}
               onChange={(e) => {
                 if (e.target.value) onDateChange(e.target.value);
               }}
-              className="flex-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-1.5 font-mono-tech text-xs font-bold"
+              className="flex-1 min-w-[140px] border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-1.5 font-mono-tech text-xs font-bold"
             />
+            <button
+              type="button"
+              disabled={!originalDateIso}
+              onClick={onRestoreOriginalDate}
+              title={
+                originalDateIso
+                  ? `Revert to original activity date (${originalDateIso})`
+                  : "Active route has no embedded GPX activity date"
+              }
+              className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold uppercase whitespace-nowrap shrink-0 ${
+                !originalDateIso
+                  ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
+                  : dateIso === originalDateIso
+                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
+                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
+              }`}
+            >
+              Original
+            </button>
             {[
+              ["-7d", -7],
               ["Today", 0],
-              ["-7d", 7],
-              ["-30d", 30],
-            ].map(([label, d]) => {
-              const target = daysAgoLocalIso(d as number);
+              ["+1d", 1],
+              ["+3d", 3],
+              ["+7d", 7],
+            ].map(([label, offset]) => {
+              const offsetNum = offset as number;
+              const target =
+                offsetNum < 0 ? daysAgoLocalIso(-offsetNum) : daysOffsetLocalIso(offsetNum);
               const active = dateIso === target;
               return (
                 <button
                   key={label as string}
                   type="button"
                   onClick={() => onDateChange(target)}
-                  className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold uppercase cursor-pointer whitespace-nowrap ${
+                  className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold uppercase cursor-pointer whitespace-nowrap shrink-0 ${
                     active
-                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                      ? offsetNum > 0
+                        ? "bg-[var(--cobalt)] text-[var(--white)]"
+                        : "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                      : offsetNum > 0
+                        ? "bg-[var(--cream-tab)] text-[var(--black-ink)] hover:bg-[var(--white)]"
+                        : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                   }`}
                 >
                   {label}
@@ -222,6 +270,26 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         </div>
 
         <div className="mt-3 flex flex-col gap-1.5">
+          <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="athlete-mass">
+            <span>ATHLETE BODY MASS</span>
+            <span className="tabular-nums">{massKg} kg</span>
+          </label>
+          <input
+            id="athlete-mass"
+            type="range"
+            min={40}
+            max={140}
+            step={1}
+            value={massKg}
+            onChange={(e) => onMassKgChange(Number(e.target.value))}
+            onMouseUp={onMassKgCommit}
+            onTouchEnd={onMassKgCommit}
+            onKeyUp={onMassKgCommit}
+            className="w-full accent-[var(--black-ink)] cursor-pointer"
+          />
+        </div>
+
+        <div className="mt-3 flex flex-col gap-1.5">
           <div className="font-mono-tech text-xs font-bold">
             <span>DISCIPLINE</span>
           </div>
@@ -260,31 +328,31 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               type="button"
               onClick={() => onMetarChange(false)}
               className={`py-2 px-3 font-mono-tech text-xs font-bold uppercase cursor-pointer whitespace-nowrap ${
-                !useMetar || isHistorical
+                !useMetar || isNonLiveDate
                   ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                   : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
               }`}
             >
-              Open-Meteo ERA5
+              {isForecast ? "Open-Meteo Forecast" : "Open-Meteo ERA5"}
             </button>
             <button
               type="button"
-              disabled={isHistorical}
+              disabled={isNonLiveDate}
               onClick={() => onMetarChange(true)}
               title={
-                isHistorical
-                  ? "Live airport METAR only applies to current-day simulations"
+                isNonLiveDate
+                  ? "Live airport METAR only applies to today's simulations"
                   : "Blend live NOAA Aviation Weather METAR temp, wind & pressure"
               }
               className={`py-2 px-3 font-mono-tech text-xs font-bold uppercase whitespace-nowrap ${
-                isHistorical
+                isNonLiveDate
                   ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
                   : useMetar
                     ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
                     : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
               }`}
             >
-              {isHistorical ? "METAR (Live Only)" : "+ NOAA METAR"}
+              {isNonLiveDate ? "METAR (Live Only)" : "+ NOAA METAR"}
             </button>
           </div>
         </div>

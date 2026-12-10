@@ -232,7 +232,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
               </div>
               <div className="w-full h-3 bg-[var(--white)] border border-[var(--black-ink)]">
                 <div
-                  className="h-full bg-[var(--orange-safety)]"
+                  className="h-full bg-[var(--orange-safety)] transition-[width] duration-500 ease-out"
                   style={{ width: `${gainPct}%` }}
                 />
               </div>
@@ -245,7 +245,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
               </div>
               <div className="w-full h-3 bg-[var(--white)] border border-[var(--black-ink)]">
                 <div
-                  className="h-full bg-[var(--black-ink)]"
+                  className="h-full bg-[var(--black-ink)] transition-[width] duration-500 ease-out"
                   style={{ width: `${evapPct}%` }}
                 />
               </div>
@@ -420,7 +420,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
       <div className="col-span-12 bg-[var(--orange-safety)] text-[var(--black-ink)] p-5 flex flex-col justify-between">
         <div>
           <div className="font-mono-tech text-xs font-bold uppercase border-b border-[var(--black-ink)] pb-2 flex justify-between">
-            <span>Adaptable Action Plan</span>
+            <span>Adaptive Action Plan</span>
           </div>
 
           <div className="mt-3 space-y-3">

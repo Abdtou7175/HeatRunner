@@ -55,12 +55,16 @@ export function getTodayLocalIso(): string {
   return `${y}-${m}-${d}`;
 }
 
-export function daysAgoLocalIso(days: number): string {
-  const dt = new Date(Date.now() - days * 86400000);
+export function daysOffsetLocalIso(offsetDays: number): string {
+  const dt = new Date(Date.now() + offsetDays * 86400000);
   const y = dt.getFullYear();
   const m = String(dt.getMonth() + 1).padStart(2, "0");
   const d = String(dt.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+export function daysAgoLocalIso(days: number): string {
+  return daysOffsetLocalIso(-days);
 }
 
 export function formatHourClock(hFloat: number): string {

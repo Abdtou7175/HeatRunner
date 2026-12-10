@@ -25,7 +25,7 @@ interface ThermalMapViewportProps {
 }
 
 type BasemapChoice = "esri-dark" | "esri-satellite" | "osm-street" | "schematic";
-type MapColorMode = "wbgt" | "s_net" | "wind";
+type MapColorMode = "wind" | "wbgt";
 
 interface GeoFeature<G> {
   type: "Feature";
@@ -72,16 +72,6 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
 }
 
 function segmentColorHex(seg: DisplaySegment, colorMode: MapColorMode): string {
-  if (colorMode === "s_net") {
-    return interpolateStops(seg.s_net_w, [
-      [-60, "#22d3ee"],
-      [60, "#d7d8d8"],
-      [150, "#e4daad"],
-      [250, "#f59e0b"],
-      [350, "#f15007"],
-      [470, "#991b1b"],
-    ]);
-  }
   if (colorMode === "wind") {
     if (seg.deadzone || seg.v_app_ms <= 0.65) return "#b91c1c";
     if (seg.windRelation === "TAILWIND") {
@@ -189,11 +179,9 @@ function buildRouteGeoJson(
 
     const baseM = Math.max(2, (a.ele - minEle) * 2.4 + 3);
     const metricHeight =
-      colorMode === "s_net"
-        ? Math.max(4, (a.s_net_w + 40) * 0.14)
-        : colorMode === "wind"
-          ? Math.max(4, (6.5 - Math.min(6.0, a.v_app_ms)) * 9)
-          : Math.max(4, (a.wbgt_eff - 16) * 3.8);
+      colorMode === "wind"
+        ? Math.max(4, (6.5 - Math.min(6.0, a.v_app_ms)) * 9)
+        : Math.max(4, (a.wbgt_eff - 16) * 3.8);
     const heightM = baseM + 10 + metricHeight;
     const color = segmentColorHex(a, colorMode);
 
@@ -672,13 +660,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   isLoading,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const windCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const schematicCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
 
   const [basemap, setBasemap] = useState<BasemapChoice>("esri-dark");
-  const [colorMode, setColorMode] = useState<MapColorMode>("wbgt");
+  const [colorMode, setColorMode] = useState<MapColorMode>("wind");
   const [splitLanes, setSplitLanes] = useState<boolean>(true);
+  const [showWindFlow, setShowWindFlow] = useState<boolean>(true);
   const [mapBearing, setMapBearing] = useState<number>(-15);
   const [hoveredSeg, setHoveredSeg] = useState<{
     seg: DisplaySegment;
@@ -698,6 +688,18 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   colorModeRef.current = colorMode;
   const splitLanesRef = useRef<boolean>(splitLanes);
   splitLanesRef.current = splitLanes;
+  const showWindFlowRef = useRef<boolean>(showWindFlow);
+  showWindFlowRef.current = showWindFlow;
+  const basemapRef = useRef<BasemapChoice>(basemap);
+  basemapRef.current = basemap;
+  const windMetaRef = useRef<{ fromDeg: number; speedMs: number }>({
+    fromDeg: simData?.summary.wind_from_mean_deg ?? 45,
+    speedMs: simData?.summary.wind_10m_mean_ms ?? 3.5,
+  });
+  windMetaRef.current = {
+    fromDeg: simData?.summary.wind_from_mean_deg ?? 45,
+    speedMs: simData?.summary.wind_10m_mean_ms ?? 3.5,
+  };
   const hoveredSegRef = useRef<DisplaySegment | null>(hoveredSeg?.seg ?? null);
   hoveredSegRef.current = hoveredSeg?.seg ?? null;
 
@@ -1081,6 +1083,236 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     }
   }, [hoveredSeg, basemap]);
 
+  // Continuous directional wind streamline + route pulse animation across MapLibre & 2D Grid
+  useEffect(() => {
+    const canvas = windCanvasRef.current;
+    if (!canvas) return;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (!showWindFlow || reducedMotion) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    interface WindStreak {
+      x: number;
+      y: number;
+      age: number;
+      maxAge: number;
+      speedMul: number;
+      lengthMul: number;
+      showTip: boolean;
+    }
+
+    const PARTICLE_COUNT = 84;
+    let particles: WindStreak[] = [];
+    let lastW = 0;
+    let lastH = 0;
+
+    const spawnParticle = (w: number, h: number, randomAge: boolean): WindStreak => {
+      const maxAge = 1.6 + Math.random() * 1.8;
+      return {
+        x: Math.random() * (w + 80) - 40,
+        y: Math.random() * (h + 80) - 40,
+        age: randomAge ? Math.random() * maxAge : 0,
+        maxAge,
+        speedMul: 0.78 + Math.random() * 0.48,
+        lengthMul: 0.75 + Math.random() * 0.65,
+        showTip: Math.random() < 0.24,
+      };
+    };
+
+    let rafId = 0;
+    let prevTs = performance.now();
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
+      prevTs = now;
+
+      const rect = canvas.parentElement?.getBoundingClientRect();
+      if (rect && rect.width > 0 && rect.height > 0) {
+        const dpr = window.devicePixelRatio || 1;
+        const targetW = Math.round(rect.width * dpr);
+        const targetH = Math.round(rect.height * dpr);
+        if (canvas.width !== targetW || canvas.height !== targetH) {
+          canvas.width = targetW;
+          canvas.height = targetH;
+        }
+
+        if (particles.length === 0 || Math.abs(lastW - rect.width) > 40 || Math.abs(lastH - rect.height) > 40) {
+          lastW = rect.width;
+          lastH = rect.height;
+          particles = Array.from({ length: PARTICLE_COUNT }, () =>
+            spawnParticle(rect.width, rect.height, true)
+          );
+        }
+
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.clearRect(0, 0, rect.width, rect.height);
+
+          const { fromDeg, speedMs } = windMetaRef.current;
+          const towardRad = (((fromDeg + 180) % 360) * Math.PI) / 180;
+          let ux = Math.sin(towardRad);
+          let uy = -Math.cos(towardRad);
+
+          const map = mapRef.current;
+          if (basemapRef.current !== "schematic" && map) {
+            try {
+              const c = map.getCenter();
+              const cosLat = Math.max(0.2, Math.cos((c.lat * Math.PI) / 180));
+              const dM = 450;
+              const dLat = (Math.cos(towardRad) * dM) / 111320;
+              const dLon = (Math.sin(towardRad) * dM) / (111320 * cosLat);
+              const p0 = map.project(c);
+              const p1 = map.project([c.lng + dLon, c.lat + dLat]);
+              const dx = p1.x - p0.x;
+              const dy = p1.y - p0.y;
+              const mag = Math.hypot(dx, dy);
+              if (mag > 0.5) {
+                ux = dx / mag;
+                uy = dy / mag;
+              }
+            } catch {
+              // Fallback to unrotated screen wind vector
+            }
+          }
+
+          const basePxPerSec = 44 + Math.min(11, Math.max(0.5, speedMs)) * 13.5;
+          const baseLen = (18 + Math.min(10, speedMs) * 3.0);
+          const isLightMap = basemapRef.current === "osm-street";
+
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+
+          for (let i = 0; i < particles.length; i++) {
+            const p = particles[i];
+            p.age += dt;
+            if (p.age >= p.maxAge || p.x < -70 || p.x > rect.width + 70 || p.y < -70 || p.y > rect.height + 70) {
+              particles[i] = spawnParticle(rect.width, rect.height, false);
+              continue;
+            }
+
+            const step = basePxPerSec * p.speedMul * dt;
+            p.x += ux * step;
+            p.y += uy * step;
+
+            const lifeFrac = p.age / p.maxAge;
+            const envelope = Math.sin(lifeFrac * Math.PI);
+            const alpha = (isLightMap ? 0.52 : 0.44) * envelope;
+            if (alpha <= 0.02) continue;
+
+            const len = baseLen * p.lengthMul;
+            const tailX = p.x - ux * len;
+            const tailY = p.y - uy * len;
+
+            const grad = ctx.createLinearGradient(tailX, tailY, p.x, p.y);
+            if (isLightMap) {
+              grad.addColorStop(0, "rgba(2, 132, 199, 0)");
+              grad.addColorStop(0.65, `rgba(2, 132, 199, ${(alpha * 0.65).toFixed(3)})`);
+              grad.addColorStop(1, `rgba(14, 116, 144, ${alpha.toFixed(3)})`);
+            } else {
+              grad.addColorStop(0, "rgba(56, 189, 248, 0)");
+              grad.addColorStop(0.6, `rgba(56, 189, 248, ${(alpha * 0.65).toFixed(3)})`);
+              grad.addColorStop(1, `rgba(224, 242, 254, ${alpha.toFixed(3)})`);
+            }
+
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = p.showTip ? 1.85 : 1.35;
+            ctx.beginPath();
+            ctx.moveTo(tailX, tailY);
+            ctx.lineTo(p.x, p.y);
+            ctx.stroke();
+
+            if (p.showTip) {
+              const ang = Math.atan2(uy, ux);
+              const headSize = 4.2;
+              ctx.fillStyle = isLightMap
+                ? `rgba(14, 116, 144, ${(alpha * 1.15).toFixed(3)})`
+                : `rgba(224, 242, 254, ${(alpha * 1.15).toFixed(3)})`;
+              ctx.beginPath();
+              ctx.moveTo(p.x + ux * 2, p.y + uy * 2);
+              ctx.lineTo(
+                p.x - Math.cos(ang - 0.52) * headSize,
+                p.y - Math.sin(ang - 0.52) * headSize
+              );
+              ctx.lineTo(
+                p.x - Math.cos(ang + 0.52) * headSize,
+                p.y - Math.sin(ang + 0.52) * headSize
+              );
+              ctx.closePath();
+              ctx.fill();
+            }
+          }
+
+          // Animated route progression pulse (START -> FINISH)
+          const segs = analysisRef.current.segments;
+          if (segs.length >= 2) {
+            let projectPt: ((lon: number, lat: number) => { x: number; y: number }) | null = null;
+            if (basemapRef.current !== "schematic" && map) {
+              projectPt = (lon, lat) => map.project([lon, lat]);
+            } else if (basemapRef.current === "schematic") {
+              const lats = segs.map((s) => s.visLat);
+              const lons = segs.map((s) => s.visLon);
+              const minLat = Math.min(...lats);
+              const maxLat = Math.max(...lats);
+              const minLon = Math.min(...lons);
+              const maxLon = Math.max(...lons);
+              const midLatRad = ((minLat + maxLat) * 0.5 * Math.PI) / 180;
+              const cosLat = Math.max(0.2, Math.cos(midLatRad));
+              const pad = 60;
+              const w = Math.max(10, rect.width - pad * 2);
+              const h = Math.max(10, rect.height - pad * 2);
+              const spanX = Math.max((maxLon - minLon) * cosLat, 1e-6);
+              const spanY = Math.max(maxLat - minLat, 1e-6);
+              const scale = Math.min(w / spanX, h / spanY);
+              const offsetX = pad + (w - spanX * scale) * 0.5;
+              const offsetY = pad + (h - spanY * scale) * 0.5;
+              projectPt = (lon, lat) => ({
+                x: offsetX + (lon - minLon) * cosLat * scale,
+                y: offsetY + (maxLat - lat) * scale,
+              });
+            }
+
+            if (projectPt) {
+              const tRoute = ((now / 6000) % 1) * (segs.length - 1);
+              const idx0 = Math.floor(tRoute);
+              const idx1 = Math.min(segs.length - 1, idx0 + 1);
+              const frac = tRoute - idx0;
+              const lon = segs[idx0].visLon + (segs[idx1].visLon - segs[idx0].visLon) * frac;
+              const lat = segs[idx0].visLat + (segs[idx1].visLat - segs[idx0].visLat) * frac;
+              const p = projectPt(lon, lat);
+
+              const ringR = 5 + Math.sin(now * 0.008) * 2;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, ringR + 3, 0, Math.PI * 2);
+              ctx.fillStyle = "rgba(248, 82, 30, 0.22)";
+              ctx.fill();
+
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+              ctx.fillStyle = "#ffffff";
+              ctx.fill();
+              ctx.lineWidth = 1.8;
+              ctx.strokeStyle = "#f8521e";
+              ctx.stroke();
+            }
+          }
+        }
+      }
+
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, [showWindFlow, basemap]);
+
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const segs = analysis.segments;
     if (!schematicCanvasRef.current || segs.length < 2) return;
@@ -1124,7 +1356,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   };
 
   const summary = simData?.summary;
-  const distKm = ((rawSegments.length * 50) / 1000).toFixed(1);
 
   return (
     <section
@@ -1156,9 +1387,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               {label}
             </button>
           ))}
-          <span className="text-[var(--orange-safety)] font-bold whitespace-nowrap ml-2 tabular-nums">
-            {rawSegments.length} × 50M ({distKm} KM)
-          </span>
         </div>
       </div>
 
@@ -1168,9 +1396,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           <span className="text-[var(--grey-mid)] mr-1">LAYER:</span>
           {(
             [
-              ["wbgt", "WBGT (°C)"],
-              ["s_net", "Heat Storage (S)"],
-              ["wind", "Wind Relief (v_app)"],
+              ["wind", "Wind Relief"],
+              ["wbgt", "Perceived Temperature (°C)"],
             ] as Array<[MapColorMode, string]>
           ).map(([modeId, label]) => (
             <button
@@ -1189,30 +1416,29 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {analysis.isOutAndBack && (
-            <span className="text-[var(--cream-tab)] whitespace-nowrap">
-              Out &amp; Back · Turnaround {analysis.turnaroundKm} km
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => setShowWindFlow((v) => !v)}
+            title="Toggle live directional wind streamlines on the map"
+            className={`border px-2.5 py-0.5 text-[11px] uppercase cursor-pointer whitespace-nowrap shrink-0 ${
+              showWindFlow
+                ? "border-[#06b6d4] bg-[#06b6d4] text-[var(--black-ink)] font-bold"
+                : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
+            }`}
+          >
+            {showWindFlow ? "Wind Flow: ON" : "Wind Flow: OFF"}
+          </button>
           <button
             type="button"
             onClick={() => setSplitLanes((v) => !v)}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
             className={`border px-2.5 py-0.5 text-[11px] uppercase cursor-pointer whitespace-nowrap shrink-0 ${
-              splitLanes && analysis.hasOverlap
+              splitLanes
                 ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] font-bold"
-                : splitLanes
-                  ? "border-[var(--grey-mid)] bg-[#1e1e1e] text-[var(--grey-paper)]"
-                  : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
+                : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
             }`}
           >
-            {analysis.hasOverlap
-              ? splitLanes
-                ? `Split Lanes (${Math.round(analysis.laneOffsetM * 2)}m)`
-                : "Exact GPS"
-              : splitLanes
-                ? "Split Lanes"
-                : "Exact GPS"}
+            {splitLanes ? "Split Lanes: ON" : "Split Lanes: OFF"}
           </button>
         </div>
       </div>
@@ -1235,6 +1461,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             className="absolute inset-0 w-full h-full block"
           />
         )}
+        <canvas
+          ref={windCanvasRef}
+          className="absolute inset-0 w-full h-full pointer-events-none z-[4]"
+          aria-hidden="true"
+        />
 
         <div className="absolute top-3 left-3.5 right-3.5 flex flex-wrap justify-between gap-2 pointer-events-none z-10 font-mono-tech text-[11px]">
           <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2.5 py-1 tabular-nums">
@@ -1345,47 +1576,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         )}
       </div>
 
-      {/* Outbound vs Return Wind & Heat Comparison Strip when Out-and-Back detected */}
-      {analysis.isOutAndBack && analysis.outboundStats && analysis.returnStats && (
-        <div className="border-t border-[var(--grey-dark)] bg-[#141414] grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-[var(--grey-dark)] font-mono-tech text-[11px] tabular-nums">
-          <div className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="font-bold text-[var(--orange-vivid)]">
-                ▶ GOING ({analysis.outboundStats.kmRange})
-              </span>
-              <span className="text-[var(--grey-mid)] ml-2">{analysis.outboundStats.dominantWind}</span>
-            </div>
-            <div className="text-[var(--grey-paper)]">
-              v_app <strong>{analysis.outboundStats.meanVAppMs} m/s</strong> · WBGT{" "}
-              <strong>{analysis.outboundStats.meanWbgtC}°C</strong> · S_net{" "}
-              <strong className="text-[var(--orange-safety)]">
-                {analysis.outboundStats.meanSNetW > 0
-                  ? `+${analysis.outboundStats.meanSNetW}W`
-                  : `${analysis.outboundStats.meanSNetW}W`}
-              </strong>
-            </div>
-          </div>
-
-          <div className="px-5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <span className="font-bold text-[#22d3ee]">
-                ▶ COMING BACK ({analysis.returnStats.kmRange})
-              </span>
-              <span className="text-[var(--grey-mid)] ml-2">{analysis.returnStats.dominantWind}</span>
-            </div>
-            <div className="text-[var(--grey-paper)]">
-              v_app <strong>{analysis.returnStats.meanVAppMs} m/s</strong> · WBGT{" "}
-              <strong>{analysis.returnStats.meanWbgtC}°C</strong> · S_net{" "}
-              <strong className="text-[#22d3ee]">
-                {analysis.returnStats.meanSNetW > 0
-                  ? `+${analysis.returnStats.meanSNetW}W`
-                  : `${analysis.returnStats.meanSNetW}W`}
-              </strong>
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className="flex flex-wrap justify-between items-center gap-3 border-t border-[var(--grey-dark)] px-5 py-2.5 bg-[#0a0a0a] font-mono-tech text-[11px]">
         {colorMode === "wbgt" && (
           <div className="flex items-center gap-2">
@@ -1398,19 +1588,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               }}
             />
             <span>33°C+</span>
-          </div>
-        )}
-        {colorMode === "s_net" && (
-          <div className="flex items-center gap-2">
-            <span>Net Heat (S_net):</span>
-            <span>≤0W</span>
-            <div
-              className="w-[140px] h-2.5 border border-[var(--grey-mid)]"
-              style={{
-                background: "linear-gradient(90deg, #22d3ee 0%, #e4daad 38%, #f59e0b 65%, #f15007 85%, #991b1b 100%)",
-              }}
-            />
-            <span>470W+</span>
           </div>
         )}
         {colorMode === "wind" && (
