@@ -73,25 +73,32 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
 
 function segmentColorHex(seg: DisplaySegment, colorMode: MapColorMode): string {
   if (colorMode === "wind") {
-    if (seg.deadzone || seg.v_app_ms <= 0.65) return "#b91c1c";
-    if (seg.windRelation === "TAILWIND") {
-      return interpolateStops(seg.v_app_ms, [
-        [0.4, "#b91c1c"],
-        [1.5, "#f15007"],
-        [3.0, "#f59e0b"],
-      ]);
+    let reliefNorm = 0;
+    if (!seg.deadzone && seg.v_app_ms > 0.65) {
+      if (seg.windAlign < 0) {
+        const headwindMs = Math.max(0, -seg.windAlign * seg.wind_10m_ms);
+        const headFrac = Math.min(1, Math.pow(headwindMs / 7.5, 0.72));
+        reliefNorm = 0.44 + 0.56 * headFrac;
+      } else {
+        const crossVApp = Math.hypot(seg.v_seg_ms, seg.wind_10m_ms);
+        const tailFrac = Math.max(
+          0,
+          Math.min(1, (seg.v_app_ms - 0.65) / Math.max(0.8, crossVApp - 0.65))
+        );
+        reliefNorm = 0.44 * tailFrac;
+      }
     }
-    if (seg.windRelation === "HEADWIND") {
-      return interpolateStops(seg.v_app_ms, [
-        [2.0, "#e4daad"],
-        [4.5, "#38bdf8"],
-        [7.5, "#06b6d4"],
-      ]);
-    }
-    return interpolateStops(seg.v_app_ms, [
-      [1.0, "#f59e0b"],
-      [3.5, "#e4daad"],
-      [6.0, "#38bdf8"],
+    return interpolateStops(reliefNorm, [
+      [0.0, "#b91c1c"],
+      [0.11, "#ef4444"],
+      [0.22, "#f97316"],
+      [0.33, "#facc15"],
+      [0.44, "#f8fafc"],
+      [0.53, "#bae6fd"],
+      [0.63, "#60a5fa"],
+      [0.74, "#2589e6"],
+      [0.86, "#1d4ed8"],
+      [1.0, "#143bb8"],
     ]);
   }
   // Continuous WBGT ramp so even 1-2C tailwind vs headwind differences stand out cleanly
@@ -1396,7 +1403,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           <span className="text-[var(--grey-mid)] mr-1">LAYER:</span>
           {(
             [
-              ["wind", "Wind Relief"],
+              ["wind", "Wind Relief (m/s)"],
               ["wbgt", "Perceived Temperature (°C)"],
             ] as Array<[MapColorMode, string]>
           ).map(([modeId, label]) => (
@@ -1591,20 +1598,17 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           </div>
         )}
         {colorMode === "wind" && (
-          <div className="flex flex-wrap items-center gap-3">
-            <span>Airflow:</span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 bg-[#06b6d4] inline-block border border-[var(--grey-mid)]" /> Headwind Cooling
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 bg-[#e4daad] inline-block border border-[var(--grey-mid)]" /> Crosswind
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 bg-[#f15007] inline-block border border-[var(--grey-mid)]" /> Tailwind Trap
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="w-2.5 h-2.5 bg-[#b91c1c] inline-block border border-[var(--grey-mid)]" /> Dead-Zone
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span>Wind Relief:</span>
+            <span>Dead-Zone / Tailwind</span>
+            <div
+              className="w-[170px] h-2.5 border border-[var(--grey-mid)]"
+              style={{
+                background:
+                  "linear-gradient(90deg, #b91c1c 0%, #ef4444 11%, #f97316 22%, #facc15 33%, #f8fafc 44%, #bae6fd 53%, #60a5fa 63%, #2589e6 74%, #1d4ed8 86%, #143bb8 100%)",
+              }}
+            />
+            <span>Strong Headwind</span>
           </div>
         )}
       </div>
