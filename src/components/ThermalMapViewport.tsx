@@ -8,7 +8,7 @@ import {
   type StyleSpecification,
 } from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
-import type { EnrichResponse, SimulateResponse } from "../types/telemetry";
+import type { DisciplineMode, EnrichResponse, SimulateResponse } from "../types/telemetry";
 import {
   analyzeRouteGeometry,
   type DisplaySegment,
@@ -21,6 +21,7 @@ setWorkerUrl(maplibreWorkerUrl);
 interface ThermalMapViewportProps {
   simData: SimulateResponse | null;
   enrichData: EnrichResponse | null;
+  mode?: DisciplineMode;
   isLoading: boolean;
 }
 
@@ -664,6 +665,7 @@ function drawRouteAnnotations(
 export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   simData,
   enrichData,
+  mode = "running",
   isLoading,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
@@ -1519,62 +1521,91 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           </div>
         </div>
 
-        {hoveredSeg && (
-          <div
-            className="absolute z-20 pointer-events-none bg-[#040301]/95 text-[var(--white)] border border-[var(--orange-safety)] px-3 py-2 font-mono-tech text-[11px] leading-relaxed min-w-[285px] tabular-nums"
-            style={{
-              left: `${Math.min(hoveredSeg.x + 14, 410)}px`,
-              top: `${Math.max(hoveredSeg.y - 62, 12)}px`,
-            }}
-          >
-            <div className="font-bold text-[var(--orange-vivid)] flex justify-between gap-2">
-              <span>
-                SEG #{hoveredSeg.seg.idx} ({(hoveredSeg.seg.cumDistM / 1000).toFixed(2)} KM)
-              </span>
-              <span>
-                {hoveredSeg.seg.leg === "outbound"
-                  ? "GOING (OUT)"
-                  : hoveredSeg.seg.leg === "return"
-                    ? "COMING BACK"
-                    : "LOOP"}{" "}
-                · {hoveredSeg.seg.windRelation}
-              </span>
+        {hoveredSeg && (() => {
+          const seg = hoveredSeg.seg;
+          const containerW =
+            mapContainerRef.current?.clientWidth ??
+            schematicCanvasRef.current?.clientWidth ??
+            700;
+          const tooltipLeft = Math.max(12, Math.min(hoveredSeg.x + 16, containerW - 255));
+          const tooltipTop = Math.max(48, Math.min(hoveredSeg.y - 44, 300));
+          const windLabel =
+            seg.windRelation === "HEADWIND"
+              ? "Headwind"
+              : seg.windRelation === "TAILWIND"
+                ? "Tailwind"
+                : "Crosswind";
+          const legLabel = analysis.isOutAndBack
+            ? seg.leg === "outbound"
+              ? "Going"
+              : "Returning"
+            : null;
+          const paceOrSpeedLabel = mode === "cycling" ? "Speed" : "Pace";
+          const paceOrSpeedVal =
+            mode === "cycling"
+              ? `${(seg.v_seg_ms * 3.6).toFixed(1)} km/h`
+              : (() => {
+                  const spk = Math.round(1000 / Math.max(0.5, seg.v_seg_ms));
+                  return `${Math.floor(spk / 60)}:${String(spk % 60).padStart(2, "0")} /km`;
+                })();
+          const exactSegColor = segmentColorHex(seg, colorMode);
+
+          return (
+            <div
+              className="absolute z-20 pointer-events-none bg-[#040301]/95 text-[var(--white)] border px-4 py-3 min-w-[232px] shadow-[4px_4px_0_rgba(4,3,1,0.7)] tabular-nums"
+              style={{
+                left: `${tooltipLeft}px`,
+                top: `${tooltipTop}px`,
+                borderColor: exactSegColor,
+              }}
+            >
+              <div className="flex items-center justify-between gap-4 border-b border-white/15 pb-1.5 mb-2 text-xs font-semibold text-[#c9cac8]">
+                <span>{(seg.cumDistM / 1000).toFixed(2)} km</span>
+                <span style={{ color: exactSegColor }}>
+                  {colorMode === "wind"
+                    ? legLabel
+                      ? `${legLabel} · ${windLabel}`
+                      : windLabel
+                    : legLabel ?? "Route"}
+                </span>
+              </div>
+
+              <div className="space-y-1.5 text-[13px]">
+                {colorMode === "wind" ? (
+                  <div className="flex items-baseline justify-between gap-6">
+                    <span className="text-[#b4b6b8] font-medium">Wind Speed</span>
+                    <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
+                      {seg.v_app_ms.toFixed(1)} m/s
+                    </strong>
+                  </div>
+                ) : (
+                  <div className="flex items-baseline justify-between gap-6">
+                    <span className="text-[#b4b6b8] font-medium">Perceived Temp</span>
+                    <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
+                      {seg.wbgt_eff.toFixed(1)} °C
+                    </strong>
+                  </div>
+                )}
+
+                <div className="flex items-baseline justify-between gap-6">
+                  <span className="text-[#b4b6b8] font-medium">{paceOrSpeedLabel}</span>
+                  <strong className="text-[15px] font-bold text-[var(--white)]">
+                    {paceOrSpeedVal}
+                  </strong>
+                </div>
+
+                {seg.hr != null && (
+                  <div className="flex items-baseline justify-between gap-6">
+                    <span className="text-[#b4b6b8] font-medium">Heart Rate</span>
+                    <strong className="text-[15px] font-bold text-[var(--white)]">
+                      {Math.round(seg.hr)} bpm
+                    </strong>
+                  </div>
+                )}
+              </div>
             </div>
-            <div>
-              {hoveredSeg.seg.surface.toUpperCase()} · HDG {Math.round(hoveredSeg.seg.bearing)}° · ALB{" "}
-              {hoveredSeg.seg.albedo}
-            </div>
-            <div>
-              Pace: <strong>{(() => {
-                const v = hoveredSeg.seg.v_seg_ms;
-                const spk = Math.round(1000 / Math.max(0.5, v));
-                return `${Math.floor(spk / 60)}:${String(spk % 60).padStart(2, "0")}/km`;
-              })()}</strong> ({hoveredSeg.seg.v_seg_ms} m/s)
-              {hoveredSeg.seg.hr != null && <> · HR: <strong>{Math.round(hoveredSeg.seg.hr)} bpm</strong></>}
-              {hoveredSeg.seg.cadence != null && <> · Cad: <strong>{Math.round(hoveredSeg.seg.cadence)}</strong></>}
-            </div>
-            <div>
-              T_a: <strong>{hoveredSeg.seg.ta_c}°C</strong> · RH: <strong>{hoveredSeg.seg.rh_pct}%</strong> · T_d:{" "}
-              <strong>{hoveredSeg.seg.td_c}°C</strong>
-            </div>
-            <div>
-              WBGT: <strong className="text-[var(--orange-safety)]">{hoveredSeg.seg.wbgt_eff}°C</strong> · T_nw:{" "}
-              {hoveredSeg.seg.tnw_c}°C · T_g: {hoveredSeg.seg.tg_c}°C
-            </div>
-            <div>
-              Wind From {hoveredSeg.seg.wind_from_deg}° ({hoveredSeg.seg.wind_10m_ms} m/s) · v_app:{" "}
-              <strong>{hoveredSeg.seg.v_app_ms} m/s</strong>{" "}
-              {hoveredSeg.seg.deadzone && (
-                <span className="text-[var(--orange-vivid)] font-bold">[DEAD-ZONE]</span>
-              )}
-            </div>
-            <div>
-              M-W: {hoveredSeg.seg.h_prod_w}W · S_net:{" "}
-              <strong className="text-[var(--orange-safety)]">{hoveredSeg.seg.s_net_w}W</strong> · Sweat:{" "}
-              {hoveredSeg.seg.sweat_l_hr} L/hr
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {isLoading && (
           <div className="absolute inset-0 bg-[#040301]/65 z-20 flex items-center justify-center font-mono-tech text-xs text-[var(--orange-vivid)]">
@@ -1586,7 +1617,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       <div className="flex flex-wrap justify-between items-center gap-3 border-t border-[var(--grey-dark)] px-5 py-2.5 bg-[#0a0a0a] font-mono-tech text-[11px]">
         {colorMode === "wbgt" && (
           <div className="flex items-center gap-2">
-            <span>WBGT_eff:</span>
+            <span>Perceived Temperature:</span>
             <span>18°C</span>
             <div
               className="w-[140px] h-2.5 border border-[var(--grey-mid)]"

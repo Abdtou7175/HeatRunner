@@ -95,12 +95,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       aria-label="Simulation Parameters"
     >
       <div>
-        <div className="font-display text-sm font-extrabold uppercase tracking-wide border-b border-[var(--black-ink)] pb-2 flex justify-between items-center">
-          <span>What-If Simulator</span>
-        </div>
-
         {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA, HISTORICAL ERA5, OR 7-DAY FORECAST) */}
-        <div className="mt-3 flex flex-col gap-1.5">
+        <div className="flex flex-col gap-1.5">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="activity-date">
             <span>ACTIVITY DATE ({tzLabel})</span>
             {isForecast ? (

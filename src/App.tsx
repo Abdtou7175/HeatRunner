@@ -688,7 +688,7 @@ export default function App() {
         </section>
 
         {/* 3D THERMAL RIBBON VIEWPORT + WHAT-IF CONTROLS */}
-        <ThermalMapViewport simData={simData} enrichData={enrichData} isLoading={isLoading} />
+        <ThermalMapViewport simData={simData} enrichData={enrichData} mode={mode} isLoading={isLoading} />
 
         <SimulationControls
           dateIso={dateIso}
