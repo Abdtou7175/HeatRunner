@@ -33,8 +33,6 @@ interface SimulationControlsProps {
   onMatchRecordedPace: () => void;
   onModeChange: (mode: DisciplineMode) => void;
   onMetarChange: (useMetar: boolean) => void;
-  onRecalculate: () => void;
-  onReset: () => void;
 }
 
 export function formatPaceOrSpeed(speedMs: number, mode: DisciplineMode): string {
@@ -73,8 +71,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   onMatchRecordedPace,
   onModeChange,
   onMetarChange,
-  onRecalculate,
-  onReset,
 }) => {
   const summary = simData?.summary;
   const paceSliderVal =
@@ -354,50 +350,19 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         </div>
       </div>
 
-      <div className="border border-[var(--black-ink)] bg-[var(--white)] p-3 grid grid-cols-2 gap-3 font-mono-tech tabular-nums">
-        <div>
-          <span className="block text-[10px] text-[var(--grey-mid)] uppercase">Peak WBGT_eff</span>
-          <strong className="text-lg font-extrabold">
+      <div className="border border-[var(--black-ink)] bg-[var(--white)] px-6 py-5 sm:px-8 sm:py-6 grid grid-cols-1 sm:grid-cols-2 gap-6 sm:divide-x sm:divide-dashed sm:divide-[var(--grey-paper)] tabular-nums">
+        <div className="flex items-baseline justify-between gap-4">
+          <span className="text-sm font-semibold text-[var(--black-ink)]">Peak perceived temp</span>
+          <strong className="font-mono-tech text-base sm:text-lg font-bold text-[var(--orange-safety)] whitespace-nowrap">
             {summary ? `${summary.peak_wbgt_c.toFixed(1)} °C` : "-- °C"}
           </strong>
         </div>
-        <div>
-          <span className="block text-[10px] text-[var(--grey-mid)] uppercase">Mean Heat Storage</span>
-          <strong className="text-lg font-extrabold">
-            {summary
-              ? `${summary.mean_s_net_w > 0 ? "+" : ""}${summary.mean_s_net_w.toFixed(0)} W`
-              : "-- W"}
-          </strong>
-        </div>
-        <div>
-          <span className="block text-[10px] text-[var(--grey-mid)] uppercase">VPD Sweat Loss</span>
-          <strong className="text-lg font-extrabold">
+        <div className="flex items-baseline justify-between gap-4 sm:pl-6">
+          <span className="text-sm font-semibold text-[var(--black-ink)]">Sweat loss</span>
+          <strong className="font-mono-tech text-base sm:text-lg font-bold text-[var(--orange-safety)] whitespace-nowrap">
             {summary ? `${summary.mean_sweat_l_hr.toFixed(2)} L/hr` : "-- L/hr"}
           </strong>
         </div>
-        <div>
-          <span className="block text-[10px] text-[var(--grey-mid)] uppercase">Core Temp Drift</span>
-          <strong className="text-lg font-extrabold">
-            {summary ? `+${summary.mean_core_drift_c_hr.toFixed(2)} °C/hr` : "-- °C/hr"}
-          </strong>
-        </div>
-      </div>
-
-      <div className="flex gap-2 w-full">
-        <button
-          type="button"
-          onClick={onRecalculate}
-          className="flex-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
-        >
-          Recalculate Matrix
-        </button>
-        <button
-          type="button"
-          onClick={onReset}
-          className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
-        >
-          Reset
-        </button>
       </div>
     </section>
   );

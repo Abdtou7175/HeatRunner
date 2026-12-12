@@ -6,11 +6,9 @@ interface ActivityTelemetrySectionProps {
   segments: RouteSegment[];
   simData: SimulateResponse | null;
   mode: DisciplineMode;
-  useDynamicPace: boolean;
-  onToggleDynamicPace: (next: boolean) => void;
 }
 
-type ChannelKey = "pace" | "hr" | "cadence" | "wbgt" | "storage" | "wind";
+type ChannelKey = "pace" | "hr" | "cadence" | "wbgt" | "wind";
 
 interface ChannelDef {
   key: ChannelKey;
@@ -26,15 +24,12 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   segments,
   simData,
   mode,
-  useDynamicPace,
-  onToggleDynamicPace,
 }) => {
   const [activeChannels, setActiveChannels] = useState<Record<ChannelKey, boolean>>({
     pace: true,
     hr: true,
     cadence: true,
     wbgt: true,
-    storage: false,
     wind: false,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -92,21 +87,12 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     },
     {
       key: "wbgt",
-      label: "WBGT",
+      label: "Perceived Temp",
       color: "#f59e0b",
       unit: "°C",
       available: true,
       getVal: (i) => segs[i]?.wbgt_eff ?? null,
       formatVal: (v) => `${v.toFixed(1)} °C`,
-    },
-    {
-      key: "storage",
-      label: "Heat Storage",
-      color: "#fb7185",
-      unit: "W",
-      available: true,
-      getVal: (i) => segs[i]?.s_net_w ?? null,
-      formatVal: (v) => `${v > 0 ? "+" : ""}${Math.round(v)} W`,
     },
     {
       key: "wind",
@@ -269,7 +255,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             onMouseMove={handleMouseMove}
             onMouseLeave={() => setHoverIdx(null)}
             role="img"
-            aria-label="Overlaid pace, heart rate, cadence, WBGT, heat storage, and wind relief graph"
+            aria-label="Overlaid pace, heart rate, cadence, perceived temperature, and wind relief graph"
           >
             <rect
               x={padL}
@@ -429,9 +415,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             {activeRaw ? `${(activeRaw.grade * 100).toFixed(1)}%` : "0.0%"})
           </span>
           <span>
-            Air <strong className="text-[var(--white)]">{activeSeg.ta_c}°C</strong> · WBGT{" "}
-            <strong className="text-[var(--white)]">{activeSeg.wbgt_eff}°C</strong> · S_net{" "}
-            <strong className="text-[var(--orange-safety)]">{activeSeg.s_net_w} W</strong> · v_app{" "}
+            Air <strong className="text-[var(--white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
+            <strong className="text-[var(--white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
             <strong className="text-[#22d3ee]">{activeSeg.v_app_ms} m/s</strong>
             {activeSeg.deadzone && (
               <strong className="text-[var(--orange-vivid)]"> · [DEAD-ZONE]</strong>
@@ -440,58 +425,27 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         </div>
       </div>
 
-      {/* FULL-WIDTH STACKED BIOMETRIC INSIGHTS */}
-      <div className="bg-[var(--white)] text-[var(--black-ink)] p-5 flex flex-col gap-4">
-        <div className="font-mono-tech text-xs font-bold uppercase text-[var(--grey-dark)] border-b border-[var(--black-ink)] pb-2 flex justify-between items-center">
-          <span>Biometric Effort Insights</span>
-          <span className="text-[11px] text-[var(--cobalt)]">
-            {analysis.hasHr && analysis.hasCadence
-              ? "PACE · HR · CAD"
-              : analysis.hasHr
-                ? "PACE · HR"
-                : "PACE STREAM"}
-          </span>
+      {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS */}
+      <div className="bg-[var(--white)] text-[var(--black-ink)] px-6 py-7 sm:px-8 sm:py-8 flex flex-col gap-5">
+        <div className="font-display text-base font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-3 flex justify-between items-center">
+          <span>Effort insights</span>
         </div>
 
         <div className="flex flex-col divide-y divide-dashed divide-[var(--grey-paper)]">
-          {analysis.insights.map((card, i) => (
-            <div key={card.label} className={i === 0 ? "pb-3" : "py-3 first:pt-0 last:pb-0"}>
-              <div className="font-mono-tech text-[10px] font-bold uppercase text-[var(--grey-mid)]">
-                {card.label}
-              </div>
-              <div className="font-display text-sm font-extrabold uppercase leading-snug mt-0.5">
-                {card.headline}
-              </div>
-              <p className="text-xs leading-relaxed text-[#1d1d1b] mt-1">{card.detail}</p>
+          {analysis.insights.map((item) => (
+            <div
+              key={item.label}
+              className="py-4 first:pt-1 last:pb-1 flex items-baseline justify-between gap-6 text-sm"
+            >
+              <p className="text-[#1d1d1b] leading-relaxed">
+                <span className="font-semibold text-[var(--black-ink)]">{item.label}:</span>{" "}
+                {item.summary}
+              </p>
+              <span className="font-mono-tech text-xs sm:text-[13px] font-bold text-[var(--orange-safety)] whitespace-nowrap shrink-0 tabular-nums">
+                {item.figure}
+              </span>
             </div>
           ))}
-        </div>
-
-        <div className="pt-3 border-t border-[var(--black-ink)] flex flex-wrap items-center justify-between gap-3">
-          <div className="font-mono-tech text-[11px] leading-tight">
-            <strong className="block uppercase">Per-Segment Real Pace</strong>
-            <span className="text-[var(--grey-dark)]">
-              {analysis.hasRecordedPace
-                ? useDynamicPace
-                  ? "Active in solver & matrix"
-                  : "Disabled (fixed slider)"
-                : "No pace stream (fixed)"}
-            </span>
-          </div>
-          <button
-            type="button"
-            disabled={!analysis.hasRecordedPace}
-            onClick={() => onToggleDynamicPace(!useDynamicPace)}
-            className={`border-[1.5px] border-[var(--black-ink)] px-3 py-1.5 font-mono-tech text-xs font-bold uppercase whitespace-nowrap shrink-0 transition-colors ${
-              !analysis.hasRecordedPace
-                ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
-                : useDynamicPace
-                  ? "bg-[var(--orange-safety)] text-[var(--black-ink)] cursor-pointer hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)]"
-                  : "bg-[var(--grey-paper)] text-[var(--black-ink)] cursor-pointer hover:bg-[var(--black-ink)] hover:text-[var(--white)]"
-            }`}
-          >
-            {useDynamicPace && analysis.hasRecordedPace ? "Dynamic: ON" : "Dynamic: OFF"}
-          </button>
         </div>
       </div>
     </section>

@@ -252,13 +252,13 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
 
           <div className="my-3.5">
             <div className="flex items-baseline justify-between border-b border-dashed border-current pb-2 mb-2.5">
-              <span className="font-mono-tech text-[11px] font-bold uppercase">Net Storage (S)</span>
+              <span className="font-mono-tech text-[11px] font-bold uppercase">Core Temp Drift</span>
               <div className="text-right font-mono-tech tabular-nums">
                 <strong className="font-display text-2xl font-extrabold text-[var(--orange-vivid)]">
-                  {s ? fmtSigned(s.mean_s_net_w, " W") : "--"}
+                  {s ? `+${s.mean_core_drift_c_hr}°C/hr` : "--"}
                 </strong>
                 <span className="block text-[10px] font-bold">
-                  {s ? `Core Drift +${s.mean_core_drift_c_hr}°C/hr` : "--"}
+                  {s ? `${s.mean_sweat_l_hr} L/hr sweat` : "--"}
                 </span>
               </div>
             </div>

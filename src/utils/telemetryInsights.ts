@@ -2,8 +2,8 @@ import type { DisciplineMode, RouteSegment, SimulateResponse, SimulatedSegment }
 
 export interface TelemetryInsightCard {
   label: string;
-  headline: string;
-  detail: string;
+  summary: string;
+  figure: string;
 }
 
 export interface ActivityTelemetryAnalysis {
@@ -240,83 +240,107 @@ export function analyzeActivityTelemetry(params: {
     }
   }
 
-  // Build biophysical insights combining Pace + HR + Cadence + WBGT/Wind
+  // Build 3-4 short, compact, single-line insights, each backed by one clear figure
   const insights: TelemetryInsightCard[] = [];
 
-  // 1. Pacing & Heat Interaction
-  const splitVerdict =
-    paceFadePct > 3.0
-      ? `Positive Fade (+${paceFadePct}% slower in 2nd half)`
-      : paceFadePct < -2.0
-        ? `Negative Split (${Math.abs(paceFadePct)}% faster finish)`
-        : `Even Effort (${paceFadePct >= 0 ? "+" : ""}${paceFadePct}% split delta)`;
+  // 1. Pacing
+  if (paceFadePct > 3.0) {
+    insights.push({
+      label: mode === "running" ? "Pacing" : "Speed",
+      summary: mode === "running" ? "Pace slowed down in the second half." : "Speed faded in the second half.",
+      figure: `+${paceFadePct}% slower`,
+    });
+  } else if (paceFadePct < -2.0) {
+    insights.push({
+      label: mode === "running" ? "Pacing" : "Speed",
+      summary: "Closed with a faster second-half negative split.",
+      figure: `${Math.abs(paceFadePct)}% faster`,
+    });
+  } else {
+    insights.push({
+      label: mode === "running" ? "Pacing" : "Speed",
+      summary: "Held an even effort from start to finish.",
+      figure: `${paceFadePct >= 0 ? "+" : ""}${paceFadePct}% split`,
+    });
+  }
 
-  insights.push({
-    label: mode === "running" ? "Pace Distribution" : "Speed Distribution",
-    headline: splitVerdict,
-    detail: `200m peak hit ${formatSpeedMetric(fastestWindowSpeedMs, mode)} near km ${fastestWindowKm}, slowing to ${formatSpeedMetric(slowestWindowSpeedMs, mode)} near km ${slowestWindowKm}. Mean grade-adjusted output averaged ${formatSpeedMetric(meanGapSpeedMs, mode)}.`,
-  });
-
-  // 2. Heart Rate / Aerobic Decoupling
+  // 2. Heart rate effort (only when HR data exists)
   if (hasHr && hrMean !== null && hrMax !== null) {
-    const dec = aerobicDecouplingPct ?? 0;
-    const decHeadline =
-      dec >= 8.0
-        ? `Severe Thermal Decoupling (${dec}% Pa:HR drift)`
-        : dec >= 4.0
-          ? `Moderate Cardiac Drift (${dec}% decoupling)`
-          : `Coupled Aerobic Response (${dec}% Pa:HR delta)`;
-    insights.push({
-      label: "Cardiac Strain (HR)",
-      headline: decHeadline,
-      detail: `Heart rate averaged ${hrMean} bpm and peaked at ${hrMax} bpm (km ${peakHrKm}), shifting ${hrDriftBpm !== null && hrDriftBpm >= 0 ? `+${hrDriftBpm}` : hrDriftBpm ?? 0} bpm from first half to second half under ${simData.summary.mean_wbgt_c}°C WBGT.`,
-    });
-  } else {
-    insights.push({
-      label: "Heart Rate Stream",
-      headline: "No HR Channel in Uploaded GPX",
-      detail:
-        "This .GPX file has coordinates and pace only. Export a .GPX with heart-rate extensions (e.g. from Strava) or pull via Strava to unlock aerobic decoupling (Pa:HR).",
-    });
-  }
-
-  // 3. Cadence & Mechanical Breakdown
-  if (hasCadence && cadenceMean !== null) {
-    let mechHeadline = `Steady ${cadenceMean} ${cadenceUnit} Turnover`;
-    let mechDetail = `Cadence ranged ${cadenceMin}–${cadenceMax} ${cadenceUnit} (${cadenceDrift !== null && cadenceDrift >= 0 ? `+${cadenceDrift}` : cadenceDrift ?? 0} ${cadenceUnit} 2nd-half shift).`;
-    if (mode === "running" && meanStrideM !== null) {
-      if ((strideFadePct ?? 0) > 2.5 && Math.abs(cadenceDrift ?? 0) <= 3) {
-        mechHeadline = `Stride Shortened ${strideFadePct}% While Turnover Held`;
-      } else if ((cadenceDrift ?? 0) <= -4) {
-        mechHeadline = `Cadence Dropped ${Math.abs(cadenceDrift ?? 0)} spm Under Fatigue`;
-      }
-      mechDetail += ` Average stride length measured ${meanStrideM} m/step${strideFadePct !== null ? ` (${strideFadePct > 0 ? `-${strideFadePct}%` : `+${Math.abs(strideFadePct)}%`} stride change in 2nd half)` : ""}.`;
+    if (hrDriftBpm !== null && hrDriftBpm >= 6) {
+      insights.push({
+        label: "Heart rate",
+        summary: "Heart rate rose noticeably during the second half of the effort.",
+        figure: `+${hrDriftBpm} bpm`,
+      });
+    } else if (hrMax >= 180) {
+      insights.push({
+        label: "Heart rate",
+        summary: "Effort peaked near maximum intensity on the hardest stretch.",
+        figure: `${hrMax} bpm peak`,
+      });
+    } else {
+      insights.push({
+        label: "Heart rate",
+        summary: "Heart rate held steady across the entire route.",
+        figure: `${hrMean} bpm avg`,
+      });
     }
+  }
+
+  // 3. Cadence & stride mechanics (only when cadence data exists)
+  if (hasCadence && cadenceMean !== null) {
+    if ((cadenceDrift ?? 0) <= -4) {
+      insights.push({
+        label: "Cadence",
+        summary: "Turnover dropped in the second half under fatigue.",
+        figure: `${cadenceDrift} ${cadenceUnit}`,
+      });
+    } else if (mode === "running" && (strideFadePct ?? 0) > 2.5 && Math.abs(cadenceDrift ?? 0) <= 3) {
+      insights.push({
+        label: "Stride",
+        summary: "Stride shortened in the second half while cadence held steady.",
+        figure: `-${strideFadePct}% stride`,
+      });
+    } else {
+      insights.push({
+        label: "Cadence",
+        summary: "Turnover stayed consistent across the route.",
+        figure: `${cadenceMean} ${cadenceUnit}`,
+      });
+    }
+  }
+
+  // 4. Wind cooling / airflow insight
+  const dzCount = simData.summary.deadzone_count;
+  if (dzCount > 0) {
+    const dzPct = Math.max(1, Math.round((dzCount / Math.max(1, n)) * 100));
     insights.push({
-      label: "Cadence & Mechanics",
-      headline: mechHeadline,
-      detail: mechDetail,
+      label: "Wind cooling",
+      summary: "Tailwind dead-zones stalled convective cooling on the route.",
+      figure: `${dzPct}% of route`,
+    });
+  } else if (simData.summary.v_app_min_ms < 2.2) {
+    insights.push({
+      label: "Wind cooling",
+      summary: "Low relative airflow reduced cooling on slower stretches.",
+      figure: `${simData.summary.v_app_min_ms} m/s min`,
     });
   } else {
     insights.push({
-      label: "Cadence Stream",
-      headline: "No Cadence Channel in Uploaded GPX",
-      detail:
-        "Cadence is decoded automatically from GPX cadence extensions and Strava streams. Speed-to-wind and metabolic power modeling remain active from GPS pace.",
+      label: "Wind cooling",
+      summary: "Steady airflow supported sweat evaporation across the route.",
+      figure: `${simData.summary.v_app_mean_ms} m/s avg`,
     });
   }
 
-  // 4. Dynamic Pace Coupling Effect
-  const dzCount = simData.summary.deadzone_count;
-  insights.push({
-    label: "Dynamic Segment Physics",
-    headline: simData.summary.dynamic_pace_active
-      ? `Active Per-Segment Pace (${simData.summary.pace_scale_factor.toFixed(2)}× recorded)`
-      : "Fixed Slider Pace Mode (Failsafe)",
-    detail: simData.summary.dynamic_pace_active
-      ? `Each 50m segment used local recorded pace variations—slowing cooling airflow to ${simData.summary.v_app_min_ms} m/s on climbs/tailwinds (${dzCount} dead-zone segments) instead of assuming constant speed.`
-      : `All segments used constant ${formatSpeedMetric(meanSpeedMs, mode)} from the slider. Enable Dynamic Segment Pace above to inject real pace surges and hill slowdowns into the wind & matrix solver.`,
-  });
+  // Ensure at least 3 real insights if HR or cadence streams were absent
+  if (insights.length < 3) {
+    insights.push({
+      label: "Thermal peak",
+      summary: "Highest perceived heat load occurred during the warmest stretch.",
+      figure: `${simData.summary.peak_wbgt_c}°C peak`,
+    });
+  }
 
   return {
     hasRecordedPace,

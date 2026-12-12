@@ -219,9 +219,8 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
           </h3>
           <p className="text-xs leading-relaxed mt-2 text-[#1d1d1b]">
             Your muscles generated <strong>{s.mean_h_prod_w} W</strong> of internal heat while air and solar radiation added{" "}
-            <strong>{s.mean_r_plus_c_w >= 0 ? `+${s.mean_r_plus_c_w}` : s.mean_r_plus_c_w} W</strong>. Sweat evaporation could strip up to{" "}
-            <strong>{analysis.evapCeilingW} W</strong>—leaving{" "}
-            <strong>{s.mean_s_net_w > 0 ? `+${s.mean_s_net_w} W stored in the core` : `${s.mean_s_net_w} W balance`}</strong>.
+            <strong>{s.mean_r_plus_c_w >= 0 ? `+${s.mean_r_plus_c_w}` : s.mean_r_plus_c_w} W</strong>, against{" "}
+            <strong>{analysis.evapCeilingW} W</strong> of maximum sweat cooling ({analysis.evapUtilizationPct}% of ceiling).
           </p>
 
           <div className="mt-4 space-y-3 font-mono-tech text-xs tabular-nums">
@@ -288,8 +287,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
                 {analysis.struggleZone.reason}
               </p>
               <div className="font-mono-tech text-[11px] text-[var(--grey-mid)] mt-1 tabular-nums">
-                Mean {analysis.struggleZone.meanWbgt}°C WBGT · S_net +{analysis.struggleZone.meanSNet}W · v_app{" "}
-                {analysis.struggleZone.meanVApp} m/s
+                Mean {analysis.struggleZone.meanWbgt}°C perceived · {analysis.struggleZone.meanVApp} m/s wind speed
               </div>
             </div>
 
@@ -315,8 +313,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
                       OUT · {analysis.outAndBackSplit.outbound.dominantWind}
                     </div>
                     <div className="text-[10px] text-[#1d1d1b] mt-0.5">
-                      v_app {analysis.outAndBackSplit.outbound.meanVAppMs} m/s · {analysis.outAndBackSplit.outbound.meanSNetW > 0 ? "+" : ""}
-                      {analysis.outAndBackSplit.outbound.meanSNetW}W
+                      {analysis.outAndBackSplit.outbound.meanVAppMs} m/s wind · {analysis.outAndBackSplit.outbound.meanWbgtC}°C
                     </div>
                   </div>
                   <div className="bg-[var(--grey-paper)] p-2">
@@ -324,8 +321,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
                       BACK · {analysis.outAndBackSplit.returnLeg.dominantWind}
                     </div>
                     <div className="text-[10px] text-[#1d1d1b] mt-0.5">
-                      v_app {analysis.outAndBackSplit.returnLeg.meanVAppMs} m/s · {analysis.outAndBackSplit.returnLeg.meanSNetW > 0 ? "+" : ""}
-                      {analysis.outAndBackSplit.returnLeg.meanSNetW}W
+                      {analysis.outAndBackSplit.returnLeg.meanVAppMs} m/s wind · {analysis.outAndBackSplit.returnLeg.meanWbgtC}°C
                     </div>
                   </div>
                 </div>
@@ -346,7 +342,7 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
                   <span className="text-[var(--orange-safety)]">{q.meanWbgt}°</span>
                 </div>
                 <div className="text-[10px] text-[var(--grey-dark)]">
-                  {q.meanSNet > 0 ? `+${q.meanSNet}W` : `${q.meanSNet}W`}
+                  {q.meanVApp} m/s
                 </div>
               </div>
             ))}

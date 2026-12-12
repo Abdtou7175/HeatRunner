@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
 import { ArchitectureDossier } from "./components/ArchitectureDossier";
 import { FeasibilityHeatmap } from "./components/FeasibilityHeatmap";
-import { RunOverviewSection } from "./components/RunOverviewSection";
 import { SimulationControls } from "./components/SimulationControls";
 import { TelemetryModal, type ModalState } from "./components/TelemetryModal";
 import { ThermalMapViewport } from "./components/ThermalMapViewport";
@@ -834,35 +833,6 @@ export default function App() {
               massKg
             );
           }}
-          onRecalculate={() =>
-            runSimulation(
-              segments,
-              enrichData,
-              dateIso,
-              startHour,
-              targetSpeedMs,
-              mode,
-              useDynamicPace,
-              massKg
-            )
-          }
-          onReset={() => {
-            const defaultSpd = hasRecordedPace ? recordedMeanSpeedMs : 1000 / 265;
-            const todayIso = getTodayLocalIso();
-            setDateIso(todayIso);
-            setDateSource("demo");
-            setStartHour(9.5);
-            setMode("running");
-            setMassKg(70);
-            try {
-              localStorage.setItem("thermgrid_mass_kg", "70");
-            } catch {
-              // Ignore storage errors
-            }
-            setUseDynamicPace(true);
-            setTargetSpeedMs(defaultSpd);
-            enrichAndSimulate(segments, todayIso, useMetar, 9.5, defaultSpd, "running", true, 70);
-          }}
         />
 
         {/* DEDICATED PACE, HEART RATE & CADENCE TELEMETRY SECTION */}
@@ -870,35 +840,6 @@ export default function App() {
           segments={segments}
           simData={simData}
           mode={mode}
-          useDynamicPace={useDynamicPace}
-          onToggleDynamicPace={(enabled) => {
-            setUseDynamicPace(enabled);
-            runSimulation(segments, enrichData, dateIso, startHour, targetSpeedMs, mode, enabled);
-          }}
-        />
-
-        {/* YOUR RUN OVERVIEW: SYNTHESIZED BIOPHYSICAL INTELLIGENCE */}
-        <RunOverviewSection
-          routeName={routeName}
-          dateIso={dateIso}
-          tzLabel={tzInfo.shortName}
-          startHour={startHour}
-          targetSpeedMs={targetSpeedMs}
-          mode={mode}
-          segments={segments}
-          simData={simData}
-          enrichData={enrichData}
-          calibration={calibration}
-          isLoading={isLoading}
-          onApplyStartHour={(hr) => {
-            setStartHour(hr);
-            runSimulation(segments, enrichData, dateIso, hr, targetSpeedMs, mode, useDynamicPace);
-          }}
-          onApplySpeed={(spd) => {
-            setTargetSpeedMs(spd);
-            runSimulation(segments, enrichData, dateIso, startHour, spd, mode, useDynamicPace);
-          }}
-          onCalibrate={handleCalibrate}
         />
 
         {/* 24-HOUR START-TIME x PACE FEASIBILITY HEATMAP */}

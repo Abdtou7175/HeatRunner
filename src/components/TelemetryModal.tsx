@@ -145,7 +145,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
               <>
                 <p className="text-xs leading-relaxed">
                   Regressed Efficiency Factor decay (Minetti Grade-Adjusted Speed / Heart Rate) against
-                  segment-level <strong>WBGT_eff</strong> and Net Heat Storage <strong>S</strong> across{" "}
+                  segment-level <strong>perceived temperature</strong> across{" "}
                   <strong>{modal.data.segments_analyzed}</strong> micro-segments.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--black-ink)] p-3">
@@ -280,8 +280,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                       <th className="p-2">T_a / RH</th>
                       <th className="p-2">v_app</th>
                       <th className="p-2">T_nw / T_g</th>
-                      <th className="p-2">WBGT</th>
-                      <th className="p-2">S_net</th>
+                      <th className="p-2">Perceived</th>
                       <th className="p-2">Sweat</th>
                     </tr>
                   </thead>
@@ -301,7 +300,6 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                           {seg.tnw_c}° / {seg.tg_c}°
                         </td>
                         <td className="p-1.5 font-bold text-[var(--orange-safety)]">{seg.wbgt_eff}°C</td>
-                        <td className="p-1.5">{seg.s_net_w} W</td>
                         <td className="p-1.5">{seg.sweat_l_hr} L/h</td>
                       </tr>
                     ))}

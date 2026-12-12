@@ -17,7 +17,6 @@ export interface StruggleWindow {
   endIdx: number;
   meanWbgt: number;
   peakWbgt: number;
-  meanSNet: number;
   meanVApp: number;
   dominantSurface: string;
   deadzoneSegments: number;
@@ -29,7 +28,6 @@ export interface QuarterSplit {
   label: string;
   kmRange: string;
   meanWbgt: number;
-  meanSNet: number;
   meanVApp: number;
   meanTa: number;
   deadzones: number;
@@ -112,7 +110,6 @@ function summarizeWindow(
   const n = Math.max(1, slice.length);
   let sumW = 0;
   let peakW = -Infinity;
-  let sumS = 0;
   let sumVa = 0;
   let sumDeltaTg = 0;
   let sumGrade = 0;
@@ -124,7 +121,6 @@ function summarizeWindow(
     const r = rawSegs[startIdx + i];
     sumW += s.wbgt_eff;
     if (s.wbgt_eff > peakW) peakW = s.wbgt_eff;
-    sumS += s.s_net_w;
     sumVa += s.v_app_ms;
     sumDeltaTg += s.tg_c - s.ta_c;
     dzCount += s.deadzone ? 1 : 0;
@@ -137,7 +133,6 @@ function summarizeWindow(
   }
 
   const meanWbgt = Number((sumW / n).toFixed(1));
-  const meanSNet = Math.round(sumS / n);
   const meanVApp = Number((sumVa / n).toFixed(2));
   const meanDeltaTg = Number((sumDeltaTg / n).toFixed(1));
   const meanGradePct = Number((sumGrade / n).toFixed(1));
@@ -181,7 +176,6 @@ function summarizeWindow(
     endIdx,
     meanWbgt,
     peakWbgt: Number(peakW.toFixed(1)),
-    meanSNet,
     meanVApp,
     dominantSurface: domSurf,
     deadzoneSegments: dzCount,
@@ -218,9 +212,9 @@ export function analyzeRunOverview(params: {
   // 1. Severity Tier
   const personalThresh = calibration?.calibrated ? calibration.personal_wbgt_threshold_c ?? 28 : 28;
   let severityTier: RunOverviewAnalysis["severityTier"];
-  if (s.mean_s_net_w > 75 || s.peak_wbgt_c >= Math.max(30.5, personalThresh + 2)) {
+  if (s.peak_wbgt_c >= Math.max(30.5, personalThresh + 2) || s.mean_core_drift_c_hr >= 1.4) {
     severityTier = "UNCOMPENSABLE";
-  } else if (s.mean_s_net_w > 20 || s.peak_wbgt_c >= personalThresh - 0.5 || s.mean_core_drift_c_hr >= 0.7) {
+  } else if (s.peak_wbgt_c >= personalThresh - 0.5 || s.mean_core_drift_c_hr >= 0.7) {
     severityTier = "HIGH HEAT STRAIN";
   } else if (s.mean_wbgt_c >= 21 || s.mean_core_drift_c_hr >= 0.35) {
     severityTier = "MODERATE DRIFT";
@@ -281,11 +275,9 @@ export function analyzeRunOverview(params: {
   const executiveNarrative =
     `Across this ${totalKm} km ${activityNoun} on ${dateIso} starting at ${formatHourClock(startHour)} ${tzLabel}, ambient air averaged ${s.ta_mean_c}°C (${s.rh_mean_pct}% RH, ${s.td_mean_c}°C dew point), ` +
     (s.mean_ghi_wm2 > 120
-      ? `but solar exposure raised effective radiant globe temperature to ${s.mean_tg_c}°C—producing a mean ${s.mean_wbgt_c}°C WBGT (peaking at ${s.peak_wbgt_c}°C). `
-      : `yielding a mean ${s.mean_wbgt_c}°C WBGT (peaking at ${s.peak_wbgt_c}°C) with low solar radiation. `) +
-    (s.mean_s_net_w > 12
-      ? `Your metabolic heat (${s.mean_h_prod_w} W) plus dry environmental heat (${s.mean_r_plus_c_w > 0 ? "+" : ""}${s.mean_r_plus_c_w} W) left +${s.mean_s_net_w} W of net stored heat, predicting +${totalCoreRiseC}°C of core temperature rise and ${s.total_fluid_loss_l} L of total sweat loss over ${s.est_duration_min} minutes.`
-      : `With ${s.mean_e_max_w} W of evaporative cooling capacity vs. ${heatGainW} W of total thermal load, your body stayed close to thermal equilibrium (+${totalCoreRiseC}°C estimated core rise) while losing ${s.total_fluid_loss_l} L of sweat over ${s.est_duration_min} minutes.`) +
+      ? `but solar exposure raised effective radiant globe temperature to ${s.mean_tg_c}°C—producing a mean ${s.mean_wbgt_c}°C perceived temperature (peaking at ${s.peak_wbgt_c}°C). `
+      : `yielding a mean ${s.mean_wbgt_c}°C perceived temperature (peaking at ${s.peak_wbgt_c}°C) with low solar radiation. `) +
+    `With ${s.mean_e_max_w} W of evaporative cooling capacity against ${heatGainW} W of metabolic and environmental load, estimated core rise reached +${totalCoreRiseC}°C with ${s.total_fluid_loss_l} L of sweat loss over ${s.est_duration_min} minutes.` +
     biometricSuffix;
 
   // 4. Spatial Struggle & Relief Windows
@@ -299,7 +291,7 @@ export function analyzeRunOverview(params: {
     let scoreSum = 0;
     for (let j = 0; j < winLen; j++) {
       const seg = segs[i + j];
-      scoreSum += seg.wbgt_eff * 12 + seg.s_net_w * 0.45 + (seg.deadzone ? 25 : 0);
+      scoreSum += seg.wbgt_eff * 12 + Math.max(0, 3.5 - seg.v_app_ms) * 8 + (seg.deadzone ? 25 : 0);
     }
     const avgScore = scoreSum / winLen;
     if (avgScore > maxStruggleScore) {
@@ -317,7 +309,7 @@ export function analyzeRunOverview(params: {
 
   let worstSegment = segs[0];
   for (const seg of segs) {
-    if (seg.wbgt_eff + seg.s_net_w * 0.03 > worstSegment.wbgt_eff + worstSegment.s_net_w * 0.03) {
+    if (seg.wbgt_eff > worstSegment.wbgt_eff) {
       worstSegment = seg;
     }
   }
@@ -342,7 +334,6 @@ export function analyzeRunOverview(params: {
     const slice = segs.slice(i0, i1);
     const len = Math.max(1, slice.length);
     const w = slice.reduce((acc, cur) => acc + cur.wbgt_eff, 0) / len;
-    const sn = slice.reduce((acc, cur) => acc + cur.s_net_w, 0) / len;
     const va = slice.reduce((acc, cur) => acc + cur.v_app_ms, 0) / len;
     const ta = slice.reduce((acc, cur) => acc + cur.ta_c, 0) / len;
     const dz = slice.filter((cur) => cur.deadzone).length;
@@ -350,7 +341,6 @@ export function analyzeRunOverview(params: {
       label: `Q${q + 1}`,
       kmRange: `${((i0 * 50) / 1000).toFixed(1)}–${((i1 * 50) / 1000).toFixed(1)} km`,
       meanWbgt: Number(w.toFixed(1)),
-      meanSNet: Math.round(sn),
       meanVApp: Number(va.toFixed(1)),
       meanTa: Number(ta.toFixed(1)),
       deadzones: dz,
@@ -449,7 +439,7 @@ export function analyzeRunOverview(params: {
     s.deadzone_count > 0
       ? `You hit ${s.deadzone_count} tailwind dead-zone segment${s.deadzone_count > 1 ? "s" : ""} (notably near km ${struggleZone.startKm}). Ease effort ~5% when a tailwind drops relative airflow below 1 m/s so core heat doesn't spike.`
       : s.ele_gain_m >= 120
-        ? `Climbing (+${s.ele_gain_m} m gain) drove metabolic spikes in low-wind stretches. Cap uphill effort early and use descending segments to shed stored heat.`
+        ? `Climbing (+${s.ele_gain_m} m gain) drove metabolic spikes in low-wind stretches. Cap uphill effort early and use descending segments to cool down.`
         : `Solar exposure (${s.mean_ghi_wm2} W/m² GHI) peaked strain around km ${struggleZone.startKm}–${struggleZone.endKm} on ${struggleZone.dominantSurface}. Pre-cool early and pour water over exposed skin where VPD (${s.vpd_mean_kpa} kPa) supports evaporation.`;
 
   let thresholdTitle = "Personal Threshold Calibration";
