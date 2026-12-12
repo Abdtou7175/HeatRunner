@@ -350,16 +350,16 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         </div>
       </div>
 
-      <div className="border border-[var(--black-ink)] bg-[var(--white)] px-6 py-5 sm:px-8 sm:py-6 grid grid-cols-1 sm:grid-cols-2 gap-6 sm:divide-x sm:divide-dashed sm:divide-[var(--grey-paper)] tabular-nums">
-        <div className="flex items-baseline justify-between gap-4">
-          <span className="text-sm font-semibold text-[var(--black-ink)]">Peak perceived temp</span>
-          <strong className="font-mono-tech text-base sm:text-lg font-bold text-[var(--orange-safety)] whitespace-nowrap">
+      <div className="border border-[var(--black-ink)] bg-[var(--white)] px-6 py-5 sm:px-8 sm:py-6 grid grid-cols-1 sm:grid-cols-2 gap-6 sm:divide-x sm:divide-dashed sm:divide-[var(--grey-paper)] font-mono-tech tabular-nums">
+        <div>
+          <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak perceived temp</span>
+          <strong className="mt-1 block text-xl font-bold text-[var(--black-ink)]">
             {summary ? `${summary.peak_wbgt_c.toFixed(1)} °C` : "-- °C"}
           </strong>
         </div>
-        <div className="flex items-baseline justify-between gap-4 sm:pl-6">
-          <span className="text-sm font-semibold text-[var(--black-ink)]">Sweat loss</span>
-          <strong className="font-mono-tech text-base sm:text-lg font-bold text-[var(--orange-safety)] whitespace-nowrap">
+        <div className="sm:pl-6">
+          <span className="block text-xs font-medium text-[var(--grey-mid)]">Sweat loss</span>
+          <strong className="mt-1 block text-xl font-bold text-[var(--black-ink)]">
             {summary ? `${summary.mean_sweat_l_hr.toFixed(2)} L/hr` : "-- L/hr"}
           </strong>
         </div>

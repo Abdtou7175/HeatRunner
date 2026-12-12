@@ -426,8 +426,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       </div>
 
       {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS */}
-      <div className="bg-[var(--white)] text-[var(--black-ink)] px-6 py-7 sm:px-8 sm:py-8 flex flex-col gap-5">
-        <div className="font-display text-base font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-3 flex justify-between items-center">
+      <div className="bg-[var(--white)] text-[var(--black-ink)] px-6 py-7 sm:px-8 sm:py-8 flex flex-col gap-5 font-mono-tech">
+        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-3 flex justify-between items-center">
           <span>Effort insights</span>
         </div>
 
@@ -435,13 +435,13 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           {analysis.insights.map((item) => (
             <div
               key={item.label}
-              className="py-4 first:pt-1 last:pb-1 flex items-baseline justify-between gap-6 text-sm"
+              className="py-4 first:pt-1 last:pb-1 flex items-baseline justify-between gap-6 text-[13px]"
             >
               <p className="text-[#1d1d1b] leading-relaxed">
-                <span className="font-semibold text-[var(--black-ink)]">{item.label}:</span>{" "}
+                <span className="font-bold text-[var(--black-ink)]">{item.label}:</span>{" "}
                 {item.summary}
               </p>
-              <span className="font-mono-tech text-xs sm:text-[13px] font-bold text-[var(--orange-safety)] whitespace-nowrap shrink-0 tabular-nums">
+              <span className="text-xs sm:text-[13px] font-bold text-[var(--orange-safety)] whitespace-nowrap shrink-0 tabular-nums">
                 {item.figure}
               </span>
             </div>
