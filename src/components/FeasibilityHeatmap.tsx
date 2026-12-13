@@ -46,9 +46,9 @@ export const FeasibilityHeatmap: React.FC<FeasibilityHeatmapProps> = ({
     >
       <div className="flex flex-wrap justify-between items-end gap-3 mb-3.5">
         <div>
-          <h2 className="font-display text-xl font-extrabold uppercase tracking-tight">
+          <h2 className="font-display text-xl font-extrabold tracking-tight">
             {metric === "wbgt"
-              ? "24-Hour Start-Time × Target-Pace Heat Strain Grid (WBGT °C)"
+              ? "24-Hour Start-Time × Target-Pace Perceived Temp Grid (°C)"
               : "24-Hour Start-Time × Target-Pace Core Temp Drift Grid (°C/hr)"}
           </h2>
         </div>
@@ -56,18 +56,18 @@ export const FeasibilityHeatmap: React.FC<FeasibilityHeatmapProps> = ({
           <button
             type="button"
             onClick={() => onMetricChange("wbgt")}
-            className={`border-[1.5px] border-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase cursor-pointer whitespace-nowrap ${
+            className={`border-[1.5px] border-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
               metric === "wbgt"
                 ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                 : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
             }`}
           >
-            Metric: WBGT (°C)
+            Metric: Perceived Temp (°C)
           </button>
           <button
             type="button"
             onClick={() => onMetricChange("drift")}
-            className={`border-[1.5px] border-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase cursor-pointer whitespace-nowrap ${
+            className={`border-[1.5px] border-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
               metric === "drift"
                 ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                 : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
@@ -78,7 +78,7 @@ export const FeasibilityHeatmap: React.FC<FeasibilityHeatmapProps> = ({
           <button
             type="button"
             onClick={onExportCsv}
-            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
           >
             Export Matrix CSV
           </button>
@@ -88,7 +88,7 @@ export const FeasibilityHeatmap: React.FC<FeasibilityHeatmapProps> = ({
       <div className="overflow-x-auto border border-[var(--black-ink)] bg-[var(--black-ink)]">
         <div className="heatmap-matrix-grid font-mono-tech">
           <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] text-[11px] font-bold py-2 px-1 text-center">
-            PACE \ HR
+            Pace \ Hr
           </div>
           {Array.from({ length: 24 }, (_, h) => (
             <div
@@ -135,24 +135,24 @@ export const FeasibilityHeatmap: React.FC<FeasibilityHeatmapProps> = ({
         <div className="flex flex-wrap gap-3">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 border border-[var(--black-ink)] bg-[#eaeae6] inline-block" />
-            COMPENSABLE (&lt;21°C / &lt;0.4°C/h)
+            Compensable (&lt;21°C / &lt;0.4°C/h)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 border border-[var(--black-ink)] bg-[#e4daad] inline-block" />
-            MODERATE DRIFT (21–25°C)
+            Moderate drift (21–25°C)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 border border-[var(--black-ink)] bg-[#f15007] inline-block" />
-            HIGH STRAIN (26–29°C)
+            High strain (26–29°C)
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-3 border border-[var(--black-ink)] bg-[#1a1210] inline-block" />
-            UNCOMPENSABLE (30°C+ / &gt;1.5°C/h)
+            Uncompensable (30°C+ / &gt;1.5°C/h)
           </span>
         </div>
         {calibration?.calibrated && (
           <span className="font-bold">
-            PERSONAL THRESHOLD: {calibration.personal_wbgt_threshold_c}°C WBGT (EF DECAY {calibration.ef_decay_total_pct}%, R²={calibration.r2})
+            Personal threshold: {calibration.personal_wbgt_threshold_c}°C (EF decay {calibration.ef_decay_total_pct}%, R²={calibration.r2})
           </span>
         )}
       </div>

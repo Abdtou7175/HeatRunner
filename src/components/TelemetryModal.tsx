@@ -71,11 +71,11 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
     >
       <div className="bg-[var(--grey-paper)] border-2 border-[var(--black-ink)] shadow-[8px_8px_0_var(--orange-safety)] max-w-2xl w-full p-5 max-h-[88vh] overflow-y-auto">
         <div className="flex justify-between items-center border-b border-[var(--black-ink)] pb-2.5 mb-4">
-          <strong className="font-mono-tech text-sm uppercase">{titleMap[modal.type]}</strong>
+          <strong className="font-mono-tech text-sm">{titleMap[modal.type]}</strong>
           <button
             type="button"
             onClick={onClose}
-            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-3 py-1.5 font-mono-tech text-xs font-bold uppercase hover:bg-[var(--black-ink)] hover:text-[var(--white)] cursor-pointer"
+            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-3 py-1.5 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] cursor-pointer"
           >
             Close
           </button>
@@ -85,21 +85,21 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
           <div className="space-y-3 text-sm">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--black-ink)] p-3">
               <div>
-                <span className="block text-[10px] text-[var(--grey-mid)]">STANDARD</span>
+                <span className="block text-[10px] text-[var(--grey-mid)]">Standard</span>
                 <strong>ISO 7243 / NOAA</strong>
               </div>
               <div>
-                <span className="block text-[10px] text-[var(--grey-mid)]">MAX DELTA</span>
+                <span className="block text-[10px] text-[var(--grey-mid)]">Max delta</span>
                 <strong>±{modal.data.verified_max_error_c}°C</strong>
               </div>
               <div>
-                <span className="block text-[10px] text-[var(--grey-mid)]">300-SEG LATENCY</span>
+                <span className="block text-[10px] text-[var(--grey-mid)]">300-seg latency</span>
                 <strong>{modal.data.measured_300_seg_latency_ms} ms</strong>
               </div>
               <div>
-                <span className="block text-[10px] text-[var(--grey-mid)]">SUITE STATUS</span>
+                <span className="block text-[10px] text-[var(--grey-mid)]">Suite status</span>
                 <strong className={modal.data.all_passed ? "text-emerald-700" : "text-red-700"}>
-                  {modal.data.all_passed ? "ALL PASSED" : "FAILED"}
+                  {modal.data.all_passed ? "All passed" : "Failed"}
                 </strong>
               </div>
             </div>
@@ -122,15 +122,15 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                       <td className="p-2">{c.ref_wbgt_c}°C</td>
                       <td className="p-2">{c.vec_wbgt_c}°C</td>
                       <td className="p-2">{c.abs_err_c}°C</td>
-                      <td className="p-2 font-bold">{c.passed ? "PASS" : "FAIL"}</td>
+                      <td className="p-2 font-bold">{c.passed ? "Pass" : "Fail"}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             <div className="font-mono-tech text-xs flex gap-4">
-              <span>Dead-zone buoyancy floor: {modal.data.deadzone_check_passed ? "PASS" : "FAIL"}</span>
-              <span>Minetti level baseline (3.60 J/kg/m): {modal.data.minetti_check_passed ? "PASS" : "FAIL"}</span>
+              <span>Dead-zone buoyancy floor: {modal.data.deadzone_check_passed ? "Pass" : "Fail"}</span>
+              <span>Minetti level baseline (3.60 J/kg/m): {modal.data.minetti_check_passed ? "Pass" : "Fail"}</span>
             </div>
           </div>
         )}
@@ -150,29 +150,29 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--black-ink)] p-3">
                   <div>
-                    <span className="block text-[10px] text-[var(--grey-mid)]">BASELINE EF</span>
+                    <span className="block text-[10px] text-[var(--grey-mid)]">Baseline EF</span>
                     <strong>{modal.data.baseline_ef}</strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[var(--grey-mid)]">FINAL EF</span>
+                    <span className="block text-[10px] text-[var(--grey-mid)]">Final EF</span>
                     <strong>{modal.data.final_ef}</strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[var(--grey-mid)]">EF DECAY</span>
+                    <span className="block text-[10px] text-[var(--grey-mid)]">EF decay</span>
                     <strong>{modal.data.ef_decay_total_pct}%</strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[var(--grey-mid)]">PERSONAL THRESHOLD</span>
+                    <span className="block text-[10px] text-[var(--grey-mid)]">Personal threshold</span>
                     <strong className="text-[var(--orange-safety)]">
                       {modal.data.personal_wbgt_threshold_c} °C WBGT
                     </strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[var(--grey-mid)]">WBGT SLOPE</span>
+                    <span className="block text-[10px] text-[var(--grey-mid)]">WBGT slope</span>
                     <strong>{modal.data.wbgt_sensitivity_pct_per_c} %/°C</strong>
                   </div>
                   <div>
-                    <span className="block text-[10px] text-[var(--grey-mid)]">MODEL FIT R²</span>
+                    <span className="block text-[10px] text-[var(--grey-mid)]">Model fit R²</span>
                     <strong>{modal.data.r2}</strong>
                   </div>
                 </div>
@@ -214,7 +214,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
           <div className="space-y-3 text-xs">
             <div className="font-mono-tech bg-[var(--white)] border border-[var(--black-ink)] p-3 flex flex-wrap justify-between gap-2">
               <span>
-                SOURCE: <strong>{modal.enrich?.sources.weather ?? "Loading..."}</strong>
+                Source: <strong>{modal.enrich?.sources.weather ?? "Loading..."}</strong>
               </span>
               <span>
                 METAR:{" "}
@@ -288,7 +288,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                     {modal.simSegments.filter((_, i) => i % 5 === 0).map((seg) => (
                       <tr key={seg.idx} className="border-t border-[var(--grey-paper)]">
                         <td className="p-1.5 font-bold">#{seg.idx}</td>
-                        <td className="p-1.5 uppercase">{seg.surface}</td>
+                        <td className="p-1.5 capitalize">{seg.surface}</td>
                         <td className="p-1.5">{seg.ele.toFixed(0)}m</td>
                         <td className="p-1.5">
                           {seg.ta_c}° / {seg.rh_pct}%
@@ -343,7 +343,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                   <button
                     type="button"
                     onClick={() => onStartStravaOAuth(modal.oauthUrl!)}
-                    className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-3 py-1.5 font-mono-tech font-bold uppercase cursor-pointer"
+                    className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-3 py-1.5 font-mono-tech font-bold cursor-pointer"
                   >
                     {modal.stravaToken ? "Reconnect Strava" : "Authorize via Strava"}
                   </button>
@@ -363,7 +363,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                         <button
                           type="button"
                           onClick={() => onPullStravaStream(String(a.id), modal.stravaToken!)}
-                          className="border border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] px-2.5 py-1 font-mono-tech uppercase cursor-pointer"
+                          className="border border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] px-2.5 py-1 font-mono-tech cursor-pointer"
                         >
                           Load Streams
                         </button>
@@ -384,7 +384,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
 
             <div className="border-t border-[var(--black-ink)] pt-3">
               <div className="font-mono-tech font-bold mb-2">Direct Activity ID + Bearer Token Pull:</div>
-              <label className="block font-mono-tech text-[11px] font-bold">STRAVA ACTIVITY ID</label>
+              <label className="block font-mono-tech text-[11px] font-bold">Strava activity ID</label>
               <input
                 value={manualActId}
                 onChange={(e) => setManualActId(e.target.value)}
@@ -392,7 +392,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                 className="w-full border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-2 font-mono-tech text-xs mt-1 mb-2.5"
               />
               <label className="block font-mono-tech text-[11px] font-bold">
-                OAUTH ACCESS TOKEN (SCOPE: activity:read)
+                OAuth access token (scope: activity:read)
               </label>
               <input
                 type="password"
@@ -408,7 +408,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                     onPullStravaStream(manualActId.trim(), manualToken.trim());
                   }
                 }}
-                className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-4 py-2 font-mono-tech text-xs font-bold uppercase cursor-pointer"
+                className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-4 py-2 font-mono-tech text-xs font-bold cursor-pointer"
               >
                 Pull 1 Hz Streams in Worker
               </button>

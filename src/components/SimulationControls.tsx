@@ -94,13 +94,13 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA, HISTORICAL ERA5, OR 7-DAY FORECAST) */}
         <div className="flex flex-col gap-1.5">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="activity-date">
-            <span>ACTIVITY DATE ({tzLabel})</span>
+            <span>Activity date ({tzLabel})</span>
             {isForecast ? (
-              <span className="text-[11px] uppercase text-[var(--cobalt)] font-bold tabular-nums">
+              <span className="text-[11px] text-[var(--cobalt)] font-bold tabular-nums">
                 Forecast (+{Math.abs(deltaDays)}d)
               </span>
             ) : dateSource === "file" ? (
-              <span className="text-[11px] uppercase text-[var(--orange-safety)]">From GPX</span>
+              <span className="text-[11px] text-[var(--orange-safety)]">From GPX</span>
             ) : null}
           </label>
           <div className="flex flex-wrap gap-1.5 items-center">
@@ -124,7 +124,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   ? `Revert to original activity date (${originalDateIso})`
                   : "Active route has no embedded GPX activity date"
               }
-              className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold uppercase whitespace-nowrap shrink-0 ${
+              className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 ${
                 !originalDateIso
                   ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
                   : dateIso === originalDateIso
@@ -150,7 +150,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   key={label as string}
                   type="button"
                   onClick={() => onDateChange(target)}
-                  className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold uppercase cursor-pointer whitespace-nowrap shrink-0 ${
+                  className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
                     active
                       ? offsetNum > 0
                         ? "bg-[var(--cobalt)] text-[var(--white)]"
@@ -169,7 +169,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
         <div className="mt-3 flex flex-col gap-1.5">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="start-time">
-            <span>START TIME</span>
+            <span>Start time</span>
             <span className="tabular-nums">
               {formatHourClock(startHour)} {tzLabel}
             </span>
@@ -191,7 +191,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
         <div className="mt-3 flex flex-col gap-1.5">
           <div className="font-mono-tech text-xs font-bold flex justify-between items-center gap-2">
-            <span>{mode === "running" ? "TARGET PACE" : "TARGET SPEED"}</span>
+            <span>{mode === "running" ? "Target pace" : "Target speed"}</span>
             <span className="tabular-nums">
               {formatPaceOrSpeed(targetSpeedMs, mode)}
               {useDynamicPace && hasRecordedPace && simData
@@ -226,7 +226,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     ? "Scale each 50m segment from actual recorded pace"
                     : "No recorded speed stream in activity"
                 }
-                className={`py-1.5 px-2 font-mono-tech text-[10px] font-bold uppercase whitespace-nowrap ${
+                className={`py-1.5 px-2 font-mono-tech text-[10px] font-bold whitespace-nowrap ${
                   !hasRecordedPace
                     ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
                     : useDynamicPace
@@ -240,7 +240,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 type="button"
                 onClick={() => onDynamicPaceChange(false)}
                 title="Failsafe: apply flat slider pace uniformly across all segments"
-                className={`py-1.5 px-2 font-mono-tech text-[10px] font-bold uppercase cursor-pointer whitespace-nowrap ${
+                className={`py-1.5 px-2 font-mono-tech text-[10px] font-bold cursor-pointer whitespace-nowrap ${
                   !useDynamicPace || !hasRecordedPace
                     ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                     : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
@@ -253,7 +253,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               <button
                 type="button"
                 onClick={onMatchRecordedPace}
-                className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2 py-1.5 font-mono-tech text-[10px] font-bold uppercase hover:bg-[var(--cream-tab)] cursor-pointer whitespace-nowrap shrink-0"
+                className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2 py-1.5 font-mono-tech text-[10px] font-bold hover:bg-[var(--cream-tab)] cursor-pointer whitespace-nowrap shrink-0"
               >
                 Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
               </button>
@@ -263,7 +263,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
         <div className="mt-3 flex flex-col gap-1.5">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="athlete-mass">
-            <span>ATHLETE BODY MASS</span>
+            <span>Athlete body mass</span>
             <span className="tabular-nums">{massKg} kg</span>
           </label>
           <input
@@ -283,13 +283,13 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
         <div className="mt-3 flex flex-col gap-1.5">
           <div className="font-mono-tech text-xs font-bold">
-            <span>DISCIPLINE</span>
+            <span>Discipline</span>
           </div>
           <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
             <button
               type="button"
               onClick={() => onModeChange("running")}
-              className={`py-2 px-3 font-mono-tech text-xs font-bold uppercase cursor-pointer whitespace-nowrap ${
+              className={`py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
                 mode === "running"
                   ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                   : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
@@ -300,7 +300,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             <button
               type="button"
               onClick={() => onModeChange("cycling")}
-              className={`py-2 px-3 font-mono-tech text-xs font-bold uppercase cursor-pointer whitespace-nowrap ${
+              className={`py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
                 mode === "cycling"
                   ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                   : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
@@ -313,13 +313,13 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
         <div className="mt-3 flex flex-col gap-1.5">
           <div className="font-mono-tech text-xs font-bold">
-            <span>WEATHER BASELINE</span>
+            <span>Weather baseline</span>
           </div>
           <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
             <button
               type="button"
               onClick={() => onMetarChange(false)}
-              className={`py-2 px-3 font-mono-tech text-xs font-bold uppercase cursor-pointer whitespace-nowrap ${
+              className={`py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
                 !useMetar || isNonLiveDate
                   ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
                   : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
@@ -336,7 +336,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   ? "Live airport METAR only applies to today's simulations"
                   : "Blend live NOAA Aviation Weather METAR temp, wind & pressure"
               }
-              className={`py-2 px-3 font-mono-tech text-xs font-bold uppercase whitespace-nowrap ${
+              className={`py-2 px-3 font-mono-tech text-xs font-bold whitespace-nowrap ${
                 isNonLiveDate
                   ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
                   : useMetar

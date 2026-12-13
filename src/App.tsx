@@ -1,13 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
-import { ArchitectureDossier } from "./components/ArchitectureDossier";
 import { FeasibilityHeatmap } from "./components/FeasibilityHeatmap";
 import { SimulationControls } from "./components/SimulationControls";
 import { TelemetryModal, type ModalState } from "./components/TelemetryModal";
 import { ThermalMapViewport } from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
 import type {
-  BenchmarkReport,
   CalibrationResult,
   DisciplineMode,
   EnrichResponse,
@@ -486,20 +484,6 @@ export default function App() {
     }
   };
 
-  const handleOpenBenchmarks = async () => {
-    try {
-      const res = await fetch("/api/benchmarks");
-      const data = (await res.json()) as BenchmarkReport;
-      setModal({ type: "benchmarks", data });
-    } catch (err) {
-      setModal({
-        type: "error",
-        title: "Benchmark Error",
-        message: err instanceof Error ? err.message : "Unable to execute verification benchmarks.",
-      });
-    }
-  };
-
   const handleExportCsv = () => {
     if (!simData) return;
     const rows = simData.matrix.rows;
@@ -603,28 +587,28 @@ export default function App() {
                   massKg
                 )
               }
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-4 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-4 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
             >
               Run Simulation
             </button>
             <button
               type="button"
               onClick={handleUploadClick}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
             >
               Upload .GPX
             </button>
             <button
               type="button"
               onClick={handleOpenStrava}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--cobalt)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--cobalt)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
             >
               {stravaToken ? "Strava Connected" : "Connect Strava OAuth"}
             </button>
             <button
               type="button"
               onClick={loadDemoRoute}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
             >
               Load Demo Route (12.4 km)
             </button>
@@ -632,22 +616,22 @@ export default function App() {
               type="button"
               disabled={segments.length < 2}
               onClick={handleSaveCurrentRoute}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
             >
               {saveFeedback ? "Saved Slot ✓" : "Save Route"}
             </button>
             <button
               type="button"
               onClick={handleCalibrate}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold uppercase tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
             >
-              Calibrate Cardiac Drift
+              Calibrate Profile
             </button>
           </div>
 
           {savedRoutes.length > 0 && (
             <div className="pt-2.5 border-t border-[var(--black-ink)]/25 flex flex-wrap items-center gap-2">
-              <span className="font-mono-tech text-[11px] font-bold uppercase text-[var(--grey-dark)] mr-1 whitespace-nowrap">
+              <span className="font-mono-tech text-[11px] font-bold text-[var(--grey-dark)] mr-1 whitespace-nowrap">
                 Saved Routes:
               </span>
               {savedRoutes.map((slot) => {
@@ -664,7 +648,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => handleLoadSavedSlot(slot)}
-                      className="px-2.5 py-1 font-bold uppercase hover:underline cursor-pointer whitespace-nowrap tabular-nums"
+                      className="px-2.5 py-1 font-bold hover:underline cursor-pointer whitespace-nowrap tabular-nums"
                     >
                       {slot.name} · {slot.distanceKm} km{slot.hasHr ? " · HR" : ""}
                     </button>
@@ -857,18 +841,6 @@ export default function App() {
             runSimulation(segments, enrichData, dateIso, hr, spd, mode, useDynamicPace);
           }}
           onExportCsv={handleExportCsv}
-        />
-
-        {/* 4-COLUMN LIVE BIOPHYSICAL TELEMETRY STRIPS (KEPT SIDE-BY-SIDE PER USER) */}
-        <ArchitectureDossier
-          simData={simData}
-          enrichData={enrichData}
-          onInspectMeteo={() => setModal({ type: "meteo", enrich: enrichData })}
-          onInspectSchema={() =>
-            setModal({ type: "schema", segments, simSegments: simData?.segments })
-          }
-          onRunBenchmarks={handleOpenBenchmarks}
-          onCalibrate={handleCalibrate}
         />
 
         {/* FOOTER */}

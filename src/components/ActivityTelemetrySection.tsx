@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RefreshCw, Sparkles } from "lucide-react";
 import type { DisciplineMode, RouteSegment, SimulateResponse } from "../types/telemetry";
 import { analyzeActivityTelemetry, formatSpeedMetric } from "../utils/telemetryInsights";
 
@@ -33,6 +34,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     wind: false,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [aiSummary, setAiSummary] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState<boolean>(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const analysis = useMemo(() => {
     if (!simData || simData.segments.length < 2) return null;
@@ -42,6 +47,88 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       mode,
     });
   }, [segments, simData, mode]);
+
+  const summaryPayload = useMemo(() => {
+    if (!simData || !analysis) return null;
+    const n = simData.segments.length;
+    const dzPct =
+      simData.summary.deadzone_count > 0
+        ? Math.max(1, Math.round((simData.summary.deadzone_count / Math.max(1, n)) * 100))
+        : 0;
+    return {
+      mode,
+      distanceKm: Number(((n * 50) / 1000).toFixed(1)),
+      durationMin: simData.summary.est_duration_min,
+      avgPaceOrSpeed: formatSpeedMetric(analysis.meanSpeedMs, mode),
+      paceFadePct: analysis.paceFadePct,
+      elevationGainM: simData.summary.ele_gain_m,
+      hrMean: analysis.hrMean,
+      hrMax: analysis.hrMax,
+      hrDriftBpm: analysis.hrDriftBpm,
+      cadenceMean: analysis.cadenceMean,
+      cadenceDrift: analysis.cadenceDrift,
+      cadenceUnit: analysis.cadenceUnit,
+      airTempC: simData.summary.ta_mean_c,
+      humidityPct: Math.round(simData.summary.rh_mean_pct),
+      meanPerceivedTempC: Number(simData.summary.mean_wbgt_c.toFixed(1)),
+      peakPerceivedTempC: Number(simData.summary.peak_wbgt_c.toFixed(1)),
+      sweatLossLHr: simData.summary.mean_sweat_l_hr,
+      meanWindReliefMs: Number(simData.summary.v_app_mean_ms.toFixed(1)),
+      minWindReliefMs: Number(simData.summary.v_app_min_ms.toFixed(1)),
+      deadzonePct: dzPct,
+    };
+  }, [simData, analysis, mode]);
+
+  const payloadKey = useMemo(
+    () => (summaryPayload ? JSON.stringify(summaryPayload) : null),
+    [summaryPayload]
+  );
+
+  const fetchAiSummary = useCallback(
+    async (forceRefresh = false) => {
+      if (!summaryPayload) return;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setAiLoading(true);
+      setAiError(null);
+      try {
+        const res = await fetch("/api/effort-summary", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ...summaryPayload, forceRefresh }),
+          signal: controller.signal,
+        });
+        const data = (await res.json()) as { summary?: string; error?: string };
+        if (!res.ok || !data.summary) {
+          throw new Error(data.error || "Unable to generate effort summary.");
+        }
+        if (!controller.signal.aborted) {
+          setAiSummary(data.summary);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        setAiError(err instanceof Error ? err.message : "Unable to generate effort summary.");
+      } finally {
+        if (!controller.signal.aborted) {
+          setAiLoading(false);
+        }
+      }
+    },
+    [summaryPayload]
+  );
+
+  useEffect(() => {
+    if (!payloadKey) return;
+    const timer = window.setTimeout(() => {
+      fetchAiSummary(false);
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      abortRef.current?.abort();
+    };
+  }, [payloadKey, fetchAiSummary]);
 
   if (!simData || !analysis) {
     return null;
@@ -178,7 +265,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] p-5 flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grey-dark)] pb-3">
           <div>
-            <h2 className="font-display text-lg font-extrabold uppercase tracking-tight text-[var(--white)]">
+            <h2 className="font-display text-lg font-extrabold tracking-tight text-[var(--white)]">
               Activity Telemetry Overlay (0 – {totalKm} km)
             </h2>
           </div>
@@ -192,7 +279,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   type="button"
                   disabled={!ch.available}
                   onClick={() => toggleChannel(ch.key)}
-                  className={`border px-2.5 py-1.5 font-mono-tech text-[11px] font-bold uppercase whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 ${
+                  className={`border px-2.5 py-1.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 ${
                     !ch.available
                       ? "border-[var(--grey-dark)] text-[var(--grey-mid)] opacity-45 cursor-not-allowed"
                       : active
@@ -221,8 +308,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             const val = ch.getVal(activeIdx);
             return (
               <div key={ch.key}>
-                <span className="block text-[10px] text-[#989a9b] uppercase">
-                  {ch.label} {hoverIdx !== null ? `@ ${activeKm}km` : "Range"}
+                <span className="block text-[10px] text-[#989a9b]">
+                  {ch.label} {hoverIdx !== null ? `@ ${activeKm} km` : "range"}
                 </span>
                 <strong className="text-sm" style={{ color: ch.color }}>
                   {hoverIdx !== null
@@ -389,7 +476,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               }
             >
               <div className="font-bold text-[var(--white)] border-b border-[var(--grey-dark)] pb-1 mb-1">
-                KM {activeKm} · SEG #{activeSeg.idx}
+                {activeKm} km · Seg #{activeSeg.idx}
               </div>
               <div className="space-y-0.5">
                 {channelScales.map(({ ch }) => {
@@ -410,8 +497,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
 
         <div className="pt-2 border-t border-[var(--grey-dark)] flex flex-wrap justify-between gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
           <span>
-            SEG #{activeSeg.idx} · KM {activeKm} ({activeSeg.surface.toUpperCase()} · ALB{" "}
-            {activeSeg.albedo}) · ELE {activeSeg.ele.toFixed(0)}m (
+            Seg #{activeSeg.idx} · {activeKm} km ({activeSeg.surface} · Albedo{" "}
+            {activeSeg.albedo}) · Ele {activeSeg.ele.toFixed(0)}m (
             {activeRaw ? `${(activeRaw.grade * 100).toFixed(1)}%` : "0.0%"})
           </span>
           <span>
@@ -419,16 +506,58 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             <strong className="text-[var(--white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
             <strong className="text-[#22d3ee]">{activeSeg.v_app_ms} m/s</strong>
             {activeSeg.deadzone && (
-              <strong className="text-[var(--orange-vivid)]"> · [DEAD-ZONE]</strong>
+              <strong className="text-[var(--orange-vivid)]"> · [Dead-zone]</strong>
             )}
           </span>
         </div>
       </div>
 
-      {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS */}
+      {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS + GEMINI AI SUMMARY */}
       <div className="bg-[var(--white)] text-[var(--black-ink)] px-6 py-7 sm:px-8 sm:py-8 flex flex-col gap-5 font-mono-tech">
-        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-3 flex justify-between items-center">
+        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-3 flex justify-between items-center gap-3">
           <span>Effort insights</span>
+          <button
+            type="button"
+            onClick={() => fetchAiSummary(true)}
+            disabled={aiLoading}
+            title="Regenerate AI summary"
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--grey-mid)] hover:text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${aiLoading ? "animate-spin" : ""}`} />
+            <span>Refresh summary</span>
+          </button>
+        </div>
+
+        {/* Strava-style Gemini Flash-Lite narrative summary */}
+        <div className="border-l-2 border-[var(--orange-safety)] bg-[#f7f7f5] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--orange-safety)] mb-1.5">
+            <Sparkles className="w-3.5 h-3.5 shrink-0" />
+            <span>Activity summary</span>
+          </div>
+          {aiLoading && !aiSummary ? (
+            <p className="text-[13px] text-[var(--grey-mid)] leading-relaxed">
+              Analyzing pace, heart rate, and heat conditions...
+            </p>
+          ) : aiError ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--grey-dark)]">
+              <span>{aiError}</span>
+              <button
+                type="button"
+                onClick={() => fetchAiSummary(true)}
+                className="underline font-bold text-[var(--black-ink)] cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : (
+            <p
+              className={`text-[13.5px] leading-relaxed text-[#141413] transition-opacity ${
+                aiLoading ? "opacity-55" : "opacity-100"
+              }`}
+            >
+              {aiSummary}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col divide-y divide-dashed divide-[var(--grey-paper)]">

@@ -8,6 +8,7 @@ import type {
   RouteSegment,
 } from "./src/types/telemetry.ts";
 import { enrichRouteContext, syntheticDiurnalWeather } from "./src/server/externalApis.ts";
+import { generateEffortSummary, type EffortSummaryPayload } from "./src/server/geminiClient.ts";
 import {
   calibrateCardiacDrift,
   computeFeasibilityMatrix,
@@ -521,6 +522,64 @@ async function startServer() {
 
   app.get("/api/benchmarks", (_req, res) => {
     res.json(runReferenceBenchmarks());
+  });
+
+  app.post("/api/effort-summary", async (req, res) => {
+    try {
+      const b = req.body ?? {};
+      const num = (v: unknown, fallback: number, min: number, max: number) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+      };
+      const optNum = (v: unknown, min: number, max: number): number | null => {
+        if (v == null) return null;
+        const n = Number(v);
+        return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : null;
+      };
+
+      const mode: "running" | "cycling" = b.mode === "cycling" ? "cycling" : "running";
+      const avgPaceOrSpeed =
+        typeof b.avgPaceOrSpeed === "string" && b.avgPaceOrSpeed.trim().length > 0
+          ? b.avgPaceOrSpeed.trim().slice(0, 24)
+          : mode === "cycling"
+            ? "28.0 km/h"
+            : "5:00 /km";
+
+      const payload: EffortSummaryPayload = {
+        mode,
+        distanceKm: Number(num(b.distanceKm, 5, 0.1, 500).toFixed(1)),
+        durationMin: Math.round(num(b.durationMin, 30, 1, 1440)),
+        avgPaceOrSpeed,
+        paceFadePct: Number(num(b.paceFadePct, 0, -80, 150).toFixed(1)),
+        elevationGainM: Math.round(num(b.elevationGainM, 0, 0, 10000)),
+        hrMean: optNum(b.hrMean, 40, 240),
+        hrMax: optNum(b.hrMax, 40, 250),
+        hrDriftBpm: optNum(b.hrDriftBpm, -60, 80),
+        cadenceMean: optNum(b.cadenceMean, 30, 240),
+        cadenceDrift: optNum(b.cadenceDrift, -60, 60),
+        cadenceUnit: mode === "cycling" ? "rpm" : "spm",
+        airTempC: Number(num(b.airTempC, 22, -30, 60).toFixed(1)),
+        humidityPct: Math.round(num(b.humidityPct, 50, 1, 100)),
+        meanPerceivedTempC: Number(num(b.meanPerceivedTempC, 20, -20, 55).toFixed(1)),
+        peakPerceivedTempC: Number(num(b.peakPerceivedTempC, 22, -20, 55).toFixed(1)),
+        sweatLossLHr: Number(num(b.sweatLossLHr, 0.8, 0.1, 4.5).toFixed(2)),
+        meanWindReliefMs: Number(num(b.meanWindReliefMs, 3.0, 0, 40).toFixed(1)),
+        minWindReliefMs: Number(num(b.minWindReliefMs, 2.0, 0, 40).toFixed(1)),
+        deadzonePct: Math.round(num(b.deadzonePct, 0, 0, 100)),
+      };
+
+      const forceRefresh = Boolean(b.forceRefresh);
+      const result = await generateEffortSummary(payload, forceRefresh);
+      res.json(result);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unable to generate AI effort summary.";
+      const status = /API_KEY|PERMISSION_DENIED|not configured/i.test(msg)
+        ? 503
+        : /RESOURCE_EXHAUSTED|429/i.test(msg)
+          ? 429
+          : 500;
+      res.status(status).json({ error: msg });
+    }
   });
 
   // ---------------------------------------------------------------------------

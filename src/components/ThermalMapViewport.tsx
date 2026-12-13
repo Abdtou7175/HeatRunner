@@ -567,7 +567,7 @@ function drawRouteAnnotations(
     ctx,
     pStart.x,
     pStart.y - (startFinishClose ? 20 : 14),
-    "START",
+    "Start",
     "#d7d8d8",
     "rgba(4,3,1,0.92)",
     "#ffffff",
@@ -580,7 +580,7 @@ function drawRouteAnnotations(
       ctx,
       pEnd.x,
       pEnd.y + (startFinishClose ? 20 : 14),
-      "FINISH",
+      "Finish",
       "#f8521e",
       "rgba(4,3,1,0.92)",
       "#e4daad",
@@ -599,7 +599,7 @@ function drawRouteAnnotations(
         ctx,
         pTurn.x,
         pTurn.y - 16,
-        `180° TURN · ${analysis.turnaroundKm ?? "?"} KM`,
+        `180° Turn · ${analysis.turnaroundKm ?? "?"} km`,
         "#f8521e",
         "rgba(4,3,1,0.95)",
         "#f8521e",
@@ -628,11 +628,13 @@ function drawRouteAnnotations(
       const ly = p.y + ny * 24;
       const isHotWind = windLabel === "TAILWIND";
       const accent = isHotWind ? "#f8521e" : windLabel === "HEADWIND" ? "#22d3ee" : "#e4daad";
+      const displayWind =
+        windLabel === "TAILWIND" ? "Tailwind" : windLabel === "HEADWIND" ? "Headwind" : "Crosswind";
       drawCanvasTag(
         ctx,
         lx,
         ly,
-        `${prefix} · ${windLabel}`,
+        `${prefix} · ${displayWind}`,
         accent,
         "rgba(4,3,1,0.9)",
         accent,
@@ -642,10 +644,10 @@ function drawRouteAnnotations(
     };
 
     if (analysis.outboundStats) {
-      drawLegCallout(outMidIdx, "▶ GOING", analysis.outboundStats.dominantWind);
+      drawLegCallout(outMidIdx, "▶ Going", analysis.outboundStats.dominantWind);
     }
     if (analysis.returnStats) {
-      drawLegCallout(retMidIdx, "▶ BACK", analysis.returnStats.dominantWind);
+      drawLegCallout(retMidIdx, "▶ Back", analysis.returnStats.dominantWind);
     }
   }
 
@@ -1373,7 +1375,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       aria-label="3D Thermal Ribbon Visualization"
     >
       <div className="px-5 py-3 border-b border-[var(--grey-dark)] flex flex-wrap justify-between items-center gap-2 font-mono-tech text-xs">
-        <span className="font-bold uppercase">Route Thermal Map</span>
+        <span className="font-bold">Route Thermal Map</span>
         <div className="flex flex-wrap items-center gap-1.5">
           {(
             [
@@ -1387,7 +1389,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               key={id}
               type="button"
               onClick={() => setBasemap(id)}
-              className={`border px-2 py-1 text-[11px] uppercase cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`border px-2 py-1 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
                 basemap === id
                   ? "border-[var(--orange-safety)] bg-[var(--orange-safety)] text-[var(--black-ink)] font-bold"
                   : "border-[var(--grey-mid)] text-[var(--grey-paper)] hover:bg-[var(--grey-dark)]"
@@ -1402,7 +1404,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       {/* Sub-toolbar: Map Layer Coloring & Out-and-Back Lane Separation */}
       <div className="px-5 py-2 border-b border-[var(--grey-dark)] bg-[#141414] flex flex-wrap justify-between items-center gap-2 font-mono-tech text-[11px]">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[var(--grey-mid)] mr-1">LAYER:</span>
+          <span className="text-[var(--grey-mid)] mr-1">Layer:</span>
           {(
             [
               ["wind", "Wind Relief (m/s)"],
@@ -1429,25 +1431,25 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             type="button"
             onClick={() => setShowWindFlow((v) => !v)}
             title="Toggle live directional wind streamlines on the map"
-            className={`border px-2.5 py-0.5 text-[11px] uppercase cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`border px-2.5 py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
               showWindFlow
                 ? "border-[#06b6d4] bg-[#06b6d4] text-[var(--black-ink)] font-bold"
                 : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
             }`}
           >
-            {showWindFlow ? "Wind Flow: ON" : "Wind Flow: OFF"}
+            {showWindFlow ? "Wind Flow: On" : "Wind Flow: Off"}
           </button>
           <button
             type="button"
             onClick={() => setSplitLanes((v) => !v)}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
-            className={`border px-2.5 py-0.5 text-[11px] uppercase cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`border px-2.5 py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
               splitLanes
                 ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] font-bold"
                 : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
             }`}
           >
-            {splitLanes ? "Split Lanes: ON" : "Split Lanes: OFF"}
+            {splitLanes ? "Split Lanes: On" : "Split Lanes: Off"}
           </button>
         </div>
       </div>
@@ -1478,11 +1480,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
         <div className="absolute top-3 left-3.5 right-3.5 flex flex-wrap justify-between gap-2 pointer-events-none z-10 font-mono-tech text-[11px]">
           <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2.5 py-1 tabular-nums">
-            AIR: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.ta_mean_c}°C` : "--"}</strong>
+            Air: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.ta_mean_c}°C` : "--"}</strong>
             {" · "}
             RH: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
             {" · "}
-            DEW: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
+            Dew: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
           </div>
           <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2.5 py-1 flex items-center gap-2 tabular-nums">
             {summary && (
@@ -1507,7 +1509,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               </svg>
             )}
             <span>
-              WIND FROM{" "}
+              Wind from{" "}
               <strong className="text-[var(--orange-safety)]">
                 {summary ? `${summary.wind_from_mean_deg}°` : "--"}
               </strong>{" "}
@@ -1516,7 +1518,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 {summary ? `${Math.round((summary.wind_from_mean_deg + 180) % 360)}°` : "--"}
               </strong>
               {" · "}
-              DZ: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} SEGS</strong>
+              Dead-zones: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} segs</strong>
             </span>
           </div>
         </div>
@@ -1609,7 +1611,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
         {isLoading && (
           <div className="absolute inset-0 bg-[#040301]/65 z-20 flex items-center justify-center font-mono-tech text-xs text-[var(--orange-vivid)]">
-            CALCULATING HEAT STRAIN...
+            Calculating heat strain...
           </div>
         )}
       </div>

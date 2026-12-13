@@ -43,7 +43,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
         <div>
           <div className="flex justify-between items-start border-b border-current pb-2.5">
             <span className="font-display text-5xl font-extrabold leading-none tracking-tighter">01</span>
-            <span className="font-mono-tech text-[11px] font-bold uppercase text-right">
+            <span className="font-mono-tech text-[11px] font-bold text-right">
               Atmosphere &amp;
               <br />
               Psychrometrics
@@ -52,7 +52,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
 
           <div className="my-3.5">
             <div className="flex items-baseline justify-between border-b border-dashed border-current pb-2 mb-2.5">
-              <span className="font-mono-tech text-[11px] font-bold uppercase">Air Temp (T_a)</span>
+              <span className="font-mono-tech text-[11px] font-bold">Air Temp (T_a)</span>
               <div className="text-right font-mono-tech tabular-nums">
                 <strong className="font-display text-2xl font-extrabold">
                   {s ? `${s.ta_mean_c}°C` : "--"}
@@ -94,7 +94,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
           <button
             type="button"
             onClick={onInspectMeteo}
-            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
           >
             24h Meteo Table
           </button>
@@ -107,16 +107,16 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
         <div>
           <div className="flex justify-between items-start border-b border-current pb-2.5">
             <span className="font-display text-5xl font-extrabold leading-none tracking-tighter">02</span>
-            <span className="font-mono-tech text-[11px] font-bold uppercase text-right">
+            <span className="font-mono-tech text-[11px] font-bold text-right">
               Solar, Surface
               <br />
-              &amp; DEM 90M
+              &amp; DEM 90m
             </span>
           </div>
 
           <div className="my-3.5">
             <div className="flex items-baseline justify-between border-b border-dashed border-[var(--grey-mid)] pb-2 mb-2.5">
-              <span className="font-mono-tech text-[11px] font-bold uppercase">Solar GHI</span>
+              <span className="font-mono-tech text-[11px] font-bold">Solar GHI</span>
               <div className="text-right font-mono-tech tabular-nums">
                 <strong className="font-display text-2xl font-extrabold text-[var(--orange-safety)]">
                   {s ? `${s.mean_ghi_wm2} W/m²` : "--"}
@@ -160,7 +160,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
           <button
             type="button"
             onClick={onInspectSchema}
-            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase hover:bg-[var(--orange-safety)] transition-colors cursor-pointer whitespace-nowrap"
+            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--orange-safety)] transition-colors cursor-pointer whitespace-nowrap"
           >
             Segment Table
           </button>
@@ -173,7 +173,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
         <div>
           <div className="flex justify-between items-start border-b border-current pb-2.5">
             <span className="font-display text-5xl font-extrabold leading-none tracking-tighter">03</span>
-            <span className="font-mono-tech text-[11px] font-bold uppercase text-right">
+            <span className="font-mono-tech text-[11px] font-bold text-right">
               Wind Vectors
               <br />
               &amp; Liljegren WBGT
@@ -182,7 +182,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
 
           <div className="my-3.5">
             <div className="flex items-baseline justify-between border-b border-dashed border-current pb-2 mb-2.5">
-              <span className="font-mono-tech text-[11px] font-bold uppercase">Mean / Peak WBGT</span>
+              <span className="font-mono-tech text-[11px] font-bold">Mean / Peak Perceived</span>
               <div className="text-right font-mono-tech tabular-nums">
                 <strong className="font-display text-2xl font-extrabold text-[var(--orange-safety)]">
                   {s ? `${s.mean_wbgt_c}°C` : "--"}
@@ -219,7 +219,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
               <div className="flex justify-between gap-2 border-t border-dashed border-current pt-1.5 text-[11px]">
                 <dt className="font-bold">Tailwind Dead-Zones</dt>
                 <dd className="font-extrabold text-[var(--orange-safety)]">
-                  {s ? `${s.deadzone_count} / ${totalSegs} SEGS` : "--"}
+                  {s ? `${s.deadzone_count} / ${totalSegs} segs` : "--"}
                 </dd>
               </div>
             </dl>
@@ -230,7 +230,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
           <button
             type="button"
             onClick={onRunBenchmarks}
-            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
           >
             Verify ISO 7243
           </button>
@@ -243,7 +243,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
         <div>
           <div className="flex justify-between items-start border-b border-current pb-2.5">
             <span className="font-display text-5xl font-extrabold leading-none tracking-tighter">04</span>
-            <span className="font-mono-tech text-[11px] font-bold uppercase text-right">
+            <span className="font-mono-tech text-[11px] font-bold text-right">
               Heat Balance
               <br />
               &amp; Sweat Loss
@@ -252,7 +252,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
 
           <div className="my-3.5">
             <div className="flex items-baseline justify-between border-b border-dashed border-current pb-2 mb-2.5">
-              <span className="font-mono-tech text-[11px] font-bold uppercase">Core Temp Drift</span>
+              <span className="font-mono-tech text-[11px] font-bold">Core Temp Drift</span>
               <div className="text-right font-mono-tech tabular-nums">
                 <strong className="font-display text-2xl font-extrabold text-[var(--orange-vivid)]">
                   {s ? `+${s.mean_core_drift_c_hr}°C/hr` : "--"}
@@ -294,7 +294,7 @@ export const ArchitectureDossier: React.FC<ArchitectureDossierProps> = ({
           <button
             type="button"
             onClick={onCalibrate}
-            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold uppercase hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
+            className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-3.5 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
           >
             Calibrate Profile
           </button>
