@@ -736,7 +736,7 @@ async function startServer() {
     }
 
     try {
-      const r = await fetch("https://www.strava.com/api/v3/athlete/activities?per_page=20", {
+      const r = await fetch("https://www.strava.com/api/v3/athlete/activities?per_page=50", {
         headers: { Authorization: `Bearer ${session.accessToken}` },
       });
       if (r.status === 401) {
