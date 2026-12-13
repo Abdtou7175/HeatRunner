@@ -3,7 +3,11 @@ import { CheckCircle2, Link2, Route, Upload } from "lucide-react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
 import { BetterStartTimes } from "./components/BetterStartTimes";
 import { SimulationControls } from "./components/SimulationControls";
-import { TelemetryModal, type ModalState } from "./components/TelemetryModal";
+import {
+  TelemetryModal,
+  type ModalState,
+  type StravaActivitySummary,
+} from "./components/TelemetryModal";
 import {
   ThermalMapViewport,
   type MapPreviewPending,
@@ -58,9 +62,12 @@ export default function App() {
   const [savedRoutes, setSavedRoutes] = useState<SavedRouteSlot[]>([]);
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
 
-  // Strava access token stored strictly in React memory (never localStorage/cookies)
-  const [stravaToken, setStravaToken] = useState<string | null>(null);
+  // Strava OAuth session status (tokens stay strictly server-side in HttpOnly cookie)
+  const [stravaConnected, setStravaConnected] = useState(false);
+  const [stravaConnecting, setStravaConnecting] = useState(false);
   const [stravaAthlete, setStravaAthlete] = useState<string | null>(null);
+  const stravaPopupRef = useRef<Window | null>(null);
+  const stravaPollRef = useRef<number | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -473,43 +480,115 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Listen for Strava OAuth popup postMessage
-  useEffect(() => {
-    const handleMessage = async (event: MessageEvent) => {
-      const origin = event.origin;
-      if (!origin.endsWith(".run.app") && !origin.includes("localhost")) {
+  const stopStravaPoll = useCallback(() => {
+    if (stravaPollRef.current !== null) {
+      window.clearInterval(stravaPollRef.current);
+      stravaPollRef.current = null;
+    }
+  }, []);
+
+  const openStravaActivities = useCallback(async () => {
+    setModal({
+      type: "strava",
+      oauthConfigured: true,
+      connected: true,
+      loading: true,
+      redirectUri: `${window.location.origin}/auth/callback`,
+      callbackDomain: window.location.host,
+      athleteName: stravaAthlete,
+      activities: [],
+    });
+
+    try {
+      const r = await fetch("/api/strava/activities", { credentials: "include" });
+      if (r.status === 401) {
+        setStravaConnected(false);
+        setStravaAthlete(null);
+        setModal({
+          type: "strava",
+          oauthConfigured: true,
+          connected: false,
+          redirectUri: `${window.location.origin}/auth/callback`,
+          callbackDomain: window.location.host,
+          athleteName: null,
+          activities: [],
+        });
         return;
       }
-      if (event.data?.type === "STRAVA_OAUTH_SUCCESS" && event.data?.accessToken) {
-        const token = String(event.data.accessToken);
-        const athleteName = String(event.data.athleteName || "Strava Athlete");
-        setStravaToken(token);
-        setStravaAthlete(athleteName);
+      if (!r.ok) {
+        const err = (await r.json().catch(() => ({}))) as { error?: string };
+        throw new Error(err.error || "Unable to fetch Strava activities.");
+      }
+      const data = (await r.json()) as {
+        athleteName?: string;
+        activities?: StravaActivitySummary[];
+      };
+      const name = data.athleteName || stravaAthlete || "Strava Athlete";
+      setStravaConnected(true);
+      setStravaAthlete(name);
+      setModal({
+        type: "strava",
+        oauthConfigured: true,
+        connected: true,
+        loading: false,
+        redirectUri: `${window.location.origin}/auth/callback`,
+        callbackDomain: window.location.host,
+        athleteName: name,
+        activities: Array.isArray(data.activities) ? data.activities : [],
+      });
+    } catch (err) {
+      setModal({
+        type: "error",
+        title: "Strava Load Error",
+        message: err instanceof Error ? err.message : "Failed to load Strava activities.",
+      });
+    }
+  }, [stravaAthlete]);
 
-        try {
-          const r = await fetch("/api/strava/activities", {
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          const acts = r.ok ? await r.json() : [];
-          const urlRes = await fetch("/api/auth/strava/url");
-          const urlJson = await urlRes.json();
-          setModal({
-            type: "strava",
-            oauthConfigured: Boolean(urlJson.configured),
-            oauthUrl: urlJson.url ?? null,
-            redirectUri: urlJson.redirectUri ?? "",
-            stravaToken: token,
-            athleteName,
-            activities: Array.isArray(acts) ? acts : [],
-          });
-        } catch {
-          // Modal fallback handled
+  // Check existing HttpOnly Strava session on mount
+  useEffect(() => {
+    fetch("/api/auth/strava/status", { credentials: "include" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((status: { connected?: boolean; athleteName?: string | null } | null) => {
+        if (status?.connected) {
+          setStravaConnected(true);
+          setStravaAthlete(status.athleteName ?? "Strava Athlete");
         }
+      })
+      .catch(() => {
+        // Ignore initial status check errors
+      });
+  }, []);
+
+  // Listen for exact same-origin Strava OAuth popup completion
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (!stravaPopupRef.current || event.source !== stravaPopupRef.current) return;
+
+      if (event.data?.type === "OAUTH_AUTH_SUCCESS") {
+        stopStravaPoll();
+        stravaPopupRef.current = null;
+        setStravaConnecting(false);
+        setStravaConnected(true);
+        openStravaActivities();
+      } else if (event.data?.type === "OAUTH_AUTH_ERROR") {
+        stopStravaPoll();
+        stravaPopupRef.current = null;
+        setStravaConnecting(false);
+        setModal({
+          type: "error",
+          title: "Strava Connection Failed",
+          message: String(event.data.error || "Unable to connect your Strava account."),
+        });
       }
     };
     window.addEventListener("message", handleMessage);
-    return () => window.removeEventListener("message", handleMessage);
-  }, []);
+    return () => {
+      window.removeEventListener("message", handleMessage);
+      stopStravaPoll();
+    };
+  }, [openStravaActivities, stopStravaPoll]);
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
@@ -526,63 +605,106 @@ export default function App() {
     e.target.value = "";
   };
 
-  const handleOpenStrava = async () => {
+  const startStravaOAuthPopup = useCallback(async () => {
+    setStravaConnecting(true);
     try {
-      const r = await fetch("/api/auth/strava/url");
+      const r = await fetch("/api/auth/strava/url", { credentials: "include" });
       const info = (await r.json()) as {
         configured: boolean;
         redirectUri: string;
+        callbackDomain: string;
         url: string | null;
       };
-      let activities: Array<{
-        id: number;
-        name: string;
-        type: string;
-        distance_km: number;
-        start_date: string;
-      }> = [];
-      if (stravaToken) {
-        const ar = await fetch("/api/strava/activities", {
-          headers: { Authorization: `Bearer ${stravaToken}` },
+
+      if (!info.configured || !info.url) {
+        setStravaConnecting(false);
+        setModal({
+          type: "strava",
+          oauthConfigured: false,
+          connected: false,
+          redirectUri: info.redirectUri,
+          callbackDomain: info.callbackDomain,
+          athleteName: null,
+          activities: [],
         });
-        if (ar.ok) activities = await ar.json();
+        return;
       }
-      setModal({
-        type: "strava",
-        oauthConfigured: info.configured,
-        oauthUrl: info.url,
-        redirectUri: info.redirectUri,
-        stravaToken,
-        athleteName: stravaAthlete,
-        activities,
-      });
+
+      const popup = window.open(info.url, "strava_oauth_popup", "width=600,height=700");
+      if (!popup) {
+        setStravaConnecting(false);
+        setModal({
+          type: "error",
+          title: "Popup Blocked",
+          message: "Please allow popups for this site to connect your Strava account.",
+        });
+        return;
+      }
+
+      stravaPopupRef.current = popup;
+      stopStravaPoll();
+      stravaPollRef.current = window.setInterval(async () => {
+        if (!popup.closed) return;
+        stopStravaPoll();
+        stravaPopupRef.current = null;
+        setStravaConnecting(false);
+        // Re-check status in case a COOP header severed window.opener
+        try {
+          const statusRes = await fetch("/api/auth/strava/status", { credentials: "include" });
+          if (statusRes.ok) {
+            const status = (await statusRes.json()) as {
+              connected?: boolean;
+              athleteName?: string | null;
+            };
+            if (status.connected) {
+              setStravaConnected(true);
+              setStravaAthlete(status.athleteName ?? "Strava Athlete");
+              openStravaActivities();
+            }
+          }
+        } catch {
+          // Ignore transient status check errors on manual close
+        }
+      }, 500);
     } catch (err) {
+      setStravaConnecting(false);
       setModal({
         type: "error",
         title: "Strava Configuration Error",
-        message: err instanceof Error ? err.message : "Unable to load Strava OAuth metadata.",
+        message: err instanceof Error ? err.message : "Unable to start Strava sign-in.",
       });
+    }
+  }, [openStravaActivities, stopStravaPoll]);
+
+  const handleOpenStrava = () => {
+    if (stravaConnected) {
+      openStravaActivities();
+    } else {
+      startStravaOAuthPopup();
     }
   };
 
-  const handleStartStravaOAuth = (url: string) => {
-    const popup = window.open(url, "strava_oauth_popup", "width=600,height=700");
-    if (!popup) {
-      setModal({
-        type: "error",
-        title: "Popup Blocked",
-        message: "Please allow popups for this site to connect your Strava account.",
+  const handleDisconnectStrava = async () => {
+    try {
+      await fetch("/api/auth/strava/logout", {
+        method: "POST",
+        credentials: "include",
       });
+    } catch {
+      // Clear local state regardless
     }
+    setStravaConnected(false);
+    setStravaAthlete(null);
+    setModal({ type: "closed" });
   };
 
-  const handlePullStravaStream = (activityId: string, token: string) => {
+  const handlePullStravaStream = (activityId: string) => {
     if (!workerRef.current) return;
     setModal({ type: "closed" });
     setIsLoading(true);
     workerRef.current.postMessage({
       type: "PULL_STRAVA",
-      payload: { activityId, accessToken: token },
+      payload: { activityId },
     });
   };
 
@@ -643,60 +765,42 @@ export default function App() {
             <button
               type="button"
               onClick={handleUploadClick}
-              className="group flex items-center gap-3.5 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 text-left hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] border-current bg-[var(--black-ink)]/10 group-hover:bg-[var(--orange-vivid)]/15">
-                <Upload className="w-5 h-5" strokeWidth={2.25} />
-              </span>
-              <span className="min-w-0 flex flex-col">
-                <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                  Upload .GPX
-                </span>
-                <span className="font-mono-tech text-[11px] opacity-80 truncate">
-                  Import GPS route &amp; sensor track
-                </span>
+              <Upload className="w-5 h-5 shrink-0" strokeWidth={2.25} />
+              <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                Upload .GPX
               </span>
             </button>
 
             <button
               type="button"
               onClick={handleOpenStrava}
-              className="group flex items-center gap-3.5 border-[2px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 text-left hover:bg-[var(--cobalt)] hover:text-[var(--white)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+              disabled={stravaConnecting}
+              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--cobalt)] hover:text-[var(--white)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] border-current/70 bg-white/5 group-hover:bg-white/15">
-                {stravaToken ? (
-                  <CheckCircle2 className="w-5 h-5" strokeWidth={2.25} />
-                ) : (
-                  <Link2 className="w-5 h-5" strokeWidth={2.25} />
-                )}
-              </span>
-              <span className="min-w-0 flex flex-col">
-                <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                  {stravaToken ? "Strava Connected" : "Connect Strava OAuth"}
-                </span>
-                <span className="font-mono-tech text-[11px] text-[var(--grey-paper)]/80 group-hover:text-[var(--white)]/85 truncate">
-                  {stravaToken && stravaAthlete
-                    ? `Signed in as ${stravaAthlete}`
-                    : "Pull streams from your activities"}
-                </span>
+              {stravaConnected ? (
+                <CheckCircle2 className="w-5 h-5 shrink-0" strokeWidth={2.25} />
+              ) : (
+                <Link2 className="w-5 h-5 shrink-0" strokeWidth={2.25} />
+              )}
+              <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                {stravaConnecting
+                  ? "Connecting Strava..."
+                  : stravaConnected
+                    ? "Strava Activities"
+                    : "Connect Strava"}
               </span>
             </button>
 
             <button
               type="button"
               onClick={loadDemoRoute}
-              className="group flex items-center gap-3.5 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 text-left hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
             >
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] border-[var(--black-ink)] bg-[var(--grey-paper)]/60 group-hover:bg-[var(--white)]">
-                <Route className="w-5 h-5" strokeWidth={2.25} />
-              </span>
-              <span className="min-w-0 flex flex-col">
-                <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                  Load Demo Route (10.0 km)
-                </span>
-                <span className="font-mono-tech text-[11px] text-[var(--grey-dark)]/80 truncate">
-                  Sample outdoor run with heart rate
-                </span>
+              <Route className="w-5 h-5 shrink-0" strokeWidth={2.25} />
+              <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                Load Demo Route (10.0 km)
               </span>
             </button>
           </div>
@@ -918,9 +1022,13 @@ export default function App() {
 
         {/* FOOTER */}
         <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-5 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
             <span className="font-display font-bold text-sm tracking-tight text-[var(--white)]">
+              HeatRunner
+            </span>
+            <span className="text-[var(--grey-mid)]" aria-hidden="true">·</span>
+            <span className="font-mono-tech text-xs text-[var(--grey-paper)]/80">
               Thermodynamic Analysis for Runners &amp; Cyclists
             </span>
           </div>
@@ -933,7 +1041,9 @@ export default function App() {
       <TelemetryModal
         modal={modal}
         onClose={() => setModal({ type: "closed" })}
-        onStartStravaOAuth={handleStartStravaOAuth}
+        onConnectStrava={startStravaOAuthPopup}
+        onRefreshStrava={openStravaActivities}
+        onDisconnectStrava={handleDisconnectStrava}
         onPullStravaStream={handlePullStravaStream}
       />
     </div>

@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React from "react";
 import type {
   BenchmarkReport,
   CalibrationResult,
@@ -7,6 +7,17 @@ import type {
   SimulatedSegment,
 } from "../types/telemetry";
 import { formatHourClock } from "../utils/timezone";
+
+export interface StravaActivitySummary {
+  id: number;
+  name: string;
+  type: string;
+  distance_km: number;
+  moving_time_s: number;
+  start_date: string;
+  has_gps: boolean;
+  average_heartrate: number | null;
+}
 
 export type ModalState =
   | { type: "closed" }
@@ -18,36 +29,50 @@ export type ModalState =
   | {
       type: "strava";
       oauthConfigured: boolean;
-      oauthUrl: string | null;
+      connected: boolean;
+      loading?: boolean;
       redirectUri: string;
-      stravaToken: string | null;
+      callbackDomain: string;
       athleteName: string | null;
-      activities: Array<{
-        id: number;
-        name: string;
-        type: string;
-        distance_km: number;
-        start_date: string;
-      }>;
+      activities: StravaActivitySummary[];
     }
   | { type: "error"; title: string; message: string };
 
 interface TelemetryModalProps {
   modal: ModalState;
   onClose: () => void;
-  onStartStravaOAuth: (url: string) => void;
-  onPullStravaStream: (activityId: string, token: string) => void;
+  onConnectStrava: () => void;
+  onRefreshStrava: () => void;
+  onDisconnectStrava: () => void;
+  onPullStravaStream: (activityId: string) => void;
+}
+
+function formatStravaDate(iso: string): string {
+  if (!iso) return "";
+  const parsed = Date.parse(iso);
+  if (!Number.isFinite(parsed)) return iso.slice(0, 10);
+  return new Date(parsed).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+}
+
+function formatDuration(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return "--";
+  const hrs = Math.floor(sec / 3600);
+  const mins = Math.round((sec % 3600) / 60);
+  return hrs > 0 ? `${hrs}h ${mins}m` : `${mins}m`;
 }
 
 export const TelemetryModal: React.FC<TelemetryModalProps> = ({
   modal,
   onClose,
-  onStartStravaOAuth,
+  onConnectStrava,
+  onRefreshStrava,
+  onDisconnectStrava,
   onPullStravaStream,
 }) => {
-  const [manualActId, setManualActId] = useState("");
-  const [manualToken, setManualToken] = useState("");
-
   if (modal.type === "closed") return null;
 
   const titleMap: Record<Exclude<ModalState["type"], "closed">, string> = {
@@ -56,7 +81,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
     meteo: "24-Hour Meteorological, Humidity & Solar Profile",
     schema: "50-Meter Micro-Segment Biophysical Telemetry",
     apis: "Stateless Telemetry API & External Sources",
-    strava: "Strava API v3 Client-Side Stream Ingestion",
+    strava: "Strava Activities",
     error: modal.type === "error" ? modal.title : "Notice",
   };
 
@@ -327,92 +352,106 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
 
         {modal.type === "strava" && (
           <div className="space-y-3 text-xs">
-            <p className="leading-relaxed">
-              Pulls 1 Hz streams (<code>latlng, time, altitude, velocity_smooth, heartrate, grade_smooth</code>)
-              inside the browser Web Worker with zero server-side file storage.
-            </p>
-
-            {modal.oauthConfigured && modal.oauthUrl ? (
-              <div className="bg-[var(--white)] border border-[var(--black-ink)] p-3 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono-tech font-bold">
-                    {modal.stravaToken
-                      ? `Connected as ${modal.athleteName || "Strava Athlete"}`
-                      : "OAuth Popup Ready"}
+            {modal.connected ? (
+              <div className="space-y-3">
+                <div className="bg-[var(--white)] border border-[var(--black-ink)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-tech font-bold text-[var(--black-ink)]">
+                    Signed in as {modal.athleteName || "Strava Athlete"}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => onStartStravaOAuth(modal.oauthUrl!)}
-                    className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-3 py-1.5 font-mono-tech font-bold cursor-pointer"
-                  >
-                    {modal.stravaToken ? "Reconnect Strava" : "Authorize via Strava"}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={onRefreshStrava}
+                      disabled={Boolean(modal.loading)}
+                      className="border border-[var(--black-ink)] bg-[var(--grey-paper)] text-[var(--black-ink)] px-2.5 py-1 font-mono-tech text-[11px] font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] disabled:opacity-50 cursor-pointer"
+                    >
+                      Refresh
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onDisconnectStrava}
+                      className="border border-[var(--black-ink)] bg-[var(--white)] text-[var(--grey-dark)] px-2.5 py-1 font-mono-tech text-[11px] font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] cursor-pointer"
+                    >
+                      Disconnect
+                    </button>
+                  </div>
                 </div>
 
-                {modal.activities.length > 0 && modal.stravaToken && (
-                  <div className="border-t border-[var(--grey-paper)] pt-2 space-y-1.5">
-                    <div className="font-mono-tech font-bold">Recent Activities:</div>
+                {modal.loading ? (
+                  <div className="bg-[var(--white)] border border-[var(--black-ink)] p-6 text-center font-mono-tech text-xs text-[var(--grey-dark)]">
+                    Loading your recent Strava activities...
+                  </div>
+                ) : modal.activities.length === 0 ? (
+                  <div className="bg-[var(--white)] border border-[var(--black-ink)] p-5 text-center font-mono-tech text-xs text-[var(--grey-dark)]">
+                    No recent activities found on this Strava account.
+                  </div>
+                ) : (
+                  <div className="border border-[var(--black-ink)] bg-[var(--white)] divide-y divide-[var(--grey-paper)] max-h-[420px] overflow-y-auto">
                     {modal.activities.map((a) => (
                       <div
                         key={a.id}
-                        className="flex items-center justify-between border border-[var(--grey-paper)] px-2.5 py-1.5"
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[var(--cream-tab)]/45 transition-colors"
                       >
-                        <span>
-                          <strong>{a.name}</strong> ({a.type} · {a.distance_km} km)
-                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono-tech font-bold text-[13px] text-[var(--black-ink)] truncate">
+                            {a.name}
+                          </div>
+                          <div className="font-mono-tech text-[11px] text-[var(--grey-mid)] tabular-nums mt-0.5">
+                            {a.type} · {a.distance_km.toFixed(1)} km · {formatDuration(a.moving_time_s)}
+                            {a.average_heartrate ? ` · ${a.average_heartrate} bpm` : ""}
+                            {a.start_date ? ` · ${formatStravaDate(a.start_date)}` : ""}
+                          </div>
+                        </div>
                         <button
                           type="button"
-                          onClick={() => onPullStravaStream(String(a.id), modal.stravaToken!)}
-                          className="border border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] px-2.5 py-1 font-mono-tech cursor-pointer"
+                          disabled={!a.has_gps}
+                          onClick={() => onPullStravaStream(String(a.id))}
+                          title={a.has_gps ? "Load GPS & sensor stream onto HeatRunner" : "Indoor or manual activity without GPS"}
+                          className="shrink-0 border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-3 py-1.5 font-mono-tech text-[11px] font-bold hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] disabled:bg-[var(--grey-paper)] disabled:text-[var(--grey-mid)] disabled:border-[var(--grey-mid)] disabled:cursor-not-allowed cursor-pointer whitespace-nowrap"
                         >
-                          Load Streams
+                          {a.has_gps ? "Load Route" : "No GPS"}
                         </button>
                       </div>
                     ))}
                   </div>
                 )}
               </div>
+            ) : modal.oauthConfigured ? (
+              <div className="bg-[var(--white)] border border-[var(--black-ink)] p-4 flex flex-wrap items-center justify-between gap-3">
+                <p className="font-mono-tech text-xs text-[var(--black-ink)]">
+                  Sign in with Strava to automatically fetch your recent runs and rides.
+                </p>
+                <button
+                  type="button"
+                  onClick={onConnectStrava}
+                  className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-4 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] cursor-pointer whitespace-nowrap"
+                >
+                  Connect Strava
+                </button>
+              </div>
             ) : (
-              <div className="bg-[var(--white)] border border-[var(--black-ink)] p-3 font-mono-tech text-[11px] space-y-1">
-                <div>
-                  <strong>OAuth Secrets Not Set:</strong> Configure <code>STRAVA_CLIENT_ID</code> and{" "}
-                  <code>STRAVA_CLIENT_SECRET</code> in Secrets with callback URL:
+              <div className="bg-[var(--white)] border border-[var(--black-ink)] p-4 font-mono-tech text-xs space-y-2.5">
+                <div className="font-bold text-[var(--black-ink)]">
+                  Strava OAuth Not Configured Yet
                 </div>
-                <div className="break-all bg-[var(--grey-paper)] p-1.5">{modal.redirectUri}</div>
+                <p className="text-[var(--grey-dark)] leading-relaxed">
+                  Add <code>STRAVA_CLIENT_ID</code> and <code>STRAVA_CLIENT_SECRET</code> in{" "}
+                  <strong>Settings &gt; Secrets</strong>, and set your Strava app&apos;s{" "}
+                  <strong>Authorization Callback Domain</strong> to:
+                </p>
+                <div className="break-all bg-[var(--grey-paper)] border border-[var(--black-ink)]/30 px-2.5 py-2 font-bold select-all">
+                  {typeof window !== "undefined" ? window.location.host : modal.callbackDomain}
+                </div>
+                <p className="text-[11px] text-[var(--grey-mid)]">
+                  Callback URL:{" "}
+                  <code className="break-all">
+                    {typeof window !== "undefined"
+                      ? `${window.location.origin}/auth/callback`
+                      : modal.redirectUri}
+                  </code>
+                </p>
               </div>
             )}
-
-            <div className="border-t border-[var(--black-ink)] pt-3">
-              <div className="font-mono-tech font-bold mb-2">Direct Activity ID + Bearer Token Pull:</div>
-              <label className="block font-mono-tech text-[11px] font-bold">Strava activity ID</label>
-              <input
-                value={manualActId}
-                onChange={(e) => setManualActId(e.target.value)}
-                placeholder="e.g. 1234567890"
-                className="w-full border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-2 font-mono-tech text-xs mt-1 mb-2.5"
-              />
-              <label className="block font-mono-tech text-[11px] font-bold">
-                OAuth access token (scope: activity:read)
-              </label>
-              <input
-                type="password"
-                value={manualToken}
-                onChange={(e) => setManualToken(e.target.value)}
-                placeholder="Paste Strava OAuth Bearer token"
-                className="w-full border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-2 font-mono-tech text-xs mt-1 mb-3"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  if (manualActId.trim() && manualToken.trim()) {
-                    onPullStravaStream(manualActId.trim(), manualToken.trim());
-                  }
-                }}
-                className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-4 py-2 font-mono-tech text-xs font-bold cursor-pointer"
-              >
-                Pull 1 Hz Streams in Worker
-              </button>
-            </div>
           </div>
         )}
 

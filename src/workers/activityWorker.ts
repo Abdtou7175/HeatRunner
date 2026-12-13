@@ -241,46 +241,45 @@ self.onmessage = async (event: MessageEvent) => {
       const resampled = resampleTo50mMicroSegments(pts, sportHint);
       self.postMessage({ ok: true, type: "PARSED_ROUTE", name, ...resampled });
     } else if (type === "PULL_STRAVA") {
-      const { activityId, accessToken } = payload as { activityId: string; accessToken: string };
-      const keys = "latlng,time,altitude,velocity_smooth,heartrate,cadence,grade_smooth";
-      const streamsUrl = `https://www.strava.com/api/v3/activities/${encodeURIComponent(
-        activityId
-      )}/streams?keys=${keys}&key_by_type=true`;
-      const metaUrl = `https://www.strava.com/api/v3/activities/${encodeURIComponent(activityId)}`;
-
-      const [resp, metaResp] = await Promise.all([
-        fetch(streamsUrl, { headers: { Authorization: `Bearer ${accessToken}` } }),
-        fetch(metaUrl, { headers: { Authorization: `Bearer ${accessToken}` } }).catch(() => null),
-      ]);
+      const { activityId } = payload as { activityId: string };
+      const proxyUrl = `/api/strava/activities/${encodeURIComponent(activityId)}/streams`;
+      const resp = await fetch(proxyUrl, { credentials: "include" });
       if (!resp.ok) {
-        throw new Error(`Strava API error ${resp.status}: verify OAuth token and activity ID.`);
+        const errJson = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(errJson.error || `Strava stream request failed (${resp.status}).`);
       }
-      const streams = (await resp.json()) as Record<string, { data?: unknown[] }>;
-      let actName = `Strava Activity #${activityId}`;
-      let baseTs = Date.now() / 1000;
-      let sportHint: "running" | "cycling" | null = null;
-      if (metaResp && metaResp.ok) {
-        const meta = (await metaResp.json()) as {
+      const { streams, meta } = (await resp.json()) as {
+        streams: Record<string, { data?: unknown[] }>;
+        meta?: {
           name?: string;
           start_date?: string;
           type?: string;
           sport_type?: string;
-        };
+        } | null;
+      };
+
+      let actName = `Strava Activity #${activityId}`;
+      let baseTs = Date.now() / 1000;
+      let sportHint: "running" | "cycling" | null = null;
+      if (meta) {
         if (meta.name) actName = meta.name;
         if (meta.start_date && Number.isFinite(Date.parse(meta.start_date))) {
           baseTs = Date.parse(meta.start_date) / 1000;
         }
         const st = (meta.sport_type || meta.type || "").toLowerCase();
-        if (st.includes("run") || st.includes("walk")) sportHint = "running";
+        if (st.includes("run") || st.includes("walk") || st.includes("hike")) sportHint = "running";
         else if (st.includes("ride") || st.includes("bike") || st.includes("cycl")) sportHint = "cycling";
       }
 
-      const latlng = (streams.latlng?.data as Array<[number, number]>) || [];
-      const alt = (streams.altitude?.data as number[]) || [];
-      const vel = (streams.velocity_smooth?.data as number[]) || [];
-      const hr = (streams.heartrate?.data as number[]) || [];
-      const cad = (streams.cadence?.data as number[]) || [];
-      const tm = (streams.time?.data as number[]) || [];
+      const latlng = (streams?.latlng?.data as Array<[number, number]>) || [];
+      if (latlng.length < 2) {
+        throw new Error("This Strava activity does not contain GPS coordinates.");
+      }
+      const alt = (streams?.altitude?.data as number[]) || [];
+      const vel = (streams?.velocity_smooth?.data as number[]) || [];
+      const hr = (streams?.heartrate?.data as number[]) || [];
+      const cad = (streams?.cadence?.data as number[]) || [];
+      const tm = (streams?.time?.data as number[]) || [];
       const rawPts: RawPoint[] = latlng.map((pt, i) => ({
         lat: pt[0],
         lon: pt[1],
