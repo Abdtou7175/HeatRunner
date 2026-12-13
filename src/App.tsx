@@ -1,15 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { CheckCircle2, Link2, Route, Upload } from "lucide-react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
-import { FeasibilityHeatmap } from "./components/FeasibilityHeatmap";
+import { BetterStartTimes } from "./components/BetterStartTimes";
 import { SimulationControls } from "./components/SimulationControls";
 import { TelemetryModal, type ModalState } from "./components/TelemetryModal";
-import { ThermalMapViewport } from "./components/ThermalMapViewport";
+import {
+  ThermalMapViewport,
+  type MapPreviewPending,
+  type MapPreviewTransition,
+} from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
 import type {
-  CalibrationResult,
   DisciplineMode,
   EnrichResponse,
-  MatrixMetric,
   RouteSegment,
   SimulateResponse,
 } from "./types/telemetry";
@@ -20,7 +23,7 @@ import {
   saveRouteSlot,
   type SavedRouteSlot,
 } from "./utils/routeLibrary";
-import { formatHourClock, getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
+import { getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
 
 export default function App() {
   const [routeName, setRouteName] = useState("Loading Demo Route...");
@@ -42,18 +45,18 @@ export default function App() {
   const [useDynamicPace, setUseDynamicPace] = useState(true);
   const [mode, setMode] = useState<DisciplineMode>("running");
   const [useMetar, setUseMetar] = useState(false);
-  const [matrixMetric, setMatrixMetric] = useState<MatrixMetric>("wbgt");
 
   const [enrichData, setEnrichData] = useState<EnrichResponse | null>(null);
   const [simData, setSimData] = useState<SimulateResponse | null>(null);
-  const [calibration, setCalibration] = useState<CalibrationResult | null>(null);
+  const [previewPending, setPreviewPending] = useState<MapPreviewPending | null>(null);
+  const [previewTransition, setPreviewTransition] = useState<MapPreviewTransition | null>(null);
+  const previewSeqRef = useRef(0);
   const [isLoading, setIsLoading] = useState(true);
   const [modal, setModal] = useState<ModalState>({ type: "closed" });
 
   // Browser-persisted GPX/Strava route slots (never stores OAuth tokens)
   const [savedRoutes, setSavedRoutes] = useState<SavedRouteSlot[]>([]);
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
-  const [saveFeedback, setSaveFeedback] = useState(false);
 
   // Strava access token stored strictly in React memory (never localStorage/cookies)
   const [stravaToken, setStravaToken] = useState<string | null>(null);
@@ -92,7 +95,7 @@ export default function App() {
     return { hasRecordedPace: hasRec, recordedMeanSpeedMs: Number(meanRec.toFixed(2)) };
   }, [segments, targetSpeedMs]);
 
-  const runSimulation = useCallback(
+  const fetchSimulation = useCallback(
     async (
       segs: RouteSegment[],
       enrich: EnrichResponse | null,
@@ -102,8 +105,8 @@ export default function App() {
       disc: DisciplineMode,
       dynamicPace: boolean = latestParamsRef.current.useDynamicPace,
       mass: number = latestParamsRef.current.massKg
-    ) => {
-      if (segs.length < 2) return;
+    ): Promise<SimulateResponse | null> => {
+      if (segs.length < 2) return null;
       const tz = getUserTimeZoneInfo(dIso);
       const res = await fetch("/api/simulate", {
         method: "POST",
@@ -124,10 +127,110 @@ export default function App() {
         const err = (await res.json()) as { error?: string };
         throw new Error(err.error || "Simulation request failed");
       }
-      const data = (await res.json()) as SimulateResponse;
-      setSimData(data);
+      return (await res.json()) as SimulateResponse;
     },
     []
+  );
+
+  const runSimulation = useCallback(
+    async (
+      segs: RouteSegment[],
+      enrich: EnrichResponse | null,
+      dIso: string,
+      hr: number,
+      spd: number,
+      disc: DisciplineMode,
+      dynamicPace: boolean = latestParamsRef.current.useDynamicPace,
+      mass: number = latestParamsRef.current.massKg
+    ) => {
+      const data = await fetchSimulation(segs, enrich, dIso, hr, spd, disc, dynamicPace, mass);
+      if (data) setSimData(data);
+    },
+    [fetchSimulation]
+  );
+
+  const handlePreviewStartHour = useCallback(
+    async (targetHr: number) => {
+      if (segments.length < 2) return;
+      const seq = ++previewSeqRef.current;
+      const prevHour = startHour;
+      const prevSim = simData;
+
+      // Scroll smoothly up to the map so the user sees the current map first
+      document
+        .getElementById("sec-viewport")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+      if (!prevSim) {
+        setStartHour(targetHr);
+        await runSimulation(
+          segments,
+          enrichData,
+          dateIso,
+          targetHr,
+          targetSpeedMs,
+          mode,
+          useDynamicPace,
+          massKg
+        );
+        return;
+      }
+
+      setPreviewPending({ fromHour: prevHour, toHour: targetHr });
+
+      try {
+        // Fetch the new simulation in parallel with a brief hold so scroll completes and old map registers clearly
+        const [nextSim] = await Promise.all([
+          fetchSimulation(
+            segments,
+            enrichData,
+            dateIso,
+            targetHr,
+            targetSpeedMs,
+            mode,
+            useDynamicPace,
+            massKg
+          ),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 900)),
+        ]);
+
+        if (previewSeqRef.current !== seq) return;
+        setPreviewPending(null);
+
+        if (nextSim) {
+          setStartHour(targetHr);
+          setSimData(nextSim);
+          setPreviewTransition({
+            id: Date.now(),
+            fromHour: prevHour,
+            toHour: targetHr,
+            fromSim: prevSim,
+            toSim: nextSim,
+          });
+        }
+      } catch (err) {
+        if (previewSeqRef.current !== seq) return;
+        setPreviewPending(null);
+        setModal({
+          type: "error",
+          title: "Simulation Error",
+          message: err instanceof Error ? err.message : "Failed to preview start time.",
+        });
+      }
+    },
+    [
+      dateIso,
+      enrichData,
+      fetchSimulation,
+      massKg,
+      mode,
+      runSimulation,
+      segments,
+      simData,
+      startHour,
+      targetSpeedMs,
+      useDynamicPace,
+    ]
   );
 
   const enrichAndSimulate = useCallback(
@@ -233,29 +336,53 @@ export default function App() {
     setIsLoading(true);
     try {
       const res = await fetch("/api/demo-route");
-      const data = (await res.json()) as { name: string; segments: RouteSegment[] };
-      const todayIso = getTodayLocalIso();
+      const data = (await res.json()) as {
+        name: string;
+        totalKm?: number;
+        startTsIso?: string;
+        meanSpeedMs?: number;
+        mode?: DisciplineMode;
+        segments: RouteSegment[];
+      };
+      const hasDemoTs =
+        typeof data.startTsIso === "string" && Number.isFinite(Date.parse(data.startTsIso));
+      let demoDateIso = getTodayLocalIso();
+      let demoStartHour = startHour;
+      if (hasDemoTs && data.startTsIso) {
+        const startDateObj = new Date(data.startTsIso);
+        const y = startDateObj.getFullYear();
+        const m = String(startDateObj.getMonth() + 1).padStart(2, "0");
+        const d = String(startDateObj.getDate()).padStart(2, "0");
+        demoDateIso = `${y}-${m}-${d}`;
+        const localHours = startDateObj.getHours() + startDateObj.getMinutes() / 60;
+        demoStartHour = Math.min(23.5, Math.max(0, Math.round(localHours * 2) / 2));
+      }
       const vels = data.segments
         .map((s) => s.velocity_ms)
         .filter((v): v is number => v != null && Number.isFinite(v) && v >= 0.8 && v <= 18.0);
-      const demoMeanSpd = vels.length
-        ? Number((vels.reduce((a, b) => a + b, 0) / vels.length).toFixed(2))
-        : targetSpeedMs;
+      const demoMeanSpd =
+        typeof data.meanSpeedMs === "number" && data.meanSpeedMs >= 0.8 && data.meanSpeedMs <= 18.0
+          ? data.meanSpeedMs
+          : vels.length
+            ? Number((vels.reduce((a, b) => a + b, 0) / vels.length).toFixed(2))
+            : targetSpeedMs;
+      const demoMode: DisciplineMode = data.mode === "cycling" ? "cycling" : "running";
       setRouteName(data.name);
       setSegments(data.segments);
       setActiveSlotId(null);
+      setMode(demoMode);
       setTargetSpeedMs(demoMeanSpd);
-      setDateIso(todayIso);
-      setOriginalDateIso(null);
-      setDateSource("demo");
-      setCalibration(null);
+      setDateIso(demoDateIso);
+      setOriginalDateIso(hasDemoTs ? demoDateIso : null);
+      setDateSource(hasDemoTs ? "file" : "demo");
+      setStartHour(demoStartHour);
       await enrichAndSimulate(
         data.segments,
-        todayIso,
+        demoDateIso,
         useMetar,
-        startHour,
+        demoStartHour,
         demoMeanSpd,
-        mode,
+        demoMode,
         useDynamicPace,
         latestParamsRef.current.massKg
       );
@@ -267,7 +394,7 @@ export default function App() {
         message: err instanceof Error ? err.message : "Unable to fetch demo route.",
       });
     }
-  }, [enrichAndSimulate, mode, startHour, targetSpeedMs, useDynamicPace, useMetar]);
+  }, [enrichAndSimulate, startHour, targetSpeedMs, useDynamicPace, useMetar]);
 
   // Initialize Web Worker & load demo route on mount
   useEffect(() => {
@@ -323,7 +450,6 @@ export default function App() {
       if (msg.hasRealTimestamp && typeof msg.startHourLocal === "number") {
         setStartHour(nextHour);
       }
-      setCalibration(null);
       persistRouteSlot(nextName, msg.segments, nextDate, nextHour, nextSpeed, nextMode, origDate);
       enrichAndSimulate(
         msg.segments,
@@ -460,64 +586,6 @@ export default function App() {
     });
   };
 
-  const handleCalibrate = async () => {
-    if (!simData || segments.length < 10) return;
-    try {
-      const res = await fetch("/api/calibrate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          segments,
-          wbgt_eff: simData.segments.map((s) => s.wbgt_eff),
-          s_net_w: simData.segments.map((s) => s.s_net_w),
-        }),
-      });
-      const cal = (await res.json()) as CalibrationResult;
-      setCalibration(cal);
-      setModal({ type: "calibration", data: cal });
-    } catch (err) {
-      setModal({
-        type: "error",
-        title: "Calibration Error",
-        message: err instanceof Error ? err.message : "Cardiac drift calibration failed.",
-      });
-    }
-  };
-
-  const handleExportCsv = () => {
-    if (!simData) return;
-    const rows = simData.matrix.rows;
-    const header = [
-      "Pace",
-      ...Array.from({ length: 24 }, (_, h) => formatHourClock(h)),
-    ].join(",");
-    const lines = rows.map((r) => {
-      const arr = matrixMetric === "wbgt" ? r.wbgt_by_hour : r.drift_by_hour;
-      return [r.label, ...arr].join(",");
-    });
-    const blob = new Blob([[header, ...lines].join("\n")], { type: "text/csv" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `therm-grid-${matrixMetric}-${dateIso}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
-
-  const handleSaveCurrentRoute = async () => {
-    if (segments.length < 2) return;
-    await persistRouteSlot(
-      routeName,
-      segments,
-      dateIso,
-      startHour,
-      targetSpeedMs,
-      mode,
-      originalDateIso
-    );
-    setSaveFeedback(true);
-    setTimeout(() => setSaveFeedback(false), 1600);
-  };
-
   const handleLoadSavedSlot = (slot: SavedRouteSlot) => {
     const p = latestParamsRef.current;
     const slotOrigDate =
@@ -536,7 +604,6 @@ export default function App() {
       setDateSource(slotOrigDate ? "file" : "demo");
       setStartHour(nextHour);
     }
-    setCalibration(null);
     enrichAndSimulate(
       slot.segments,
       nextDate,
@@ -560,72 +627,77 @@ export default function App() {
       <TopBar />
 
       <main className="bento-grid-shell">
-        {/* INGESTION & ACTION BUTTON BAR + SAVED ROUTE SLOTS */}
+        {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
         <section
-          className="col-span-12 bg-[var(--grey-paper)] px-5 py-3.5 flex flex-col gap-3"
-          aria-label="Activity ingestion and solver triggers"
+          className="col-span-12 bg-[var(--grey-paper)] px-5 py-4 flex flex-col gap-3.5"
+          aria-label="Activity route sources"
         >
-          <div className="flex flex-wrap gap-2 items-center">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".gpx"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            <button
-              type="button"
-              onClick={() =>
-                runSimulation(
-                  segments,
-                  enrichData,
-                  dateIso,
-                  startHour,
-                  targetSpeedMs,
-                  mode,
-                  useDynamicPace,
-                  massKg
-                )
-              }
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-4 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Run Simulation
-            </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".gpx"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             <button
               type="button"
               onClick={handleUploadClick}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="group flex items-center gap-3.5 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 text-left hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
             >
-              Upload .GPX
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] border-current bg-[var(--black-ink)]/10 group-hover:bg-[var(--orange-vivid)]/15">
+                <Upload className="w-5 h-5" strokeWidth={2.25} />
+              </span>
+              <span className="min-w-0 flex flex-col">
+                <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  Upload .GPX
+                </span>
+                <span className="font-mono-tech text-[11px] opacity-80 truncate">
+                  Import GPS route &amp; sensor track
+                </span>
+              </span>
             </button>
+
             <button
               type="button"
               onClick={handleOpenStrava}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--cobalt)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="group flex items-center gap-3.5 border-[2px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 text-left hover:bg-[var(--cobalt)] hover:text-[var(--white)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
             >
-              {stravaToken ? "Strava Connected" : "Connect Strava OAuth"}
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] border-current/70 bg-white/5 group-hover:bg-white/15">
+                {stravaToken ? (
+                  <CheckCircle2 className="w-5 h-5" strokeWidth={2.25} />
+                ) : (
+                  <Link2 className="w-5 h-5" strokeWidth={2.25} />
+                )}
+              </span>
+              <span className="min-w-0 flex flex-col">
+                <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  {stravaToken ? "Strava Connected" : "Connect Strava OAuth"}
+                </span>
+                <span className="font-mono-tech text-[11px] text-[var(--grey-paper)]/80 group-hover:text-[var(--white)]/85 truncate">
+                  {stravaToken && stravaAthlete
+                    ? `Signed in as ${stravaAthlete}`
+                    : "Pull streams from your activities"}
+                </span>
+              </span>
             </button>
+
             <button
               type="button"
               onClick={loadDemoRoute}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
+              className="group flex items-center gap-3.5 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 text-left hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
             >
-              Load Demo Route (12.4 km)
-            </button>
-            <button
-              type="button"
-              disabled={segments.length < 2}
-              onClick={handleSaveCurrentRoute}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] disabled:opacity-45 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {saveFeedback ? "Saved Slot ✓" : "Save Route"}
-            </button>
-            <button
-              type="button"
-              onClick={handleCalibrate}
-              className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-3.5 py-2.5 font-mono-tech text-xs font-bold tracking-wide hover:bg-[var(--black-ink)] hover:text-[var(--white)] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Calibrate Profile
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center border-[1.5px] border-[var(--black-ink)] bg-[var(--grey-paper)]/60 group-hover:bg-[var(--white)]">
+                <Route className="w-5 h-5" strokeWidth={2.25} />
+              </span>
+              <span className="min-w-0 flex flex-col">
+                <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  Load Demo Route (10.0 km)
+                </span>
+                <span className="font-mono-tech text-[11px] text-[var(--grey-dark)]/80 truncate">
+                  Sample outdoor run with heart rate
+                </span>
+              </span>
             </button>
           </div>
 
@@ -650,7 +722,7 @@ export default function App() {
                       onClick={() => handleLoadSavedSlot(slot)}
                       className="px-2.5 py-1 font-bold hover:underline cursor-pointer whitespace-nowrap tabular-nums"
                     >
-                      {slot.name} · {slot.distanceKm} km{slot.hasHr ? " · HR" : ""}
+                      {slot.name} · {slot.distanceKm} km
                     </button>
                     <button
                       type="button"
@@ -671,7 +743,15 @@ export default function App() {
         </section>
 
         {/* 3D THERMAL RIBBON VIEWPORT + WHAT-IF CONTROLS */}
-        <ThermalMapViewport simData={simData} enrichData={enrichData} mode={mode} isLoading={isLoading} />
+        <ThermalMapViewport
+          simData={simData}
+          enrichData={enrichData}
+          mode={mode}
+          isLoading={isLoading}
+          previewPending={previewPending}
+          previewTransition={previewTransition}
+          onRevertPreview={handlePreviewStartHour}
+        />
 
         <SimulationControls
           dateIso={dateIso}
@@ -826,27 +906,27 @@ export default function App() {
           mode={mode}
         />
 
-        {/* 24-HOUR START-TIME x PACE FEASIBILITY HEATMAP */}
-        <FeasibilityHeatmap
+        {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
+        <BetterStartTimes
           rows={simData?.matrix.rows ?? []}
-          metric={matrixMetric}
+          hourlyWeather={enrichData?.hourly_weather ?? []}
           tzLabel={tzInfo.shortName}
           startHour={startHour}
           targetSpeedMs={targetSpeedMs}
-          calibration={calibration}
-          onMetricChange={setMatrixMetric}
-          onSelectCell={(hr, spd) => {
-            setStartHour(hr);
-            setTargetSpeedMs(spd);
-            runSimulation(segments, enrichData, dateIso, hr, spd, mode, useDynamicPace);
-          }}
-          onExportCsv={handleExportCsv}
+          onSelectHour={handlePreviewStartHour}
         />
 
         {/* FOOTER */}
-        <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-5 py-4 flex flex-wrap justify-between items-center gap-3 font-mono-tech text-xs">
-          <div>ThermGrid Route Heat-Balance · Liljegren WBGT &amp; ISO 7933 Physics</div>
-          <div>GPX &amp; Strava Stream Analysis</div>
+        <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-5 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
+            <span className="font-display font-bold text-sm tracking-tight text-[var(--white)]">
+              Thermodynamic Analysis for Runners &amp; Cyclists
+            </span>
+          </div>
+          <p className="font-mono-tech text-xs text-[var(--grey-paper)]/70">
+            Route heat, wind &amp; pacing analysis
+          </p>
         </footer>
       </main>
 

@@ -14,15 +14,90 @@ import {
   type DisplaySegment,
   type RouteGeometryAnalysis,
 } from "../utils/routeGeometry";
+import { formatHourClock } from "../utils/timezone";
 
 // Fix Vite pre-bundling breaking MapLibre's relative worker URL resolution
 setWorkerUrl(maplibreWorkerUrl);
+
+export interface MapPreviewPending {
+  fromHour: number;
+  toHour: number;
+}
+
+export interface MapPreviewTransition {
+  id: number;
+  fromHour: number;
+  toHour: number;
+  fromSim: SimulateResponse;
+  toSim: SimulateResponse;
+}
 
 interface ThermalMapViewportProps {
   simData: SimulateResponse | null;
   enrichData: EnrichResponse | null;
   mode?: DisciplineMode;
   isLoading: boolean;
+  previewPending?: MapPreviewPending | null;
+  previewTransition?: MapPreviewTransition | null;
+  onRevertPreview?: (hour: number) => void;
+}
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function lerpAngleDeg(a: number, b: number, t: number): number {
+  const diff = ((((b - a) % 360) + 540) % 360) - 180;
+  return (((a + diff * t) % 360) + 360) % 360;
+}
+
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
+function interpolateSimData(
+  fromSim: SimulateResponse,
+  toSim: SimulateResponse,
+  t: number
+): SimulateResponse {
+  if (fromSim.segments.length !== toSim.segments.length) {
+    return t < 0.5 ? fromSim : toSim;
+  }
+  const n = toSim.segments.length;
+  const segments = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = fromSim.segments[i];
+    const b = toSim.segments[i];
+    segments[i] = {
+      ...b,
+      ta_c: Number(lerp(a.ta_c, b.ta_c, t).toFixed(1)),
+      td_c: Number(lerp(a.td_c, b.td_c, t).toFixed(1)),
+      rh_pct: Number(lerp(a.rh_pct, b.rh_pct, t).toFixed(1)),
+      wind_10m_ms: Number(lerp(a.wind_10m_ms, b.wind_10m_ms, t).toFixed(1)),
+      wind_from_deg: Math.round(lerpAngleDeg(a.wind_from_deg, b.wind_from_deg, t)),
+      wbgt_eff: Number(lerp(a.wbgt_eff, b.wbgt_eff, t).toFixed(2)),
+      v_app_ms: Number(lerp(a.v_app_ms, b.v_app_ms, t).toFixed(2)),
+      deadzone: t < 0.5 ? a.deadzone : b.deadzone,
+    };
+  }
+  const sa = fromSim.summary;
+  const sb = toSim.summary;
+  return {
+    ...toSim,
+    summary: {
+      ...sb,
+      ta_mean_c: Number(lerp(sa.ta_mean_c, sb.ta_mean_c, t).toFixed(1)),
+      td_mean_c: Number(lerp(sa.td_mean_c, sb.td_mean_c, t).toFixed(1)),
+      rh_mean_pct: Number(lerp(sa.rh_mean_pct, sb.rh_mean_pct, t).toFixed(1)),
+      wind_10m_mean_ms: Number(lerp(sa.wind_10m_mean_ms, sb.wind_10m_mean_ms, t).toFixed(1)),
+      wind_from_mean_deg: Math.round(lerpAngleDeg(sa.wind_from_mean_deg, sb.wind_from_mean_deg, t)),
+      v_app_mean_ms: Number(lerp(sa.v_app_mean_ms, sb.v_app_mean_ms, t).toFixed(2)),
+      mean_wbgt_c: Number(lerp(sa.mean_wbgt_c, sb.mean_wbgt_c, t).toFixed(2)),
+      peak_wbgt_c: Number(lerp(sa.peak_wbgt_c, sb.peak_wbgt_c, t).toFixed(2)),
+      deadzone_count: Math.round(lerp(sa.deadzone_count, sb.deadzone_count, t)),
+    },
+    segments,
+  };
 }
 
 type BasemapChoice = "esri-dark" | "esri-satellite" | "osm-street" | "schematic";
@@ -664,11 +739,91 @@ function drawRouteAnnotations(
   }
 }
 
+interface RoutePulseState {
+  progress: number;
+  intensity: number;
+  isCooling: boolean;
+  colorMode: MapColorMode;
+}
+
+function drawRouteHighlightPulse(
+  ctx: CanvasRenderingContext2D,
+  project: (lon: number, lat: number) => { x: number; y: number },
+  analysis: RouteGeometryAnalysis,
+  pulse: RoutePulseState | null
+) {
+  if (!pulse || pulse.intensity <= 0.01) return;
+  const segs = analysis.segments;
+  if (segs.length < 2) return;
+
+  const projected = segs.map((s) => project(s.visLon, s.visLat));
+  const glowRgb =
+    pulse.colorMode === "wind"
+      ? "186, 230, 253"
+      : pulse.isCooling
+        ? "254, 243, 199"
+        : "255, 220, 185";
+  const coreRgb =
+    pulse.colorMode === "wind"
+      ? "224, 242, 254"
+      : pulse.isCooling
+        ? "255, 251, 235"
+        : "255, 237, 213";
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  // 1. Soft breathing aura along the full route polyline
+  ctx.beginPath();
+  for (let i = 0; i < projected.length; i++) {
+    const pt = projected[i];
+    if (i === 0) ctx.moveTo(pt.x, pt.y);
+    else ctx.lineTo(pt.x, pt.y);
+  }
+  ctx.strokeStyle = `rgba(${glowRgb}, ${(0.22 * pulse.intensity).toFixed(3)})`;
+  ctx.lineWidth = 14 + pulse.intensity * 10;
+  ctx.stroke();
+
+  ctx.strokeStyle = `rgba(${coreRgb}, ${(0.34 * pulse.intensity).toFixed(3)})`;
+  ctx.lineWidth = 6.5 + pulse.intensity * 4.5;
+  ctx.stroke();
+
+  // 2. Smooth luminous highlight wave gliding along the route polyline (Start -> Finish)
+  const totalIdx = projected.length - 1;
+  const centerIdx = pulse.progress * totalIdx;
+  const halfSpan = Math.max(8, totalIdx * 0.16);
+  const startI = Math.max(0, Math.floor(centerIdx - halfSpan));
+  const endI = Math.min(totalIdx - 1, Math.ceil(centerIdx + halfSpan));
+
+  for (let i = startI; i <= endI; i++) {
+    const dist = Math.abs(i + 0.5 - centerIdx) / halfSpan;
+    if (dist >= 1) continue;
+    const bell = Math.cos(dist * Math.PI * 0.5);
+    const localAlpha = bell * bell * pulse.intensity;
+    if (localAlpha <= 0.02) continue;
+
+    const a = projected[i];
+    const b = projected[i + 1];
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(0.58 * localAlpha).toFixed(3)})`;
+    ctx.lineWidth = 5.5 + 5 * localAlpha;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   simData,
   enrichData,
   mode = "running",
   isLoading,
+  previewPending = null,
+  previewTransition = null,
+  onRevertPreview,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const windCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -686,8 +841,190 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     x: number;
     y: number;
   } | null>(null);
+  const [morphedState, setMorphedState] = useState<{
+    id: number;
+    sim: SimulateResponse;
+  } | null>(null);
+  const [completedTransitionId, setCompletedTransitionId] = useState<number | null>(null);
+  const [morphProgress, setMorphProgress] = useState<number | null>(null);
+  const [bannerState, setBannerState] = useState<{
+    id: number;
+    fromHour: number;
+    toHour: number;
+    fromWbgt: number;
+    toWbgt: number;
+    fromWindMs: number;
+    toWindMs: number;
+    phase: "morphing" | "done";
+  } | null>(null);
+  const transitionPulseRef = useRef<RoutePulseState | null>(null);
 
-  const rawSegments = simData?.segments ?? [];
+  const applyMapHaloPulse = (map: MapLibreMap | null, pulse: RoutePulseState | null) => {
+    if (!map || !map.getLayer("thermal-outline-halo")) return;
+    const isSplit = splitLanesRef.current && analysisRef.current.hasOverlap;
+    const baseW = isSplit ? 6.2 : 7.5;
+    if (!pulse || pulse.intensity <= 0.01) {
+      map.setPaintProperty("thermal-outline-halo", "line-width", baseW);
+      map.setPaintProperty("thermal-outline-halo", "line-opacity", 0.45);
+      map.setPaintProperty("thermal-outline-halo", "line-color", "#ffffff");
+      return;
+    }
+    map.setPaintProperty(
+      "thermal-outline-halo",
+      "line-width",
+      baseW + pulse.intensity * 9.5
+    );
+    map.setPaintProperty(
+      "thermal-outline-halo",
+      "line-opacity",
+      Math.min(0.95, 0.45 + pulse.intensity * 0.48)
+    );
+    map.setPaintProperty(
+      "thermal-outline-halo",
+      "line-color",
+      pulse.colorMode === "wind" ? "#bae6fd" : pulse.isCooling ? "#fef3c7" : "#ffedd5"
+    );
+  };
+
+  // Clear previous completion banner when a new start-time preview begins (preserving user's active map layer)
+  useEffect(() => {
+    if (previewPending) {
+      setBannerState(null);
+    }
+  }, [previewPending]);
+
+  // Animate map colors, 3D heights, wind vectors, pulsing route highlight, and HUD smoothly from old -> new
+  // Works seamlessly on whichever layer is active: Wind Relief (m/s) OR Perceived Temperature (°C)
+  useEffect(() => {
+    if (!previewTransition) return;
+
+    const { id, fromHour, toHour, fromSim, toSim } = previewTransition;
+    const fromWbgt = fromSim.summary.mean_wbgt_c;
+    const toWbgt = toSim.summary.mean_wbgt_c;
+    const fromWindMs = fromSim.summary.v_app_mean_ms;
+    const toWindMs = toSim.summary.v_app_mean_ms;
+    const isCooling = toWbgt <= fromWbgt;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (reducedMotion || fromSim.segments.length !== toSim.segments.length) {
+      transitionPulseRef.current = null;
+      applyMapHaloPulse(mapRef.current, null);
+      setCompletedTransitionId(id);
+      setMorphedState(null);
+      setMorphProgress(null);
+      setBannerState({
+        id,
+        fromHour,
+        toHour,
+        fromWbgt,
+        toWbgt,
+        fromWindMs,
+        toWindMs,
+        phase: "done",
+      });
+      return;
+    }
+
+    let rafId = 0;
+    const durationMs = 1250;
+    const startTs = performance.now();
+    let lastMorphEmitTs = startTs;
+
+    setMorphedState({ id, sim: fromSim });
+    setMorphProgress(0);
+    setBannerState({
+      id,
+      fromHour,
+      toHour,
+      fromWbgt,
+      toWbgt,
+      fromWindMs,
+      toWindMs,
+      phase: "morphing",
+    });
+
+    const step = (now: number) => {
+      const rawT = Math.min(1, Math.max(0, (now - startTs) / durationMs));
+      const eased = easeInOutCubic(rawT);
+
+      if (rawT >= 1) {
+        transitionPulseRef.current = null;
+        applyMapHaloPulse(mapRef.current, null);
+        if (mapRef.current && basemapRef.current !== "schematic") {
+          drawProjectedOverlay(mapRef.current);
+        }
+        setCompletedTransitionId(id);
+        setMorphedState(null);
+        setMorphProgress(null);
+        setBannerState({
+          id,
+          fromHour,
+          toHour,
+          fromWbgt,
+          toWbgt,
+          fromWindMs,
+          toWindMs,
+          phase: "done",
+        });
+        return;
+      }
+
+      // Smooth 60fps breathing highlight envelope (0 -> peak -> 0) with gentle pulsing wave
+      const envelope = Math.sin(rawT * Math.PI);
+      const breath = 0.68 + 0.32 * Math.sin(rawT * Math.PI * 3);
+      const pulse: RoutePulseState = {
+        progress: eased,
+        intensity: envelope * breath,
+        isCooling,
+        colorMode: colorModeRef.current,
+      };
+      transitionPulseRef.current = pulse;
+
+      if (mapRef.current && basemapRef.current !== "schematic") {
+        applyMapHaloPulse(mapRef.current, pulse);
+        drawProjectedOverlay(mapRef.current);
+      }
+
+      // Throttle GeoJSON ribbon/color rebuilds to ~36fps so WebGL updates smoothly with zero backlog
+      if (now - lastMorphEmitTs >= 28) {
+        lastMorphEmitTs = now;
+        setMorphedState({ id, sim: interpolateSimData(fromSim, toSim, eased) });
+        setMorphProgress(eased);
+      }
+      rafId = requestAnimationFrame(step);
+    };
+
+    rafId = requestAnimationFrame(step);
+    return () => {
+      cancelAnimationFrame(rafId);
+      transitionPulseRef.current = null;
+      applyMapHaloPulse(mapRef.current, null);
+    };
+  }, [previewTransition]);
+
+  // Auto-dismiss the completed comparison banner after 7 seconds
+  useEffect(() => {
+    if (!bannerState || bannerState.phase !== "done") return;
+    const timer = window.setTimeout(() => {
+      setBannerState((cur) => (cur && cur.id === bannerState.id ? null : cur));
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [bannerState]);
+
+  // Synchronously lock to fromSim on render frame 0 before useEffect fires so there is ZERO 1-frame flash
+  const hasActiveMorph =
+    previewTransition != null && completedTransitionId !== previewTransition.id;
+  const effectiveSimData =
+    hasActiveMorph && morphedState?.id === previewTransition.id
+      ? morphedState.sim
+      : hasActiveMorph
+        ? previewTransition.fromSim
+        : simData;
+
+  const rawSegments = effectiveSimData?.segments ?? [];
   const analysis = useMemo(
     () => analyzeRouteGeometry(rawSegments, splitLanes),
     [rawSegments, splitLanes]
@@ -704,12 +1041,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const basemapRef = useRef<BasemapChoice>(basemap);
   basemapRef.current = basemap;
   const windMetaRef = useRef<{ fromDeg: number; speedMs: number }>({
-    fromDeg: simData?.summary.wind_from_mean_deg ?? 45,
-    speedMs: simData?.summary.wind_10m_mean_ms ?? 3.5,
+    fromDeg: effectiveSimData?.summary.wind_from_mean_deg ?? 45,
+    speedMs: effectiveSimData?.summary.wind_10m_mean_ms ?? 3.5,
   });
   windMetaRef.current = {
-    fromDeg: simData?.summary.wind_from_mean_deg ?? 45,
-    speedMs: simData?.summary.wind_10m_mean_ms ?? 3.5,
+    fromDeg: effectiveSimData?.summary.wind_from_mean_deg ?? 45,
+    speedMs: effectiveSimData?.summary.wind_10m_mean_ms ?? 3.5,
   };
   const hoveredSegRef = useRef<DisplaySegment | null>(hoveredSeg?.seg ?? null);
   hoveredSegRef.current = hoveredSeg?.seg ?? null;
@@ -817,6 +1154,13 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         ctx.stroke();
       }
     }
+
+    drawRouteHighlightPulse(
+      ctx,
+      (lon, lat) => map.project([lon, lat]),
+      curAnalysis,
+      transitionPulseRef.current
+    );
 
     drawRouteAnnotations(
       ctx,
@@ -979,11 +1323,13 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const map = mapRef.current;
     pushSegmentsToSources(map);
 
-    // Adjust line width subtly when toggling split mode
+    // Adjust line width subtly when toggling split mode (preserve active pulse highlight if morphing)
     const isSplit = splitLanes && analysis.hasOverlap;
     if (map.getLayer("thermal-line-core")) {
       map.setPaintProperty("thermal-line-core", "line-width", isSplit ? 4.2 : 5.0);
-      map.setPaintProperty("thermal-outline-halo", "line-width", isSplit ? 6.2 : 7.5);
+      if (!transitionPulseRef.current) {
+        map.setPaintProperty("thermal-outline-halo", "line-width", isSplit ? 6.2 : 7.5);
+      }
       map.setPaintProperty("thermal-ground-shadow", "line-width", isSplit ? 8.5 : 11.5);
     }
 
@@ -1084,6 +1430,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       ctx.stroke();
     }
 
+    drawRouteHighlightPulse(ctx, project2D, analysis, transitionPulseRef.current);
     drawRouteAnnotations(ctx, rect.width, rect.height, project2D, analysis, hoveredSeg?.seg ?? null, true);
   }, [analysis, basemap, colorMode, splitLanes, hoveredSeg]);
 
@@ -1366,14 +1713,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     }
   };
 
-  const summary = simData?.summary;
+  const summary = effectiveSimData?.summary;
 
   return (
     <section
       id="sec-viewport"
-      className="col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-[540px]"
+      className="col-span-12 relative z-[1] -my-[1px] bg-[var(--grey-paper)] flex justify-center"
       aria-label="3D Thermal Ribbon Visualization"
     >
+      <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-[540px]">
       <div className="px-5 py-3 border-b border-[var(--grey-dark)] flex flex-wrap justify-between items-center gap-2 font-mono-tech text-xs">
         <span className="font-bold">Route Thermal Map</span>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1609,7 +1957,109 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           );
         })()}
 
-        {isLoading && (
+        {/* Preview transition comparison bar (holding old map -> morphing -> done) */}
+        {(previewPending || bannerState) && (
+          <div
+            className={`absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#040301]/95 border px-4 py-2.5 font-mono-tech text-xs text-[var(--white)] shadow-[4px_4px_0_rgba(4,3,1,0.75)] tabular-nums max-w-[calc(100%-24px)] ${
+              colorMode === "wind" ? "border-[#38bdf8]" : "border-[var(--cream-tab)]"
+            }`}
+          >
+            {previewPending ? (
+              <div className="flex items-center gap-3 whitespace-nowrap">
+                <span className="text-[#c9cac8]">
+                  Showing <strong className="text-[var(--white)]">{formatHourClock(previewPending.fromHour)}</strong>
+                  {summary
+                    ? colorMode === "wind"
+                      ? ` (${summary.v_app_mean_ms.toFixed(1)} m/s · ${summary.mean_wbgt_c.toFixed(1)} °C)`
+                      : ` (${summary.mean_wbgt_c.toFixed(1)} °C)`
+                    : ""}
+                </span>
+                <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
+                  →
+                </span>
+                <span className={colorMode === "wind" ? "text-[#bae6fd] font-bold" : "text-[var(--cream-tab)] font-bold"}>
+                  Transitioning to {formatHourClock(previewPending.toHour)}...
+                </span>
+              </div>
+            ) : bannerState ? (
+              <div className="flex flex-col gap-1.5">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="text-[#c9cac8]">
+                    {formatHourClock(bannerState.fromHour)}{" "}
+                    {colorMode === "wind"
+                      ? `(${bannerState.fromWindMs.toFixed(1)} m/s · ${bannerState.fromWbgt.toFixed(1)} °C)`
+                      : `(${bannerState.fromWbgt.toFixed(1)} °C)`}
+                  </span>
+                  <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
+                    →
+                  </span>
+                  <span className={`font-bold ${colorMode === "wind" ? "text-[#bae6fd]" : "text-[var(--cream-tab)]"}`}>
+                    {formatHourClock(bannerState.toHour)}{" "}
+                    {colorMode === "wind"
+                      ? `(${
+                          bannerState.phase === "morphing" && morphProgress !== null
+                            ? lerp(bannerState.fromWindMs, bannerState.toWindMs, morphProgress).toFixed(1)
+                            : bannerState.toWindMs.toFixed(1)
+                        } m/s · ${
+                          bannerState.phase === "morphing" && morphProgress !== null
+                            ? lerp(bannerState.fromWbgt, bannerState.toWbgt, morphProgress).toFixed(1)
+                            : bannerState.toWbgt.toFixed(1)
+                        } °C)`
+                      : `(${
+                          bannerState.phase === "morphing" && morphProgress !== null
+                            ? lerp(bannerState.fromWbgt, bannerState.toWbgt, morphProgress).toFixed(1)
+                            : bannerState.toWbgt.toFixed(1)
+                        } °C)`}
+                  </span>
+                  {bannerState.phase === "done" && (
+                    <>
+                      {colorMode === "wind" ? (
+                        <span className="text-[#38bdf8] font-bold">
+                          {bannerState.toWindMs - bannerState.fromWindMs >= 0.1
+                            ? `+${(bannerState.toWindMs - bannerState.fromWindMs).toFixed(1)} m/s airflow`
+                            : bannerState.toWindMs - bannerState.fromWindMs <= -0.1
+                              ? `${(bannerState.toWindMs - bannerState.fromWindMs).toFixed(1)} m/s airflow`
+                              : "Similar airflow"}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--orange-vivid)] font-bold">
+                          {bannerState.toWbgt - bannerState.fromWbgt <= -0.1
+                            ? `${Math.abs(bannerState.toWbgt - bannerState.fromWbgt).toFixed(1)} °C cooler`
+                            : bannerState.toWbgt - bannerState.fromWbgt >= 0.1
+                              ? `+${(bannerState.toWbgt - bannerState.fromWbgt).toFixed(1)} °C warmer`
+                              : "Similar temp"}
+                        </span>
+                      )}
+                      {onRevertPreview && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const revertHr = bannerState.fromHour;
+                            setBannerState(null);
+                            onRevertPreview(revertHr);
+                          }}
+                          className="ml-1 border border-[var(--grey-mid)] px-2 py-0.5 text-[11px] text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
+                        >
+                          Revert
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+                {bannerState.phase === "morphing" && morphProgress !== null && (
+                  <div className="w-full h-1 bg-[var(--grey-dark)] overflow-hidden">
+                    <div
+                      className={colorMode === "wind" ? "h-full bg-[#38bdf8]" : "h-full bg-[var(--orange-vivid)]"}
+                      style={{ width: `${Math.round(morphProgress * 100)}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            ) : null}
+          </div>
+        )}
+
+        {isLoading && !previewPending && (
           <div className="absolute inset-0 bg-[#040301]/65 z-20 flex items-center justify-center font-mono-tech text-xs text-[var(--orange-vivid)]">
             Calculating heat strain...
           </div>
@@ -1644,6 +2094,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             <span>Strong Headwind</span>
           </div>
         )}
+      </div>
       </div>
     </section>
   );

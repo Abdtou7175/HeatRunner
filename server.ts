@@ -1,5 +1,6 @@
 import "dotenv/config";
 import express from "express";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -41,59 +42,18 @@ function circularInterpDeg(x: number, xs: number[], degs: number[]): number {
   return ((Math.atan2(sx, cx) * 180) / Math.PI + 360) % 360;
 }
 
-function buildDemoRoute(): RouteSegment[] {
-  const n = 248;
-  const centerLat = 23.614;
-  const centerLon = 58.472;
-  const rx = 0.022;
-  const ry = 0.015;
-  const segs: RouteSegment[] = [];
-
-  for (let i = 0; i < n; i++) {
-    const t0 = (2 * Math.PI * i) / n;
-    const t1 = (2 * Math.PI * (i + 1)) / n;
-    const lat0 = centerLat + ry * Math.sin(t0);
-    const lon0 = centerLon + rx * Math.cos(t0);
-    const lat1 = centerLat + ry * Math.sin(t1);
-    const lon1 = centerLon + rx * Math.cos(t1);
-
-    const dlat = ((lat1 - lat0) * Math.PI) / 180;
-    const dlon = (((lon1 - lon0) * Math.PI) / 180) * Math.cos((lat0 * Math.PI) / 180);
-    const br = ((Math.atan2(dlon, dlat) * 180) / Math.PI + 360) % 360;
-
-    const ele = 8.0 + 22.0 * Math.max(0.0, Math.sin(2.0 * t0));
-    const eleNext = 8.0 + 22.0 * Math.max(0.0, Math.sin(2.0 * t1));
-    const grade = (eleNext - ele) / 50.0;
-
-    let surf = "asphalt";
-    let alb = 0.12;
-    const frac = i / n;
-    if (frac > 0.35 && frac < 0.55) {
-      surf = "concrete";
-      alb = 0.25;
-    } else if (frac > 0.7 && frac < 0.85) {
-      surf = "park_path";
-      alb = 0.22;
-    }
-
-    const hr = 148.0 + 18.0 * frac + 6.0 * Math.max(0.0, grade * 10.0);
-    const cadence = 176.0 - 4.0 * Math.max(0.0, grade * 10.0) - 3.5 * frac + 1.5 * Math.sin(t0 * 2);
-    segs.push({
-      lat: Number(lat0.toFixed(6)),
-      lon: Number(lon0.toFixed(6)),
-      ele: Number(ele.toFixed(2)),
-      bearing: Number(br.toFixed(2)),
-      grade: Number(grade.toFixed(4)),
-      dist_m: 50.0,
-      hr: Number(hr.toFixed(1)),
-      cadence: Number(cadence.toFixed(1)),
-      velocity_ms: Number((3.75 - 0.35 * Math.max(0.0, grade * 10.0) - 0.15 * frac).toFixed(2)),
-      albedo: alb,
-      surface: surf,
-    });
-  }
-  return segs;
+interface DemoRouteBundle {
+  name: string;
+  totalKm: number;
+  startTsIso: string;
+  meanSpeedMs: number;
+  mode: DisciplineMode;
+  segments: RouteSegment[];
 }
+
+const DEMO_ROUTE_BUNDLE: DemoRouteBundle = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, "src/server/demoRouteData.json"), "utf8")
+) as DemoRouteBundle;
 
 function validateSegments(raw: unknown): RouteSegment[] | null {
   if (!Array.isArray(raw) || raw.length < 2 || raw.length > 5000) return null;
@@ -139,10 +99,7 @@ async function startServer() {
   // BIOPHYSICAL TELEMETRY API ROUTES
   // ---------------------------------------------------------------------------
   app.get("/api/demo-route", (_req, res) => {
-    res.json({
-      name: "Coastal Urban Loop (12.4 km)",
-      segments: buildDemoRoute(),
-    });
+    res.json(DEMO_ROUTE_BUNDLE);
   });
 
   app.post("/api/enrich", async (req, res) => {

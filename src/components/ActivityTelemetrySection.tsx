@@ -27,11 +27,11 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   mode,
 }) => {
   const [activeChannels, setActiveChannels] = useState<Record<ChannelKey, boolean>>({
-    pace: true,
+    pace: false,
     hr: true,
-    cadence: true,
-    wbgt: true,
-    wind: false,
+    cadence: false,
+    wbgt: false,
+    wind: true,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [aiSummary, setAiSummary] = useState<string | null>(null);
@@ -204,41 +204,93 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     });
   };
 
-  // Precompute normalized domains for each visible channel
-  const channelScales = visibleChannels.map((ch) => {
+  // Light binomial smoothing for display curves only so 50m GPS/turn jitter doesn't obscure trends
+  const smoothSeries = (raw: Array<number | null>, passes: number): Array<number | null> => {
+    let cur = raw.slice();
+    for (let p = 0; p < passes; p++) {
+      const next = cur.slice();
+      for (let i = 1; i < cur.length - 1; i++) {
+        const a = cur[i - 1];
+        const b = cur[i];
+        const c = cur[i + 1];
+        if (a != null && b != null && c != null) {
+          next[i] = 0.25 * a + 0.5 * b + 0.25 * c;
+        }
+      }
+      cur = next;
+    }
+    return cur;
+  };
+
+  const isStacked = visibleChannels.length >= 3;
+  const isDualOverlay = visibleChannels.length === 2;
+
+  const chartW = 940;
+  const padL = 68;
+  const padR = isDualOverlay ? 68 : 20;
+  const padTop = 18;
+  const padBot = 30;
+  const laneGap = 12;
+  const laneH = 90;
+  const innerW = chartW - padL - padR;
+  const innerH = isStacked
+    ? visibleChannels.length * laneH + (visibleChannels.length - 1) * laneGap
+    : 272;
+  const chartH = padTop + innerH + padBot;
+
+  // Precompute domains, smoothed display series, and non-overlapping vertical bands for each visible channel
+  const channelScales = visibleChannels.map((ch, idx) => {
+    const rawSeries: Array<number | null> = new Array(n);
     const vals: number[] = [];
     for (let i = 0; i < n; i++) {
       const v = ch.getVal(i);
-      if (v != null && Number.isFinite(v)) vals.push(v);
+      if (v != null && Number.isFinite(v)) {
+        rawSeries[i] = v;
+        vals.push(v);
+      } else {
+        rawSeries[i] = null;
+      }
     }
+    const passes = ch.key === "wind" || ch.key === "pace" || ch.key === "cadence" ? 2 : 1;
+    const displaySeries = smoothSeries(rawSeries, passes);
     const rawMin = vals.length ? Math.min(...vals) : 0;
     const rawMax = vals.length ? Math.max(...vals) : 1;
     const span = Math.max(ch.key === "wbgt" ? 1.5 : ch.key === "pace" ? 0.5 : 5, rawMax - rawMin);
     const pad = span * 0.08;
     const min = rawMin - pad;
     const max = rawMax + pad;
+
+    let bandTop = padTop;
+    let bandBottom = padTop + innerH;
+    if (isStacked) {
+      bandTop = padTop + idx * (laneH + laneGap);
+      bandBottom = bandTop + laneH;
+    } else if (isDualOverlay) {
+      if (idx === 0) {
+        bandTop = padTop + 4;
+        bandBottom = padTop + innerH * 0.62;
+      } else {
+        bandTop = padTop + innerH * 0.42;
+        bandBottom = padTop + innerH - 4;
+      }
+    }
+
     return {
       ch,
       rawMin,
       rawMax,
       min,
       max,
+      displaySeries,
+      bandTop,
+      bandBottom,
     };
   });
 
-  const chartW = 940;
-  const chartH = 310;
-  const padL = visibleChannels.length === 1 ? 64 : 22;
-  const padR = 18;
-  const padTop = 18;
-  const padBot = 30;
-  const innerW = chartW - padL - padR;
-  const innerH = chartH - padTop - padBot;
-
   const xForIdx = (i: number) => padL + (i / Math.max(1, n - 1)) * innerW;
-  const yForNorm = (val: number, min: number, max: number) => {
+  const yForBand = (val: number, min: number, max: number, bandTop: number, bandBottom: number) => {
     const t = Math.max(0, Math.min(1, (val - min) / Math.max(1e-6, max - min)));
-    return padTop + (1 - t) * innerH;
+    return bandTop + (1 - t) * (bandBottom - bandTop);
   };
 
   const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
@@ -252,7 +304,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   const activeSeg = segs[activeIdx];
   const activeKm = ((activeSeg.idx * 50) / 1000).toFixed(2);
   const activeRaw = segments[activeIdx];
-  const singleScale = channelScales.length === 1 ? channelScales[0] : null;
   const crosshairX = xForIdx(activeIdx);
 
   return (
@@ -303,7 +354,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         </div>
 
         {/* LIVE / SEGMENT VALUE STRIP FOR ACTIVE CHANNELS */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 py-1.5 border-b border-[var(--grey-dark)] font-mono-tech text-xs tabular-nums">
+        <div className="flex flex-wrap gap-x-8 gap-y-2 py-1.5 border-b border-[var(--grey-dark)] font-mono-tech text-xs tabular-nums">
           {channelScales.map(({ ch, rawMin, rawMax }) => {
             const val = ch.getVal(activeIdx);
             return (
@@ -334,89 +385,216 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           })}
         </div>
 
-        {/* SINGLE OVERLAID MULTI-CHANNEL SVG */}
+        {/* MULTI-CHANNEL TELEMETRY SVG (DUAL-AXIS STAGGERED OVERLAY OR SYNCHRONIZED LANES) */}
         <div className="relative">
           <svg
             viewBox={`0 0 ${chartW} ${chartH}`}
-            className="w-full h-[300px] sm:h-[330px] cursor-crosshair select-none block"
+            className={`w-full cursor-crosshair select-none block ${
+              isStacked ? "h-auto" : "h-[300px] sm:h-[330px]"
+            }`}
             onMouseMove={handleMouseMove}
             onMouseLeave={() => setHoverIdx(null)}
             role="img"
             aria-label="Overlaid pace, heart rate, cadence, perceived temperature, and wind relief graph"
           >
-            <rect
-              x={padL}
-              y={padTop}
-              width={innerW}
-              height={innerH}
-              fill="#121211"
-              stroke="#272725"
-              strokeWidth="1"
-            />
+            <defs>
+              {channelScales.map(({ ch }) => (
+                <linearGradient
+                  key={ch.key}
+                  id={`telemetry-fill-${ch.key}`}
+                  x1="0"
+                  y1="0"
+                  x2="0"
+                  y2="1"
+                >
+                  <stop offset="0%" stopColor={ch.color} stopOpacity="0.22" />
+                  <stop offset="100%" stopColor={ch.color} stopOpacity="0.02" />
+                </linearGradient>
+              ))}
+            </defs>
 
-            {/* Subtle horizontal reference lines */}
-            {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-              const y = padTop + t * innerH;
-              const singleLabel = singleScale
-                ? singleScale.ch.formatVal(
-                    singleScale.max - t * (singleScale.max - singleScale.min)
-                  )
-                : null;
-              return (
-                <g key={t}>
-                  <line
-                    x1={padL}
-                    y1={y}
-                    x2={padL + innerW}
-                    y2={y}
-                    stroke="#242422"
-                    strokeWidth="1"
-                    strokeDasharray={t === 0 || t === 1 ? undefined : "3 3"}
-                  />
-                  {singleLabel && (
+            {isStacked ? (
+              /* Synchronized stacked lanes for 3+ channels (zero curve overlap) */
+              channelScales.map(({ ch, min, max, bandTop, bandBottom }) => {
+                const midVal = (min + max) / 2;
+                const ticks = [
+                  { y: bandTop + 10, label: ch.formatVal(max) },
+                  { y: (bandTop + bandBottom) / 2 + 3, label: ch.formatVal(midVal) },
+                  { y: bandBottom - 3, label: ch.formatVal(min) },
+                ];
+                return (
+                  <g key={`bg-${ch.key}`}>
+                    <rect
+                      x={padL}
+                      y={bandTop}
+                      width={innerW}
+                      height={bandBottom - bandTop}
+                      fill="#121211"
+                      stroke="#272725"
+                      strokeWidth="1"
+                    />
+                    <line
+                      x1={padL}
+                      y1={(bandTop + bandBottom) / 2}
+                      x2={padL + innerW}
+                      y2={(bandTop + bandBottom) / 2}
+                      stroke="#222220"
+                      strokeWidth="1"
+                      strokeDasharray="3 3"
+                    />
+                    {ticks.map((tk, idx) => (
+                      <text
+                        key={idx}
+                        x={padL - 8}
+                        y={tk.y}
+                        textAnchor="end"
+                        fill={idx === 1 ? "#8a8c8e" : ch.color}
+                        fillOpacity={idx === 1 ? 0.8 : 0.9}
+                        fontSize="9"
+                        fontFamily="JetBrains Mono, monospace"
+                      >
+                        {tk.label}
+                      </text>
+                    ))}
                     <text
-                      x={padL - 6}
-                      y={y + 3}
-                      textAnchor="end"
-                      fill="#989a9b"
+                      x={padL + 8}
+                      y={bandTop + 13}
+                      textAnchor="start"
+                      fill={ch.color}
                       fontSize="9.5"
+                      fontWeight="700"
                       fontFamily="JetBrains Mono, monospace"
                     >
-                      {singleLabel}
+                      {ch.label}
                     </text>
-                  )}
-                </g>
-              );
-            })}
+                  </g>
+                );
+              })
+            ) : (
+              /* Unified plot canvas for 1–2 channels */
+              <g>
+                <rect
+                  x={padL}
+                  y={padTop}
+                  width={innerW}
+                  height={innerH}
+                  fill="#121211"
+                  stroke="#272725"
+                  strokeWidth="1"
+                />
+                {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                  const y = padTop + t * innerH;
+                  return (
+                    <line
+                      key={t}
+                      x1={padL}
+                      y1={y}
+                      x2={padL + innerW}
+                      y2={y}
+                      stroke="#242422"
+                      strokeWidth="1"
+                      strokeDasharray={t === 0 || t === 1 ? undefined : "3 3"}
+                    />
+                  );
+                })}
+                {/* Dedicated left Y-axis (channel 0) and right Y-axis (channel 1) */}
+                {channelScales.map(({ ch, min, max, bandTop, bandBottom }, idx) => {
+                  const isRight = idx === 1;
+                  const xPos = isRight ? padL + innerW + 8 : padL - 8;
+                  const anchor = isRight ? "start" : "end";
+                  const fracList = isDualOverlay ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
+                  return (
+                    <g key={`axis-${ch.key}`}>
+                      {fracList.map((f) => {
+                        const val = max - f * (max - min);
+                        const y = bandTop + f * (bandBottom - bandTop);
+                        return (
+                          <text
+                            key={f}
+                            x={xPos}
+                            y={y + 3}
+                            textAnchor={anchor}
+                            fill={ch.color}
+                            fillOpacity="0.9"
+                            fontSize="9.5"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {ch.formatVal(val)}
+                          </text>
+                        );
+                      })}
+                    </g>
+                  );
+                })}
+              </g>
+            )}
 
-            {/* Overlaid curves */}
-            {channelScales.map(({ ch, min, max }) => {
-              const pts: string[] = [];
+            {/* Vertical distance gridlines */}
+            {[0.25, 0.5, 0.75].map((frac) => (
+              <line
+                key={`vgrid-${frac}`}
+                x1={padL + frac * innerW}
+                y1={padTop}
+                x2={padL + frac * innerW}
+                y2={padTop + innerH}
+                stroke="#222220"
+                strokeWidth="1"
+                strokeDasharray="3 4"
+              />
+            ))}
+
+            {/* Curves with soft area fills and dark separation halos */}
+            {channelScales.map(({ ch, min, max, displaySeries, bandTop, bandBottom }, idx) => {
+              const coords: Array<{ x: number; y: number }> = [];
               for (let i = 0; i < n; i++) {
-                const v = ch.getVal(i);
+                const v = displaySeries[i];
                 if (v != null && Number.isFinite(v)) {
-                  pts.push(`${xForIdx(i).toFixed(1)},${yForNorm(v, min, max).toFixed(1)}`);
+                  coords.push({
+                    x: xForIdx(i),
+                    y: yForBand(v, min, max, bandTop, bandBottom),
+                  });
                 }
               }
-              if (pts.length < 2) return null;
-              const activeVal = ch.getVal(activeIdx);
+              if (coords.length < 2) return null;
+              const linePts = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+              const baseFillY = isStacked ? bandBottom : padTop + innerH;
+              const areaPts = `${coords[0].x.toFixed(1)},${baseFillY.toFixed(1)} ${linePts} ${coords[
+                coords.length - 1
+              ].x.toFixed(1)},${baseFillY.toFixed(1)}`;
+              const showFill = isStacked || visibleChannels.length === 1 || idx === 1;
+              const activeVal = displaySeries[activeIdx] ?? ch.getVal(activeIdx);
+
               return (
                 <g key={ch.key}>
+                  {showFill && (
+                    <polygon fill={`url(#telemetry-fill-${ch.key})`} points={areaPts} />
+                  )}
+                  <polyline
+                    fill="none"
+                    stroke="#121211"
+                    strokeWidth="4.4"
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    strokeOpacity="0.88"
+                    points={linePts}
+                  />
                   <polyline
                     fill="none"
                     stroke={ch.color}
-                    strokeWidth={visibleChannels.length <= 2 ? "2.3" : "1.9"}
-                    strokeOpacity="0.92"
-                    points={pts.join(" ")}
+                    strokeWidth={isStacked ? "2.1" : "2.4"}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                    strokeOpacity="0.96"
+                    points={linePts}
                   />
                   {activeVal != null && Number.isFinite(activeVal) && (
                     <circle
                       cx={crosshairX}
-                      cy={yForNorm(activeVal, min, max)}
-                      r="4"
+                      cy={yForBand(activeVal, min, max, bandTop, bandBottom)}
+                      r="4.2"
                       fill={ch.color}
                       stroke="#ffffff"
-                      strokeWidth="1.2"
+                      strokeWidth="1.4"
                     />
                   )}
                 </g>
@@ -471,8 +649,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               className="pointer-events-none absolute top-3 z-10 bg-[#040301]/95 border border-[var(--grey-mid)] px-3 py-2 font-mono-tech text-[11px] tabular-nums min-w-[175px]"
               style={
                 activeIdx > n * 0.65
-                  ? { left: "16px" }
-                  : { right: "16px" }
+                  ? { left: "78px" }
+                  : { right: isDualOverlay ? "78px" : "28px" }
               }
             >
               <div className="font-bold text-[var(--white)] border-b border-[var(--grey-dark)] pb-1 mb-1">

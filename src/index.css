@@ -46,14 +46,6 @@ body {
   border-bottom: 1px solid var(--black-ink);
 }
 
-.heatmap-matrix-grid {
-  display: grid;
-  grid-template-columns: 124px repeat(24, minmax(44px, 1fr));
-  gap: 1px;
-  background-color: var(--black-ink);
-  min-width: 1180px;
-}
-
 .dossier-barcode {
   height: 20px;
   width: 96px;
