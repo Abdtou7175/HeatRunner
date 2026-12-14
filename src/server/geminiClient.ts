@@ -1,11 +1,21 @@
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
+import type { AthleteHistoryContext } from "./stravaHistory.ts";
 
 export interface EffortSummaryPayload {
   mode: "running" | "cycling";
+  activityName?: string | null;
   distanceKm: number;
   durationMin: number;
   avgPaceOrSpeed: string;
+  coolEquivalentPaceOrSpeed?: string | null;
+  heatTaxLabel?: string | null;
+  heatPenaltyPct?: number;
   paceFadePct: number;
+  secondHalfPaceOrSpeed?: string | null;
+  paceVariabilityPct?: number;
+  fastSurgeCount?: number;
+  fastestStretchPace?: string | null;
+  slowestStretchPace?: string | null;
   elevationGainM: number;
   hrMean: number | null;
   hrMax: number | null;
@@ -21,22 +31,47 @@ export interface EffortSummaryPayload {
   meanWindReliefMs: number;
   minWindReliefMs: number;
   deadzonePct: number;
+  headwindCoolingPct?: number;
+  historyContext?: AthleteHistoryContext | null;
 }
 
-const SYSTEM_INSTRUCTION = `You write short, human post-activity reflections in the style of Strava Athlete Intelligence for runners and cyclists.
-Rules:
-- Always address the athlete in second person ("you" / "your"), never first person ("I" / "my").
-- Write 2 to 3 natural, conversational sentences (35 to 55 words total).
-- Open with how the effort felt overall (e.g., "This was a strong, controlled run..." or "This was a demanding effort in the heat...").
-- Focus on three things: (1) how the effort felt across the route, (2) how wind relief helped or hindered cooling (e.g., steady airflow keeping the heat manageable, or still tailwind stretches making warmth linger), and (3) the training impact of the session (e.g., building heat resilience, solid aerobic conditioning, or an effort worth backing up with good hydration and recovery).
-- Use AT MOST 1 or 2 numbers in the entire summary—never recite a list of stats. Only include a number if it genuinely anchors the story (for example, the distance or peak perceived temperature).
-- Whenever you include a number, ALWAYS write it as digits with compact units (e.g., "5 km", "27°C", "4:29/km", "20 bpm")—never spell numbers out in words.
-- Use everyday athlete language. Never use technical jargon or acronyms like WBGT, VPD, v_app, S_net, Minetti, or "cardiac drift".
-- Plain text only: no markdown, no bullets, no quotes, no emojis, no ALL-CAPS words.
-- Do not invent facts or reference past 30-day history.`;
+export interface EffortOverviewResult {
+  headline: string;
+  body: string;
+  summary: string;
+  model: string;
+  cached: boolean;
+}
 
-const summaryCache = new Map<string, string>();
-const MAX_CACHE_ENTRIES = 120;
+const OVERVIEW_SYSTEM_INSTRUCTION = `You write sharp, high-contrast activity overviews in the exact style of Strava Athlete Intelligence for runners and cyclists.
+Return a JSON object with exactly two string fields: "headline" and "body".
+
+Rules for "headline":
+- Write ONE punchy, high-contrast takeaway sentence (18 to 30 words, roughly 2 to 3 lines) that states the single biggest story of the session in plain English.
+- Anchor it directly with key concrete figures (such as the distance, air or perceived temperature, cool-day 12°C equivalent effort, or race/workout identity and split).
+
+Rules for "body":
+- Write ONE tight, dense, punchy paragraph (60 to 85 words, 3 to 4 sentences). Never split into multiple paragraphs.
+- Anchor every sentence to a concrete number, percentage, or baseline comparison:
+  1. Raw route pace/speed versus the cool-day 12°C equivalent effort and the heat tax (for example, "5:32/km in conditions carrying a 41 sec/km heat tax, equivalent to 4:51/km on a cool 12°C morning").
+  2. Percentage of the route spent with headwind cooling or wind relief, tied to the peak perceived or air temperature.
+  3. Pacing execution (such as second-half split, surge, or even rhythm) paired with heart-rate average, peak, and drift (or cadence when HR is absent).
+  4. Preceding-session baseline comparison whenever prior-session history is provided (for example, "compared to your usual 5:33/km baseline").
+
+Strict style and wording constraints:
+- Always address the athlete in second person ("you" / "your"), never first person ("I" / "my").
+- NEVER use an em dash (—) or en dash (–) anywhere in the headline or body. Always use a comma instead.
+- NEVER use the words "grit", "gritty", or "fartlek" under any circumstance.
+- Activity title awareness: When an Activity title is provided, extract meaningful context from it (for example, if it says "race" or names a race, parkrun, marathon, 10K/5K race, time trial, or specific workout, acknowledge that directly). Ignore generic titles like "Outdoor Run" or "Morning Run".
+- Call the session plainly what it is (race when indicated, tempo/threshold, progression, steady run/ride, long run/ride, easy run/ride, or intervals only for clear repeated reps).
+- Treat the activity as timeless (it may be archived from months ago). NEVER reference present or future time: no "today", "tonight", "now", "this week", "weeks ahead", "lately", "going forward", "upcoming", or "next session". Never give hydration or recovery reminders.
+- Write all numbers as digits with compact units (e.g., "10 km", "33.7°C", "4:51/km", "38%", "169 bpm").
+- Never use technical jargon or acronyms like WBGT, VPD, v_app, S_net, Minetti, or "cardiac drift".
+- Plain text only inside the JSON strings: no markdown, no asterisks, no bullets, no quotes, no emojis, no ALL-CAPS words.
+- Never invent facts or reference training history unless preceding-session baseline data is explicitly given in the prompt.`;
+
+const overviewCache = new Map<string, { headline: string; body: string }>();
+const MAX_CACHE_ENTRIES = 160;
 
 let cachedClient: GoogleGenAI | null = null;
 let cachedKey: string | null = null;
@@ -60,68 +95,214 @@ function getGeminiClient(): GoogleGenAI {
   return cachedClient;
 }
 
+const GENERIC_TITLE_PATTERNS = [
+  /^(morning|afternoon|evening|lunch|night|midday|outdoor|indoor|early|late)?\s*(run|running|jog|ride|cycling|bike\s*ride|workout|activity|training|session)$/i,
+  /^untitled(\s+activity)?$/i,
+  /^loading\s+demo/i,
+  /^demo\s+route/i,
+  /^activity[_\-\s]*\d+$/i,
+  /^\d{4}[-_]\d{2}[-_]\d{2}.*$/i,
+];
+
+function extractMeaningfulActivityTitle(raw?: string | null): string | null {
+  if (!raw || typeof raw !== "string") return null;
+  const cleaned = raw
+    .replace(/\.(gpx|fit|tcx|kml)$/i, "")
+    .replace(/\s*\(\d+(?:\.\d+)?\s*km\)\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length < 2) return null;
+  if (GENERIC_TITLE_PATTERNS.some((re) => re.test(cleaned))) {
+    return null;
+  }
+  return cleaned.slice(0, 100);
+}
+
+function sanitizeOverviewText(raw: string): string {
+  return raw
+    .replace(/\r?\n+/g, " ")
+    .replace(/\s*[—–]\s*/g, ", ")
+    .replace(/,\s*,+/g, ",")
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/\b(gritty|grit)\b/gi, "composure")
+    .replace(/\bfartlek\b/gi, "steady")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function inferWorkoutType(p: EffortSummaryPayload, meaningfulTitle: string | null): string {
+  const noun = p.mode === "cycling" ? "ride" : "run";
+  const cv = p.paceVariabilityPct ?? 0;
+  const surges = p.fastSurgeCount ?? 0;
+  const h = p.historyContext;
+
+  if (
+    meaningfulTitle &&
+    /\b(race|racing|parkrun|time\s*trial|tt|marathon|half\s*marathon|5k\s*race|10k\s*race|gran\s*fondo|crit|criterium)\b/i.test(
+      meaningfulTitle
+    )
+  ) {
+    return `Race (${meaningfulTitle})`;
+  }
+
+  if (surges >= 4 && cv >= 15) {
+    return `Intervals / speed repeats (${surges} repeated hard efforts)`;
+  }
+
+  const pickupNote =
+    surges >= 1 && surges <= 3 && cv >= 7.5
+      ? " with a noticeable mid-session surge/pickup"
+      : "";
+
+  const isLongAbsolute = p.mode === "cycling" ? p.distanceKm >= 65 : p.distanceKm >= 16;
+  const isLongRelative =
+    h != null &&
+    h.sampleCount >= 3 &&
+    p.distanceKm >= h.avgDistanceKm * 1.35 &&
+    p.distanceKm >= (p.mode === "cycling" ? 30 : 11);
+  if (isLongAbsolute || isLongRelative) {
+    return `Long aerobic ${noun}${pickupNote}`;
+  }
+
+  const isFasterThanBaseline = h != null && h.sampleCount >= 3 && h.speedDeltaPct >= 4.5;
+  const isHighSteadyHr = p.hrMean != null && p.hrMean >= 165 && cv < 12;
+  if ((isFasterThanBaseline && cv < 12) || isHighSteadyHr) {
+    return `Tempo / threshold ${noun}${pickupNote}`;
+  }
+
+  if (p.paceFadePct <= -3.5 && cv < 14) {
+    return `Progression / fast-finish ${noun}`;
+  }
+
+  const isSlowerEasyBaseline =
+    h != null &&
+    h.sampleCount >= 3 &&
+    h.speedDeltaPct <= -5.5 &&
+    (h.hrDeltaBpm == null || h.hrDeltaBpm <= -3);
+  const isLowHr = p.hrMean != null && p.hrMean <= 138 && p.paceFadePct < 4;
+  if (isSlowerEasyBaseline || isLowHr) {
+    return `Easy / recovery ${noun}`;
+  }
+
+  return `Steady aerobic ${noun}${pickupNote}`;
+}
+
 function buildPrompt(p: EffortSummaryPayload): string {
   const activity = p.mode === "cycling" ? "ride" : "run";
+  const meaningfulTitle = extractMeaningfulActivityTitle(p.activityName);
+
   const splitDesc =
     p.paceFadePct > 3
-      ? `second half slowed noticeably (${p.paceFadePct}% fade)`
+      ? `second half slowed by ${p.paceFadePct}%${p.secondHalfPaceOrSpeed ? ` (second half avg ${p.secondHalfPaceOrSpeed})` : ""}`
       : p.paceFadePct < -2
-        ? `finished stronger with a negative split (${Math.abs(p.paceFadePct)}% faster late)`
-        : `held a very even split from start to finish`;
+        ? `strong negative split (${Math.abs(p.paceFadePct)}% faster in the second half${p.secondHalfPaceOrSpeed ? `, closing at ${p.secondHalfPaceOrSpeed}` : ""})`
+        : `even split from start to finish${p.secondHalfPaceOrSpeed ? ` (second half ${p.secondHalfPaceOrSpeed})` : ""}`;
 
-  const heatFeel =
-    p.peakPerceivedTempC >= 28
-      ? "very hot, high heat strain"
-      : p.peakPerceivedTempC >= 23
-        ? "warm conditions with noticeable heat load"
-        : p.peakPerceivedTempC >= 18
-          ? "mild-to-warm conditions"
-          : "cool, comfortable temperatures";
+  const heatBaselineParts: string[] = [];
+  if (p.coolEquivalentPaceOrSpeed) {
+    heatBaselineParts.push(`cool-day 12°C equivalent ${p.coolEquivalentPaceOrSpeed}`);
+  }
+  if (p.heatTaxLabel) {
+    heatBaselineParts.push(`heat tax ${p.heatTaxLabel}`);
+  }
+  if (p.heatPenaltyPct != null && p.heatPenaltyPct >= 0.8) {
+    heatBaselineParts.push(`${p.heatPenaltyPct}% thermal slowdown`);
+  }
 
-  const windFeel =
-    p.deadzonePct >= 10
-      ? `tailwind dead-zones (${p.deadzonePct}% of route) stalled wind relief and let heat build up`
-      : p.minWindReliefMs < 2.2
-        ? `wind relief dipped on slower/sheltered stretches (${p.minWindReliefMs} m/s min), though average airflow was ${p.meanWindReliefMs} m/s`
-        : `consistent airflow (${p.meanWindReliefMs} m/s avg) gave reliable wind relief throughout`;
+  const airflowParts = [
+    p.headwindCoolingPct != null
+      ? `${p.headwindCoolingPct}% of route with headwind cooling`
+      : null,
+    `avg airflow ${p.meanWindReliefMs} m/s (min ${p.minWindReliefMs} m/s)`,
+  ].filter(Boolean);
 
   const lines = [
+    ...(meaningfulTitle ? [`Activity title: ${meaningfulTitle}`] : []),
     `Activity: ${activity} (${p.distanceKm} km, ~${p.durationMin} min, avg ${p.avgPaceOrSpeed})`,
-    `Pacing feel: ${splitDesc}`,
+    `Workout signature: ${inferWorkoutType(p, meaningfulTitle)}`,
+    ...(heatBaselineParts.length > 0
+      ? [`True effort baseline: ${p.avgPaceOrSpeed} raw vs. ${heatBaselineParts.join(", ")}`]
+      : []),
+    `Pacing split: ${splitDesc}`,
     `Terrain: ${p.elevationGainM} m climbing`,
-    `Thermal feel: ${heatFeel} (peak perceived temperature ${p.peakPerceivedTempC}°C, sweat rate ${p.sweatLossLHr} L/hr)`,
-    `Wind relief: ${windFeel}`,
+    `Thermal conditions: ${p.airTempC}°C air, ${p.humidityPct}% humidity, mean perceived ${p.meanPerceivedTempC}°C, peak perceived ${p.peakPerceivedTempC}°C, sweat rate ${p.sweatLossLHr} L/hr`,
+    `Airflow breakdown: ${airflowParts.join(", ")}`,
   ];
 
-  if (p.hrMean != null) {
-    const hrFeel =
-      p.hrDriftBpm != null && p.hrDriftBpm >= 10
-        ? `heart rate climbed sharply in the second half (+${p.hrDriftBpm} bpm)`
-        : p.hrDriftBpm != null && p.hrDriftBpm >= 5
-          ? `heart rate crept up modestly in the second half (+${p.hrDriftBpm} bpm)`
-          : `heart rate stayed well controlled (avg ${p.hrMean} bpm)`;
-    lines.push(`Cardiovascular effort: ${hrFeel}`);
-  }
-  if (p.cadenceMean != null) {
-    const cadFeel =
-      p.cadenceDrift != null && p.cadenceDrift <= -4
-        ? `cadence dropped late under fatigue`
-        : `cadence stayed smooth and steady`;
-    lines.push(`Mechanics: ${cadFeel}`);
+  if (p.fastestStretchPace && p.slowestStretchPace) {
+    lines.push(
+      `Sustained pace range: ${p.fastestStretchPace} quickest stretch to ${p.slowestStretchPace} easiest stretch`
+    );
   }
 
-  return `Write a Strava-style reflection for this ${activity}. Remember: use AT MOST 1 or 2 numbers total, and focus on how it felt, the wind relief, and the training impact:\n${lines.join("\n")}`;
+  if (p.hrMean != null) {
+    const driftText =
+      p.hrDriftBpm != null && Math.abs(p.hrDriftBpm) >= 3
+        ? `, ${p.hrDriftBpm > 0 ? `+${p.hrDriftBpm}` : p.hrDriftBpm} bpm second-half drift`
+        : ", stable across both halves";
+    lines.push(
+      `Heart rate: ${p.hrMean} bpm avg, ${p.hrMax ?? p.hrMean} bpm peak${driftText}`
+    );
+  }
+  if (p.cadenceMean != null) {
+    const cadDrift =
+      p.cadenceDrift != null && Math.abs(p.cadenceDrift) >= 3
+        ? `, ${p.cadenceDrift > 0 ? `+${p.cadenceDrift}` : p.cadenceDrift} ${p.cadenceUnit} late shift`
+        : ", steady";
+    lines.push(`Cadence: ${p.cadenceMean} ${p.cadenceUnit} avg${cadDrift}`);
+  }
+
+  const h = p.historyContext;
+  if (h && h.sampleCount >= 3) {
+    const nounPlural = p.mode === "cycling" ? "rides" : "runs";
+    const paceComp =
+      h.speedDeltaPct >= 3
+        ? `${h.speedDeltaPct}% faster than your usual ${h.avgPaceOrSpeed} baseline`
+        : h.speedDeltaPct <= -3
+          ? `${Math.abs(h.speedDeltaPct)}% slower than your usual ${h.avgPaceOrSpeed} baseline`
+          : `right on your usual ${h.avgPaceOrSpeed} baseline`;
+
+    const distComp =
+      p.distanceKm >= h.longestDistanceKm - 0.3 && p.distanceKm > h.avgDistanceKm * 1.15
+        ? `among your longest ${nounPlural} (usual avg ${h.avgDistanceKm} km)`
+        : `vs. your typical ${h.avgDistanceKm} km distance`;
+
+    lines.push(
+      `Preceding baseline (prior ${h.sampleCount} ${nounPlural}): ${paceComp}, ${distComp}`
+    );
+
+    if (h.hrDeltaBpm != null && h.avgHrBpm != null) {
+      const sign = h.hrDeltaBpm > 0 ? `+${h.hrDeltaBpm}` : String(h.hrDeltaBpm);
+      lines.push(`Heart rate vs. baseline: ${sign} bpm vs. your ${h.avgHrBpm} bpm average`);
+    }
+
+    if (h.avgPerceivedTempC != null && h.heatDeltaC != null) {
+      const sign = h.heatDeltaC > 0 ? `+${h.heatDeltaC}` : String(h.heatDeltaC);
+      lines.push(
+        `Heat vs. baseline: ${sign}°C vs. your ${h.avgPerceivedTempC}°C average across ${h.weatherSampleCount} prior ${nounPlural}`
+      );
+    }
+  }
+
+  return `Generate a Strava-style Overview JSON ("headline" + single tight 60 to 85 word "body" paragraph) for this ${activity}. Anchor the body in concrete numbers, percentages, and comparisons (raw pace vs. cool-day 12°C equivalent, dead-zone/headwind percentages, heart-rate stats, and preceding baseline if provided). Never use em dashes (use commas instead), never say "grit", "gritty", or "fartlek", and keep it completely timeless:\n${lines.join("\n")}`;
 }
 
 export async function generateEffortSummary(
   payload: EffortSummaryPayload,
   forceRefresh = false
-): Promise<{ summary: string; model: string; cached: boolean }> {
+): Promise<EffortOverviewResult> {
   const model = "gemini-3.5-flash-lite";
   const cacheKey = JSON.stringify(payload);
 
-  if (!forceRefresh && summaryCache.has(cacheKey)) {
-    return { summary: summaryCache.get(cacheKey)!, model, cached: true };
+  if (!forceRefresh && overviewCache.has(cacheKey)) {
+    const cached = overviewCache.get(cacheKey)!;
+    return {
+      headline: cached.headline,
+      body: cached.body,
+      summary: `${cached.headline}\n\n${cached.body}`,
+      model,
+      cached: true,
+    };
   }
 
   const ai = getGeminiClient();
@@ -134,23 +315,55 @@ export async function generateEffortSummary(
         model,
         contents: prompt,
         config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
+          systemInstruction: OVERVIEW_SYSTEM_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              headline: { type: Type.STRING },
+              body: { type: Type.STRING },
+            },
+            required: ["headline", "body"],
+          },
           thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         },
       });
 
-      const text = (response.text ?? "").replace(/\s+/g, " ").trim();
-      if (!text) {
-        throw new Error("Empty summary returned by model.");
+      const rawText = (response.text ?? "").trim();
+      let headline = "";
+      let body = "";
+
+      try {
+        const parsed = JSON.parse(rawText) as { headline?: string; body?: string };
+        headline = sanitizeOverviewText(String(parsed.headline ?? ""));
+        body = sanitizeOverviewText(String(parsed.body ?? ""));
+      } catch {
+        // Fallback if model returned plain text separated by blank line
+        const parts = rawText
+          .split(/\n{2,}/)
+          .map((s) => sanitizeOverviewText(s))
+          .filter(Boolean);
+        headline = parts[0] ?? "";
+        body = parts.slice(1).join(" ").trim();
       }
 
-      if (summaryCache.size >= MAX_CACHE_ENTRIES) {
-        const firstKey = summaryCache.keys().next().value;
-        if (firstKey !== undefined) summaryCache.delete(firstKey);
+      if (!headline || !body) {
+        throw new Error("Incomplete overview returned by model.");
       }
-      summaryCache.set(cacheKey, text);
 
-      return { summary: text, model, cached: false };
+      if (overviewCache.size >= MAX_CACHE_ENTRIES) {
+        const firstKey = overviewCache.keys().next().value;
+        if (firstKey !== undefined) overviewCache.delete(firstKey);
+      }
+      overviewCache.set(cacheKey, { headline, body });
+
+      return {
+        headline,
+        body,
+        summary: `${headline}\n\n${body}`,
+        model,
+        cached: false,
+      };
     } catch (err) {
       lastError = err;
       const msg = err instanceof Error ? err.message : String(err);
@@ -162,5 +375,5 @@ export async function generateEffortSummary(
     }
   }
 
-  throw lastError instanceof Error ? lastError : new Error("Failed to generate effort summary.");
+  throw lastError instanceof Error ? lastError : new Error("Failed to generate overview.");
 }

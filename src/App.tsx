@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { CheckCircle2, Link2, Route, Upload } from "lucide-react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
 import { BetterStartTimes } from "./components/BetterStartTimes";
+import { HeatAcclimatizationSection } from "./components/HeatAcclimatizationSection";
+import { ShareableCardSection } from "./components/ShareableCardSection";
 import { SimulationControls } from "./components/SimulationControls";
 import {
   TelemetryModal,
@@ -14,6 +16,7 @@ import {
   type MapPreviewTransition,
 } from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
+import { TrueEffortPaceSection } from "./components/TrueEffortPaceSection";
 import type {
   DisciplineMode,
   EnrichResponse,
@@ -38,15 +41,8 @@ export default function App() {
   const tzInfo = getUserTimeZoneInfo(dateIso);
   const [startHour, setStartHour] = useState(9.5);
   const [targetSpeedMs, setTargetSpeedMs] = useState(1000 / 265); // 4:25 /km
-  const [massKg, setMassKg] = useState<number>(() => {
-    try {
-      const raw = Number(localStorage.getItem("thermgrid_mass_kg"));
-      return Number.isFinite(raw) && raw >= 40 && raw <= 140 ? Math.round(raw) : 70;
-    } catch {
-      return 70;
-    }
-  });
-  const [useDynamicPace, setUseDynamicPace] = useState(true);
+  const massKg = 65;
+  const useDynamicPace = true;
   const [mode, setMode] = useState<DisciplineMode>("running");
   const [useMetar, setUseMetar] = useState(false);
 
@@ -63,9 +59,14 @@ export default function App() {
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
 
   // Strava OAuth session status (tokens stay strictly server-side in HttpOnly cookie)
+  const [stravaStatusChecked, setStravaStatusChecked] = useState(false);
   const [stravaConnected, setStravaConnected] = useState(false);
   const [stravaConnecting, setStravaConnecting] = useState(false);
   const [stravaAthlete, setStravaAthlete] = useState<string | null>(null);
+  const [activeStravaActivity, setActiveStravaActivity] = useState<{
+    id: string;
+    startEpochSec: number | null;
+  } | null>(null);
   const stravaPopupRef = useRef<Window | null>(null);
   const stravaPollRef = useRef<number | null>(null);
 
@@ -376,6 +377,7 @@ export default function App() {
       const demoMode: DisciplineMode = data.mode === "cycling" ? "cycling" : "running";
       setRouteName(data.name);
       setSegments(data.segments);
+      setActiveStravaActivity(null);
       setActiveSlotId(null);
       setMode(demoMode);
       setTargetSpeedMs(demoMeanSpd);
@@ -557,6 +559,9 @@ export default function App() {
       })
       .catch(() => {
         // Ignore initial status check errors
+      })
+      .finally(() => {
+        setStravaStatusChecked(true);
       });
   }, []);
 
@@ -597,6 +602,7 @@ export default function App() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !workerRef.current) return;
+    setActiveStravaActivity(null);
     setIsLoading(true);
     const buffer = await file.arrayBuffer();
     workerRef.current.postMessage({ type: "PARSE_FILE", payload: { name: file.name, buffer } }, [
@@ -695,11 +701,23 @@ export default function App() {
     }
     setStravaConnected(false);
     setStravaAthlete(null);
+    setActiveStravaActivity(null);
     setModal({ type: "closed" });
   };
 
   const handlePullStravaStream = (activityId: string) => {
     if (!workerRef.current) return;
+    let startEpochSec: number | null = null;
+    if (modal.type === "strava") {
+      const match = modal.activities.find((a) => String(a.id) === String(activityId));
+      if (match?.start_date) {
+        const parsed = Date.parse(match.start_date);
+        if (Number.isFinite(parsed)) {
+          startEpochSec = Math.floor(parsed / 1000);
+        }
+      }
+    }
+    setActiveStravaActivity({ id: activityId, startEpochSec });
     setModal({ type: "closed" });
     setIsLoading(true);
     workerRef.current.postMessage({
@@ -717,6 +735,7 @@ export default function App() {
     const nextHour = preserveCustomDate ? p.startHour : slot.startHour;
     setRouteName(`${slot.name} (${slot.distanceKm} km)`);
     setSegments(slot.segments);
+    setActiveStravaActivity(null);
     setActiveSlotId(slot.id);
     setOriginalDateIso(slotOrigDate);
     setMode(slot.sport);
@@ -765,7 +784,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleUploadClick}
-              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
             >
               <Upload className="w-5 h-5 shrink-0" strokeWidth={2.25} />
               <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
@@ -777,7 +796,7 @@ export default function App() {
               type="button"
               onClick={handleOpenStrava}
               disabled={stravaConnecting}
-              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--black-carbon)] text-[var(--orange-vivid)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--cobalt)] hover:text-[var(--white)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
+              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
             >
               {stravaConnected ? (
                 <CheckCircle2 className="w-5 h-5 shrink-0" strokeWidth={2.25} />
@@ -864,10 +883,8 @@ export default function App() {
           tzLabel={tzInfo.shortName}
           startHour={startHour}
           targetSpeedMs={targetSpeedMs}
-          massKg={massKg}
           mode={mode}
           useMetar={useMetar}
-          useDynamicPace={useDynamicPace}
           hasRecordedPace={hasRecordedPace}
           recordedMeanSpeedMs={recordedMeanSpeedMs}
           simData={simData}
@@ -926,40 +943,6 @@ export default function App() {
               massKg
             )
           }
-          onMassKgChange={(nextMass) => {
-            const clamped = Math.max(40, Math.min(140, Math.round(nextMass)));
-            setMassKg(clamped);
-            try {
-              localStorage.setItem("thermgrid_mass_kg", String(clamped));
-            } catch {
-              // Ignore storage quota errors
-            }
-          }}
-          onMassKgCommit={() =>
-            runSimulation(
-              segments,
-              enrichData,
-              dateIso,
-              startHour,
-              targetSpeedMs,
-              mode,
-              useDynamicPace,
-              massKg
-            )
-          }
-          onDynamicPaceChange={(enabled) => {
-            setUseDynamicPace(enabled);
-            runSimulation(
-              segments,
-              enrichData,
-              dateIso,
-              startHour,
-              targetSpeedMs,
-              mode,
-              enabled,
-              massKg
-            );
-          }}
           onMatchRecordedPace={() => {
             setTargetSpeedMs(recordedMeanSpeedMs);
             runSimulation(
@@ -1008,6 +991,16 @@ export default function App() {
           segments={segments}
           simData={simData}
           mode={mode}
+          activityName={routeName}
+          stravaActivityId={activeStravaActivity?.id ?? null}
+          activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
+        />
+
+        {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
+        <TrueEffortPaceSection
+          simData={simData}
+          targetSpeedMs={targetSpeedMs}
+          mode={mode}
         />
 
         {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
@@ -1018,6 +1011,25 @@ export default function App() {
           startHour={startHour}
           targetSpeedMs={targetSpeedMs}
           onSelectHour={handlePreviewStartHour}
+        />
+
+        {/* 2-YEAR HEAT ACCLIMATIZATION TRACKER */}
+        <HeatAcclimatizationSection
+          stravaStatusChecked={stravaStatusChecked}
+          stravaConnected={stravaConnected}
+          stravaConnecting={stravaConnecting}
+          onConnectStrava={startStravaOAuthPopup}
+        />
+
+        {/* SHAREABLE PNG SUMMARY CARD STUDIO */}
+        <ShareableCardSection
+          simData={simData}
+          routeName={routeName}
+          dateIso={dateIso}
+          startHour={startHour}
+          tzLabel={tzInfo.shortName}
+          targetSpeedMs={targetSpeedMs}
+          mode={mode}
         />
 
         {/* FOOTER */}

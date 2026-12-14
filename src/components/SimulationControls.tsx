@@ -14,10 +14,8 @@ interface SimulationControlsProps {
   tzLabel: string;
   startHour: number;
   targetSpeedMs: number;
-  massKg: number;
   mode: DisciplineMode;
   useMetar: boolean;
-  useDynamicPace: boolean;
   hasRecordedPace: boolean;
   recordedMeanSpeedMs: number;
   simData: SimulateResponse | null;
@@ -27,9 +25,6 @@ interface SimulationControlsProps {
   onStartHourCommit: () => void;
   onTargetSpeedChange: (speedMs: number) => void;
   onTargetSpeedCommit: () => void;
-  onMassKgChange: (massKg: number) => void;
-  onMassKgCommit: () => void;
-  onDynamicPaceChange: (enabled: boolean) => void;
   onMatchRecordedPace: () => void;
   onModeChange: (mode: DisciplineMode) => void;
   onMetarChange: (useMetar: boolean) => void;
@@ -52,10 +47,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   tzLabel,
   startHour,
   targetSpeedMs,
-  massKg,
   mode,
   useMetar,
-  useDynamicPace,
   hasRecordedPace,
   recordedMeanSpeedMs,
   simData,
@@ -65,9 +58,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   onStartHourCommit,
   onTargetSpeedChange,
   onTargetSpeedCommit,
-  onMassKgChange,
-  onMassKgCommit,
-  onDynamicPaceChange,
   onMatchRecordedPace,
   onModeChange,
   onMetarChange,
@@ -192,12 +182,23 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
         <div className="mt-3 flex flex-col gap-1.5">
           <div className="font-mono-tech text-xs font-bold flex justify-between items-center gap-2">
             <span>{mode === "running" ? "Target pace" : "Target speed"}</span>
-            <span className="tabular-nums">
-              {formatPaceOrSpeed(targetSpeedMs, mode)}
-              {useDynamicPace && hasRecordedPace && simData
-                ? ` · ${simData.summary.pace_scale_factor.toFixed(2)}×`
-                : ""}
-            </span>
+            <div className="flex items-center gap-2 tabular-nums">
+              {hasRecordedPace && Math.abs(targetSpeedMs - recordedMeanSpeedMs) > 0.08 && (
+                <button
+                  type="button"
+                  onClick={onMatchRecordedPace}
+                  className="border border-[var(--black-ink)] bg-[var(--white)] px-2 py-0.5 font-mono-tech text-[10px] font-bold hover:bg-[var(--cream-tab)] cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
+                </button>
+              )}
+              <span>
+                {formatPaceOrSpeed(targetSpeedMs, mode)}
+                {hasRecordedPace && simData
+                  ? ` · ${simData.summary.pace_scale_factor.toFixed(2)}×`
+                  : ""}
+              </span>
+            </div>
           </div>
           <input
             id="target-pace"
@@ -213,70 +214,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             onMouseUp={onTargetSpeedCommit}
             onTouchEnd={onTargetSpeedCommit}
             onKeyUp={onTargetSpeedCommit}
-            className="w-full accent-[var(--black-ink)] cursor-pointer"
-          />
-          <div className="flex items-center justify-between gap-2 pt-0.5">
-            <div className="grid grid-cols-2 flex-1 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
-              <button
-                type="button"
-                disabled={!hasRecordedPace}
-                onClick={() => onDynamicPaceChange(true)}
-                title={
-                  hasRecordedPace
-                    ? "Scale each 50m segment from actual recorded pace"
-                    : "No recorded speed stream in activity"
-                }
-                className={`py-1.5 px-2 font-mono-tech text-[10px] font-bold whitespace-nowrap ${
-                  !hasRecordedPace
-                    ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
-                    : useDynamicPace
-                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
-                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
-                }`}
-              >
-                Dynamic (Real)
-              </button>
-              <button
-                type="button"
-                onClick={() => onDynamicPaceChange(false)}
-                title="Failsafe: apply flat slider pace uniformly across all segments"
-                className={`py-1.5 px-2 font-mono-tech text-[10px] font-bold cursor-pointer whitespace-nowrap ${
-                  !useDynamicPace || !hasRecordedPace
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                }`}
-              >
-                Fixed (Slider)
-              </button>
-            </div>
-            {hasRecordedPace && Math.abs(targetSpeedMs - recordedMeanSpeedMs) > 0.08 && (
-              <button
-                type="button"
-                onClick={onMatchRecordedPace}
-                className="border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2 py-1.5 font-mono-tech text-[10px] font-bold hover:bg-[var(--cream-tab)] cursor-pointer whitespace-nowrap shrink-0"
-              >
-                Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
-              </button>
-            )}
-          </div>
-        </div>
-
-        <div className="mt-3 flex flex-col gap-1.5">
-          <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="athlete-mass">
-            <span>Athlete body mass</span>
-            <span className="tabular-nums">{massKg} kg</span>
-          </label>
-          <input
-            id="athlete-mass"
-            type="range"
-            min={40}
-            max={140}
-            step={1}
-            value={massKg}
-            onChange={(e) => onMassKgChange(Number(e.target.value))}
-            onMouseUp={onMassKgCommit}
-            onTouchEnd={onMassKgCommit}
-            onKeyUp={onMassKgCommit}
             className="w-full accent-[var(--black-ink)] cursor-pointer"
           />
         </div>

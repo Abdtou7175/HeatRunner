@@ -14,6 +14,7 @@ interface BetterStartTimesProps {
 interface StartWindowOption {
   hour: number;
   daypart: string;
+  tag: string;
   wbgtC: number;
   deltaC: number;
   airTempC: number | null;
@@ -21,15 +22,16 @@ interface StartWindowOption {
   windMs: number | null;
 }
 
-const WAKING_DAYPART_WINDOWS: Array<{ label: string; hours: number[] }> = [
-  { label: "Morning", hours: [7, 8, 9, 10] },
-  { label: "Midday", hours: [11, 12, 13, 14, 15] },
-  { label: "Late afternoon", hours: [16, 17, 18] },
-  { label: "Evening", hours: [19, 20, 21] },
+const EVENING_WAKING_HOURS: Array<{ hour: number; label: string }> = [
+  { hour: 16, label: "Late afternoon" },
+  { hour: 17, label: "Late afternoon" },
+  { hour: 18, label: "Evening" },
+  { hour: 19, label: "Evening" },
+  { hour: 20, label: "Evening" },
+  { hour: 21, label: "Evening" },
 ];
 
 const EARLY_MORNING_HOURS = [5, 6];
-const MIN_OPTION_GAP_HOURS = 3;
 
 function describeSun(dni: number): string {
   if (dni < 25) return "No direct sun";
@@ -55,12 +57,11 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
   targetSpeedMs,
   onSelectHour,
 }) => {
-  const { currentWbgt, options, hasCoolerWakingOption } = useMemo(() => {
+  const { currentWbgt, options } = useMemo(() => {
     if (rows.length === 0) {
       return {
         currentWbgt: null,
         options: [] as StartWindowOption[],
-        hasCoolerWakingOption: false,
       };
     }
 
@@ -78,12 +79,13 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
     const wbgtByHour = matchedRow.wbgt_by_hour;
     const baseline = Number(interpolateHourly(wbgtByHour, startHour).toFixed(1));
 
-    const buildOption = (hour: number, daypart: string): StartWindowOption => {
+    const buildOption = (hour: number, daypart: string, tag: string): StartWindowOption => {
       const val = wbgtByHour[hour] ?? baseline;
       const hw = hourlyWeather[hour];
       return {
         hour,
         daypart,
+        tag,
         wbgtC: Number(val.toFixed(1)),
         deltaC: Number((val - baseline).toFixed(1)),
         airTempC: hw ? Math.round(hw.ta_c) : null,
@@ -92,7 +94,28 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
       };
     };
 
-    // 1. Pick the Early morning option (5:00 AM or 6:00 AM) first so waking options stay well separated from it
+    // 1. Best waking evening option (4:00 PM - 9:00 PM, preferring coolest non-overlapping hour)
+    let bestEve: { hour: number; label: string; val: number } | null = null;
+    for (const item of EVENING_WAKING_HOURS) {
+      if (Math.abs(item.hour - startHour) < 1.25) continue;
+      const val = wbgtByHour[item.hour];
+      if (val != null && Number.isFinite(val)) {
+        if (!bestEve || val < bestEve.val) {
+          bestEve = { hour: item.hour, label: item.label, val };
+        }
+      }
+    }
+    if (!bestEve) {
+      const fallback = EVENING_WAKING_HOURS[EVENING_WAKING_HOURS.length - 1];
+      bestEve = {
+        hour: fallback.hour,
+        label: fallback.label,
+        val: wbgtByHour[fallback.hour] ?? baseline,
+      };
+    }
+    const eveningOption = buildOption(bestEve.hour, bestEve.label, "Best waking");
+
+    // 2. Best overall option (Early morning 5:00 AM / 6:00 AM)
     let earlyHr: number | null = null;
     let earlyVal = Infinity;
     for (const h of EARLY_MORNING_HOURS) {
@@ -106,65 +129,11 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
     if (earlyHr === null) {
       earlyHr = Math.abs(startHour - 5) < Math.abs(startHour - 6) ? 6 : 5;
     }
-    const earlyOption = buildOption(earlyHr, "Early morning");
-
-    // 2. Pick the coolest realistic waking hour (7:00 AM - 9:00 PM) per daypart,
-    // strictly >= 3 hours away from the Early morning option and not overlapping current startHour
-    const wakingBests: StartWindowOption[] = [];
-    for (const win of WAKING_DAYPART_WINDOWS) {
-      let bestHr: number | null = null;
-      let bestVal = Infinity;
-      for (const h of win.hours) {
-        if (Math.abs(h - startHour) < 1.25) continue;
-        if (Math.abs(h - earlyHr) < MIN_OPTION_GAP_HOURS) continue;
-        const val = wbgtByHour[h];
-        if (val != null && Number.isFinite(val) && val < bestVal) {
-          bestVal = val;
-          bestHr = h;
-        }
-      }
-      if (bestHr !== null) {
-        wakingBests.push(buildOption(bestHr, win.label));
-      }
-    }
-
-    // Keep the top 2 waking options strictly >= 3 hours apart from each other too
-    wakingBests.sort((a, b) => a.wbgtC - b.wbgtC || a.hour - b.hour);
-    const chosenWaking: StartWindowOption[] = [];
-    for (const cand of wakingBests) {
-      if (chosenWaking.length >= 2) break;
-      if (chosenWaking.some((c) => Math.abs(c.hour - cand.hour) < MIN_OPTION_GAP_HOURS)) continue;
-      chosenWaking.push(cand);
-    }
-
-    // If daypart picks were too close, scan all individual waking hours still enforcing >= 3h separation
-    if (chosenWaking.length < 2) {
-      const allWaking = WAKING_DAYPART_WINDOWS.flatMap((w) =>
-        w.hours.map((h) => ({ hour: h, daypart: w.label, val: wbgtByHour[h] }))
-      )
-        .filter(
-          (item) =>
-            item.val != null &&
-            Number.isFinite(item.val) &&
-            Math.abs(item.hour - startHour) >= 1.25 &&
-            Math.abs(item.hour - earlyHr) >= MIN_OPTION_GAP_HOURS
-        )
-        .sort((a, b) => a.val - b.val || a.hour - b.hour);
-
-      for (const cand of allWaking) {
-        if (chosenWaking.length >= 2) break;
-        if (chosenWaking.some((c) => Math.abs(c.hour - cand.hour) < MIN_OPTION_GAP_HOURS)) continue;
-        chosenWaking.push(buildOption(cand.hour, cand.daypart));
-      }
-    }
-
-    const finalOptions = [...chosenWaking, earlyOption];
-    const anyCoolerWaking = chosenWaking.some((o) => o.deltaC <= -0.4);
+    const earlyOption = buildOption(earlyHr, "Early morning", "Best overall");
 
     return {
       currentWbgt: baseline,
-      options: finalOptions,
-      hasCoolerWakingOption: anyCoolerWaking,
+      options: [eveningOption, earlyOption],
     };
   }, [rows, hourlyWeather, startHour, targetSpeedMs]);
 
@@ -189,15 +158,8 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
         </div>
       </div>
 
-      <p className="mt-3 text-xs text-[var(--grey-dark)] leading-relaxed">
-        {hasCoolerWakingOption
-          ? "Two practical waking-hour alternatives (7:00 AM – 9:00 PM) plus an early morning option at your current pace. Select a time to preview."
-          : "You already started near the coolest waking hour. Other waking windows plus an early morning option:"}
-      </p>
-
-      <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-        {options.map((opt, idx) => {
-          const isBestWaking = idx === 0 && opt.deltaC <= -0.4;
+      <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+        {options.map((opt) => {
           const isCooler = opt.deltaC <= -0.2;
           const isSimilar = Math.abs(opt.deltaC) < 0.2;
           const deltaText = isSimilar
@@ -224,8 +186,7 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               <div>
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-xs text-[var(--grey-dark)]">
-                    {opt.daypart}
-                    {isBestWaking ? " · Best waking" : ""}
+                    {opt.daypart} · {opt.tag}
                   </span>
                   <span
                     className={`text-xs font-bold tabular-nums whitespace-nowrap ${

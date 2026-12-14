@@ -1,12 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Sparkles } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import type { DisciplineMode, RouteSegment, SimulateResponse } from "../types/telemetry";
+import { computeHeatPaceAnalysis, formatPaceOrSpeedValue } from "../utils/heatInsights";
 import { analyzeActivityTelemetry, formatSpeedMetric } from "../utils/telemetryInsights";
 
 interface ActivityTelemetrySectionProps {
   segments: RouteSegment[];
   simData: SimulateResponse | null;
   mode: DisciplineMode;
+  activityName?: string | null;
+  stravaActivityId?: string | null;
+  activityStartEpochSec?: number | null;
 }
 
 type ChannelKey = "pace" | "hr" | "cadence" | "wbgt" | "wind";
@@ -25,6 +29,9 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   segments,
   simData,
   mode,
+  activityName = null,
+  stravaActivityId = null,
+  activityStartEpochSec = null,
 }) => {
   const [activeChannels, setActiveChannels] = useState<Record<ChannelKey, boolean>>({
     pace: false,
@@ -34,9 +41,9 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     wind: true,
   });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [aiSummary, setAiSummary] = useState<string | null>(null);
-  const [aiLoading, setAiLoading] = useState<boolean>(false);
-  const [aiError, setAiError] = useState<string | null>(null);
+  const [overview, setOverview] = useState<{ headline: string; body: string } | null>(null);
+  const [overviewLoading, setOverviewLoading] = useState<boolean>(false);
+  const [overviewError, setOverviewError] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   const analysis = useMemo(() => {
@@ -50,17 +57,120 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
 
   const summaryPayload = useMemo(() => {
     if (!simData || !analysis) return null;
-    const n = simData.segments.length;
+    const segs = simData.segments;
+    const n = segs.length;
     const dzPct =
       simData.summary.deadzone_count > 0
         ? Math.max(1, Math.round((simData.summary.deadzone_count / Math.max(1, n)) * 100))
         : 0;
+
+    // Compute rolling 200m (4-segment) speed structure to identify intervals/fartlek vs steady/tempo
+    const win = Math.min(4, Math.max(1, Math.floor(n / 6)));
+    const rollingSpeeds: number[] = [];
+    for (let i = 0; i <= n - win; i++) {
+      let s = 0;
+      for (let j = i; j < i + win; j++) s += segs[j].v_seg_ms;
+      rollingSpeeds.push(s / win);
+    }
+
+    let paceVariabilityPct = 0;
+    let fastSurgeCount = 0;
+    let fastestStretchPace: string | null = null;
+    let slowestStretchPace: string | null = null;
+
+    if (rollingSpeeds.length >= 4) {
+      const meanSpd =
+        rollingSpeeds.reduce((a, b) => a + b, 0) / rollingSpeeds.length;
+      const variance =
+        rollingSpeeds.reduce((acc, v) => acc + (v - meanSpd) ** 2, 0) /
+        rollingSpeeds.length;
+      paceVariabilityPct = Number(
+        ((Math.sqrt(variance) / Math.max(0.5, meanSpd)) * 100).toFixed(1)
+      );
+
+      const sorted = rollingSpeeds.slice().sort((a, b) => a - b);
+      const medianSpd = sorted[Math.floor(sorted.length / 2)];
+      const highThresh = medianSpd * 1.12;
+      const lowThresh = medianSpd * 0.97;
+
+      let inSurge = false;
+      let surgeLen = 0;
+      for (const v of rollingSpeeds) {
+        if (!inSurge && v >= highThresh) {
+          surgeLen++;
+          if (surgeLen >= 2) {
+            fastSurgeCount++;
+            inSurge = true;
+          }
+        } else if (inSurge && v <= lowThresh) {
+          inSurge = false;
+          surgeLen = 0;
+        } else if (!inSurge && v < highThresh) {
+          surgeLen = 0;
+        }
+      }
+
+      // Sustained 500m (10-seg) fastest/slowest stretch
+      const splitWin = Math.min(10, Math.max(2, Math.floor(n / 4)));
+      let maxSplit = -Infinity;
+      let minSplit = Infinity;
+      for (let i = 0; i <= n - splitWin; i++) {
+        let s = 0;
+        for (let j = i; j < i + splitWin; j++) s += segs[j].v_seg_ms;
+        const avg = s / splitWin;
+        if (avg > maxSplit) maxSplit = avg;
+        if (avg < minSplit) minSplit = avg;
+      }
+      if (Number.isFinite(maxSplit) && Number.isFinite(minSplit)) {
+        fastestStretchPace = formatSpeedMetric(maxSplit, mode);
+        slowestStretchPace = formatSpeedMetric(minSplit, mode);
+      }
+    }
+
+    // Second-half average speed & headwind cooling percentage
+    const midIdx = Math.floor(n / 2);
+    let secondHalfSum = 0;
+    let secondHalfCount = 0;
+    let headwindCount = 0;
+    for (let i = 0; i < n; i++) {
+      if (i >= midIdx) {
+        secondHalfSum += segs[i].v_seg_ms;
+        secondHalfCount++;
+      }
+      if (!segs[i].deadzone && segs[i].v_app_ms >= segs[i].v_seg_ms * 1.08) {
+        headwindCount++;
+      }
+    }
+    const secondHalfPaceOrSpeed =
+      secondHalfCount > 0 ? formatSpeedMetric(secondHalfSum / secondHalfCount, mode) : null;
+    const headwindCoolingPct = Math.round((headwindCount / Math.max(1, n)) * 100);
+
+    const paceHeat = computeHeatPaceAnalysis(simData.summary, analysis.meanSpeedMs, mode);
+    const coolEquivalentPaceOrSpeed = formatPaceOrSpeedValue(
+      paceHeat.coolEquivalentSpeedMs,
+      mode
+    );
+    const heatTaxLabel = paceHeat.isCoolConditions
+      ? null
+      : mode === "cycling"
+        ? `+${paceHeat.deltaKmh.toFixed(1)} km/h`
+        : `${paceHeat.deltaSecPerKm} sec/km`;
+
     return {
       mode,
+      activityName,
       distanceKm: Number(((n * 50) / 1000).toFixed(1)),
       durationMin: simData.summary.est_duration_min,
       avgPaceOrSpeed: formatSpeedMetric(analysis.meanSpeedMs, mode),
+      coolEquivalentPaceOrSpeed,
+      heatTaxLabel,
+      heatPenaltyPct: paceHeat.penaltyPct,
       paceFadePct: analysis.paceFadePct,
+      secondHalfPaceOrSpeed,
+      paceVariabilityPct,
+      fastSurgeCount,
+      fastestStretchPace,
+      slowestStretchPace,
       elevationGainM: simData.summary.ele_gain_m,
       hrMean: analysis.hrMean,
       hrMax: analysis.hrMax,
@@ -76,43 +186,64 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       meanWindReliefMs: Number(simData.summary.v_app_mean_ms.toFixed(1)),
       minWindReliefMs: Number(simData.summary.v_app_min_ms.toFixed(1)),
       deadzonePct: dzPct,
+      headwindCoolingPct,
+      meanSpeedMs: Number(analysis.meanSpeedMs.toFixed(3)),
+      stravaActivityId,
+      activityStartEpochSec,
     };
-  }, [simData, analysis, mode]);
+  }, [simData, analysis, mode, activityName, stravaActivityId, activityStartEpochSec]);
 
   const payloadKey = useMemo(
     () => (summaryPayload ? JSON.stringify(summaryPayload) : null),
     [summaryPayload]
   );
 
-  const fetchAiSummary = useCallback(
+  const fetchOverview = useCallback(
     async (forceRefresh = false) => {
       if (!summaryPayload) return;
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
 
-      setAiLoading(true);
-      setAiError(null);
+      setOverviewLoading(true);
+      setOverviewError(null);
       try {
         const res = await fetch("/api/effort-summary", {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ ...summaryPayload, forceRefresh }),
           signal: controller.signal,
         });
-        const data = (await res.json()) as { summary?: string; error?: string };
-        if (!res.ok || !data.summary) {
-          throw new Error(data.error || "Unable to generate effort summary.");
+        const data = (await res.json()) as {
+          headline?: string;
+          body?: string;
+          summary?: string;
+          error?: string;
+        };
+        if (!res.ok || (!data.headline && !data.summary)) {
+          throw new Error(data.error || "Unable to generate overview.");
         }
         if (!controller.signal.aborted) {
-          setAiSummary(data.summary);
+          if (data.headline && data.body) {
+            setOverview({ headline: data.headline, body: data.body });
+          } else {
+            const parts = (data.summary ?? "")
+              .split(/\n{2,}/)
+              .map((s) => s.trim())
+              .filter(Boolean);
+            setOverview({
+              headline: parts[0] ?? "",
+              body: parts.slice(1).join(" "),
+            });
+          }
         }
       } catch (err) {
         if (controller.signal.aborted) return;
-        setAiError(err instanceof Error ? err.message : "Unable to generate effort summary.");
+        setOverviewError(err instanceof Error ? err.message : "Unable to generate overview.");
       } finally {
         if (!controller.signal.aborted) {
-          setAiLoading(false);
+          setOverviewLoading(false);
         }
       }
     },
@@ -121,14 +252,16 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
 
   useEffect(() => {
     if (!payloadKey) return;
+    setOverview(null);
+    setOverviewError(null);
     const timer = window.setTimeout(() => {
-      fetchAiSummary(false);
+      fetchOverview(false);
     }, 280);
     return () => {
       window.clearTimeout(timer);
       abortRef.current?.abort();
     };
-  }, [payloadKey, fetchAiSummary]);
+  }, [payloadKey, fetchOverview]);
 
   if (!simData || !analysis) {
     return null;
@@ -222,23 +355,20 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     return cur;
   };
 
-  const isStacked = visibleChannels.length >= 3;
-  const isDualOverlay = visibleChannels.length === 2;
+  const channelCount = visibleChannels.length;
+  const hasMultiAxis = channelCount >= 2;
+  const isMultiOverlay = channelCount >= 3;
 
   const chartW = 940;
   const padL = 68;
-  const padR = isDualOverlay ? 68 : 20;
+  const padR = hasMultiAxis ? 68 : 20;
   const padTop = 18;
   const padBot = 30;
-  const laneGap = 12;
-  const laneH = 90;
   const innerW = chartW - padL - padR;
-  const innerH = isStacked
-    ? visibleChannels.length * laneH + (visibleChannels.length - 1) * laneGap
-    : 272;
+  const innerH = isMultiOverlay ? 296 : 272;
   const chartH = padTop + innerH + padBot;
 
-  // Precompute domains, smoothed display series, and non-overlapping vertical bands for each visible channel
+  // Precompute domains, smoothed display series, and gently staggered vertical bands on one unified canvas
   const channelScales = visibleChannels.map((ch, idx) => {
     const rawSeries: Array<number | null> = new Array(n);
     const vals: number[] = [];
@@ -260,12 +390,9 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     const min = rawMin - pad;
     const max = rawMax + pad;
 
-    let bandTop = padTop;
-    let bandBottom = padTop + innerH;
-    if (isStacked) {
-      bandTop = padTop + idx * (laneH + laneGap);
-      bandBottom = bandTop + laneH;
-    } else if (isDualOverlay) {
+    let bandTop = padTop + 4;
+    let bandBottom = padTop + innerH - 4;
+    if (channelCount === 2) {
       if (idx === 0) {
         bandTop = padTop + 4;
         bandBottom = padTop + innerH * 0.62;
@@ -273,6 +400,13 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         bandTop = padTop + innerH * 0.42;
         bandBottom = padTop + innerH - 4;
       }
+    } else if (channelCount >= 3) {
+      // Gently stagger overlapping bands across the single graph so 3–5 curves stay legible
+      const bandFrac = Math.max(0.44, 0.62 - (channelCount - 2) * 0.06);
+      const stepFrac = (1 - bandFrac) / (channelCount - 1);
+      const startFrac = idx * stepFrac;
+      bandTop = padTop + 4 + startFrac * (innerH - 8);
+      bandBottom = bandTop + bandFrac * (innerH - 8);
     }
 
     return {
@@ -303,7 +437,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   const activeIdx = hoverIdx !== null && segs[hoverIdx] ? hoverIdx : Math.floor(n / 2);
   const activeSeg = segs[activeIdx];
   const activeKm = ((activeSeg.idx * 50) / 1000).toFixed(2);
-  const activeRaw = segments[activeIdx];
   const crosshairX = xForIdx(activeIdx);
 
   return (
@@ -317,7 +450,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grey-dark)] pb-3">
           <div>
             <h2 className="font-display text-lg font-extrabold tracking-tight text-[var(--white)]">
-              Activity Telemetry Overlay (0 – {totalKm} km)
+              Activity Telemetry Overlay
             </h2>
           </div>
 
@@ -375,23 +508,16 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                           ? `${analysis.cadenceMean} ${analysis.cadenceUnit}`
                           : `${ch.formatVal(rawMin)} – ${ch.formatVal(rawMax)}`}
                 </strong>
-                {hoverIdx === null && (
-                  <span className="block text-[10px] text-[#7c7e80]">
-                    {ch.formatVal(rawMin)} – {ch.formatVal(rawMax)}
-                  </span>
-                )}
               </div>
             );
           })}
         </div>
 
-        {/* MULTI-CHANNEL TELEMETRY SVG (DUAL-AXIS STAGGERED OVERLAY OR SYNCHRONIZED LANES) */}
+        {/* MULTI-CHANNEL TELEMETRY SVG (UNIFIED SINGLE-GRAPH OVERLAY) */}
         <div className="relative">
           <svg
             viewBox={`0 0 ${chartW} ${chartH}`}
-            className={`w-full cursor-crosshair select-none block ${
-              isStacked ? "h-auto" : "h-[300px] sm:h-[330px]"
-            }`}
+            className="w-full cursor-crosshair select-none block h-[305px] sm:h-[345px]"
             onMouseMove={handleMouseMove}
             onMouseLeave={() => setHoverIdx(null)}
             role="img"
@@ -407,127 +533,68 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   x2="0"
                   y2="1"
                 >
-                  <stop offset="0%" stopColor={ch.color} stopOpacity="0.22" />
+                  <stop offset="0%" stopColor={ch.color} stopOpacity="0.2" />
                   <stop offset="100%" stopColor={ch.color} stopOpacity="0.02" />
                 </linearGradient>
               ))}
             </defs>
 
-            {isStacked ? (
-              /* Synchronized stacked lanes for 3+ channels (zero curve overlap) */
-              channelScales.map(({ ch, min, max, bandTop, bandBottom }) => {
-                const midVal = (min + max) / 2;
-                const ticks = [
-                  { y: bandTop + 10, label: ch.formatVal(max) },
-                  { y: (bandTop + bandBottom) / 2 + 3, label: ch.formatVal(midVal) },
-                  { y: bandBottom - 3, label: ch.formatVal(min) },
-                ];
+            {/* Unified plot canvas for all active channels */}
+            <g>
+              <rect
+                x={padL}
+                y={padTop}
+                width={innerW}
+                height={innerH}
+                fill="#121211"
+                stroke="#272725"
+                strokeWidth="1"
+              />
+              {[0, 0.25, 0.5, 0.75, 1].map((t) => {
+                const y = padTop + t * innerH;
                 return (
-                  <g key={`bg-${ch.key}`}>
-                    <rect
-                      x={padL}
-                      y={bandTop}
-                      width={innerW}
-                      height={bandBottom - bandTop}
-                      fill="#121211"
-                      stroke="#272725"
-                      strokeWidth="1"
-                    />
-                    <line
-                      x1={padL}
-                      y1={(bandTop + bandBottom) / 2}
-                      x2={padL + innerW}
-                      y2={(bandTop + bandBottom) / 2}
-                      stroke="#222220"
-                      strokeWidth="1"
-                      strokeDasharray="3 3"
-                    />
-                    {ticks.map((tk, idx) => (
-                      <text
-                        key={idx}
-                        x={padL - 8}
-                        y={tk.y}
-                        textAnchor="end"
-                        fill={idx === 1 ? "#8a8c8e" : ch.color}
-                        fillOpacity={idx === 1 ? 0.8 : 0.9}
-                        fontSize="9"
-                        fontFamily="JetBrains Mono, monospace"
-                      >
-                        {tk.label}
-                      </text>
-                    ))}
-                    <text
-                      x={padL + 8}
-                      y={bandTop + 13}
-                      textAnchor="start"
-                      fill={ch.color}
-                      fontSize="9.5"
-                      fontWeight="700"
-                      fontFamily="JetBrains Mono, monospace"
-                    >
-                      {ch.label}
-                    </text>
+                  <line
+                    key={t}
+                    x1={padL}
+                    y1={y}
+                    x2={padL + innerW}
+                    y2={y}
+                    stroke="#242422"
+                    strokeWidth="1"
+                    strokeDasharray={t === 0 || t === 1 ? undefined : "3 3"}
+                  />
+                );
+              })}
+              {/* Clean left Y-axis (channel 0) and right Y-axis (channel 1) without overlapping labels */}
+              {channelScales.slice(0, 2).map(({ ch, min, max, bandTop, bandBottom }, idx) => {
+                const isRight = idx === 1;
+                const xPos = isRight ? padL + innerW + 8 : padL - 8;
+                const anchor = isRight ? "start" : "end";
+                const fracList = hasMultiAxis ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
+                return (
+                  <g key={`axis-${ch.key}`}>
+                    {fracList.map((f) => {
+                      const val = max - f * (max - min);
+                      const y = bandTop + f * (bandBottom - bandTop);
+                      return (
+                        <text
+                          key={f}
+                          x={xPos}
+                          y={y + 3}
+                          textAnchor={anchor}
+                          fill={ch.color}
+                          fillOpacity="0.9"
+                          fontSize="9.5"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {ch.formatVal(val)}
+                        </text>
+                      );
+                    })}
                   </g>
                 );
-              })
-            ) : (
-              /* Unified plot canvas for 1–2 channels */
-              <g>
-                <rect
-                  x={padL}
-                  y={padTop}
-                  width={innerW}
-                  height={innerH}
-                  fill="#121211"
-                  stroke="#272725"
-                  strokeWidth="1"
-                />
-                {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                  const y = padTop + t * innerH;
-                  return (
-                    <line
-                      key={t}
-                      x1={padL}
-                      y1={y}
-                      x2={padL + innerW}
-                      y2={y}
-                      stroke="#242422"
-                      strokeWidth="1"
-                      strokeDasharray={t === 0 || t === 1 ? undefined : "3 3"}
-                    />
-                  );
-                })}
-                {/* Dedicated left Y-axis (channel 0) and right Y-axis (channel 1) */}
-                {channelScales.map(({ ch, min, max, bandTop, bandBottom }, idx) => {
-                  const isRight = idx === 1;
-                  const xPos = isRight ? padL + innerW + 8 : padL - 8;
-                  const anchor = isRight ? "start" : "end";
-                  const fracList = isDualOverlay ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
-                  return (
-                    <g key={`axis-${ch.key}`}>
-                      {fracList.map((f) => {
-                        const val = max - f * (max - min);
-                        const y = bandTop + f * (bandBottom - bandTop);
-                        return (
-                          <text
-                            key={f}
-                            x={xPos}
-                            y={y + 3}
-                            textAnchor={anchor}
-                            fill={ch.color}
-                            fillOpacity="0.9"
-                            fontSize="9.5"
-                            fontFamily="JetBrains Mono, monospace"
-                          >
-                            {ch.formatVal(val)}
-                          </text>
-                        );
-                      })}
-                    </g>
-                  );
-                })}
-              </g>
-            )}
+              })}
+            </g>
 
             {/* Vertical distance gridlines */}
             {[0.25, 0.5, 0.75].map((frac) => (
@@ -543,7 +610,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               />
             ))}
 
-            {/* Curves with soft area fills and dark separation halos */}
+            {/* Overlaid curves with crisp dark separation halos */}
             {channelScales.map(({ ch, min, max, displaySeries, bandTop, bandBottom }, idx) => {
               const coords: Array<{ x: number; y: number }> = [];
               for (let i = 0; i < n; i++) {
@@ -557,11 +624,11 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               }
               if (coords.length < 2) return null;
               const linePts = coords.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-              const baseFillY = isStacked ? bandBottom : padTop + innerH;
+              const baseFillY = padTop + innerH;
               const areaPts = `${coords[0].x.toFixed(1)},${baseFillY.toFixed(1)} ${linePts} ${coords[
                 coords.length - 1
               ].x.toFixed(1)},${baseFillY.toFixed(1)}`;
-              const showFill = isStacked || visibleChannels.length === 1 || idx === 1;
+              const showFill = channelCount === 1 || (channelCount === 2 && idx === 1);
               const activeVal = displaySeries[activeIdx] ?? ch.getVal(activeIdx);
 
               return (
@@ -572,16 +639,16 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   <polyline
                     fill="none"
                     stroke="#121211"
-                    strokeWidth="4.4"
+                    strokeWidth={isMultiOverlay ? "3.6" : "4.4"}
                     strokeLinejoin="round"
                     strokeLinecap="round"
-                    strokeOpacity="0.88"
+                    strokeOpacity="0.9"
                     points={linePts}
                   />
                   <polyline
                     fill="none"
                     stroke={ch.color}
-                    strokeWidth={isStacked ? "2.1" : "2.4"}
+                    strokeWidth={isMultiOverlay ? "2.0" : "2.4"}
                     strokeLinejoin="round"
                     strokeLinecap="round"
                     strokeOpacity="0.96"
@@ -591,7 +658,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                     <circle
                       cx={crosshairX}
                       cy={yForBand(activeVal, min, max, bandTop, bandBottom)}
-                      r="4.2"
+                      r={isMultiOverlay ? "3.8" : "4.2"}
                       fill={ch.color}
                       stroke="#ffffff"
                       strokeWidth="1.4"
@@ -650,7 +717,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               style={
                 activeIdx > n * 0.65
                   ? { left: "78px" }
-                  : { right: isDualOverlay ? "78px" : "28px" }
+                  : { right: hasMultiAxis ? "78px" : "28px" }
               }
             >
               <div className="font-bold text-[var(--white)] border-b border-[var(--grey-dark)] pb-1 mb-1">
@@ -673,12 +740,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           )}
         </div>
 
-        <div className="pt-2 border-t border-[var(--grey-dark)] flex flex-wrap justify-between gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
-          <span>
-            Seg #{activeSeg.idx} · {activeKm} km ({activeSeg.surface} · Albedo{" "}
-            {activeSeg.albedo}) · Ele {activeSeg.ele.toFixed(0)}m (
-            {activeRaw ? `${(activeRaw.grade * 100).toFixed(1)}%` : "0.0%"})
-          </span>
+        <div className="pt-2 border-t border-[var(--grey-dark)] flex flex-wrap justify-end gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
           <span>
             Air <strong className="text-[var(--white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
             <strong className="text-[var(--white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
@@ -696,46 +758,70 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           <span>Effort insights</span>
           <button
             type="button"
-            onClick={() => fetchAiSummary(true)}
-            disabled={aiLoading}
-            title="Regenerate AI summary"
+            onClick={() => fetchOverview(true)}
+            disabled={overviewLoading}
+            title="Regenerate overview"
             className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--grey-mid)] hover:text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${aiLoading ? "animate-spin" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
             <span>Refresh summary</span>
           </button>
         </div>
 
-        {/* Strava-style Gemini Flash-Lite narrative summary */}
-        <div className="border-l-2 border-[var(--orange-safety)] bg-[#f7f7f5] px-4 py-3.5 sm:px-5 sm:py-4">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--orange-safety)] mb-1.5">
-            <Sparkles className="w-3.5 h-3.5 shrink-0" />
-            <span>Activity summary</span>
+        {/* Overview: bold 2–3 line headline + tight single data-anchored paragraph */}
+        <div className="border-l-2 border-[var(--orange-safety)] bg-[#f7f7f5] px-4 py-4 sm:px-5 sm:py-5">
+          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-2">
+            Overview
           </div>
-          {aiLoading && !aiSummary ? (
-            <p className="text-[13px] text-[var(--grey-mid)] leading-relaxed">
-              Analyzing pace, heart rate, and heat conditions...
-            </p>
-          ) : aiError ? (
+
+          {overviewLoading && !overview ? (
+            <div
+              className="py-1 space-y-3"
+              role="status"
+              aria-live="polite"
+              aria-label="Generating overview"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--orange-safety)]">
+                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" />
+                <span>Putting together your overview...</span>
+              </div>
+              <div className="space-y-2 animate-pulse motion-reduce:animate-none">
+                <div className="h-4 bg-[var(--black-ink)]/18 w-[96%]" />
+                <div className="h-4 bg-[var(--black-ink)]/18 w-[76%]" />
+              </div>
+              <div className="space-y-2 pt-1 animate-pulse motion-reduce:animate-none">
+                <div className="h-3 bg-[var(--black-ink)]/10 w-full" />
+                <div className="h-3 bg-[var(--black-ink)]/10 w-[94%]" />
+                <div className="h-3 bg-[var(--black-ink)]/10 w-[82%]" />
+              </div>
+            </div>
+          ) : overviewError ? (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--grey-dark)]">
-              <span>{aiError}</span>
+              <span>{overviewError}</span>
               <button
                 type="button"
-                onClick={() => fetchAiSummary(true)}
+                onClick={() => fetchOverview(true)}
                 className="underline font-bold text-[var(--black-ink)] cursor-pointer"
               >
                 Retry
               </button>
             </div>
-          ) : (
-            <p
-              className={`text-[13.5px] leading-relaxed text-[#141413] transition-opacity ${
-                aiLoading ? "opacity-55" : "opacity-100"
+          ) : overview ? (
+            <div
+              className={`space-y-2.5 transition-opacity ${
+                overviewLoading ? "opacity-55" : "opacity-100"
               }`}
             >
-              {aiSummary}
-            </p>
-          )}
+              <p className="font-display text-[16px] sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
+                {overview.headline}
+              </p>
+              {overview.body && (
+                <p className="text-[13.5px] leading-relaxed text-[#222220]">
+                  {overview.body}
+                </p>
+              )}
+            </div>
+          ) : null}
         </div>
 
         <div className="flex flex-col divide-y divide-dashed divide-[var(--grey-paper)]">

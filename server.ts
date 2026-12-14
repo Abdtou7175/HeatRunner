@@ -19,6 +19,16 @@ import {
   runSegmentPhysics,
 } from "./src/server/physics.ts";
 import {
+  buildStravaHistoryContext,
+  clearSessionActivities,
+  rememberSessionActivities,
+} from "./src/server/stravaHistory.ts";
+import {
+  buildSampleHeatAcclimatization,
+  clearSessionAcclimatization,
+  getOrStartStravaHeatAcclimatization,
+} from "./src/server/heatAcclimatization.ts";
+import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
   consumeOAuthState,
@@ -157,7 +167,7 @@ async function startServer() {
       const wantDynamicPace = Boolean(req.body?.use_dynamic_pace);
       const massKg = Number.isFinite(Number(req.body?.mass_kg))
         ? Math.max(40, Math.min(140, Number(req.body.mass_kg)))
-        : 70.0;
+        : 65.0;
       const tzOffsetMin = Number.isFinite(Number(req.body?.tz_offset_min))
         ? Math.max(-720, Math.min(840, Number(req.body.tz_offset_min)))
         : 0;
@@ -516,12 +526,51 @@ async function startServer() {
             ? "28.0 km/h"
             : "5:00 /km";
 
+      const activityName =
+        typeof b.activityName === "string" && b.activityName.trim().length > 0
+          ? b.activityName.trim().slice(0, 120)
+          : null;
+      const coolEquivalentPaceOrSpeed =
+        typeof b.coolEquivalentPaceOrSpeed === "string" &&
+        b.coolEquivalentPaceOrSpeed.trim().length > 0
+          ? b.coolEquivalentPaceOrSpeed.trim().slice(0, 24)
+          : null;
+      const heatTaxLabel =
+        typeof b.heatTaxLabel === "string" && b.heatTaxLabel.trim().length > 0
+          ? b.heatTaxLabel.trim().slice(0, 32)
+          : null;
+      const heatPenaltyPct = optNum(b.heatPenaltyPct, 0, 50);
+      const secondHalfPaceOrSpeed =
+        typeof b.secondHalfPaceOrSpeed === "string" && b.secondHalfPaceOrSpeed.trim().length > 0
+          ? b.secondHalfPaceOrSpeed.trim().slice(0, 24)
+          : null;
+      const headwindCoolingPct = optNum(b.headwindCoolingPct, 0, 100);
+      const paceVariabilityPct = optNum(b.paceVariabilityPct, 0, 100);
+      const fastSurgeCount = optNum(b.fastSurgeCount, 0, 100);
+      const fastestStretchPace =
+        typeof b.fastestStretchPace === "string" && b.fastestStretchPace.trim().length > 0
+          ? b.fastestStretchPace.trim().slice(0, 24)
+          : null;
+      const slowestStretchPace =
+        typeof b.slowestStretchPace === "string" && b.slowestStretchPace.trim().length > 0
+          ? b.slowestStretchPace.trim().slice(0, 24)
+          : null;
+
       const payload: EffortSummaryPayload = {
         mode,
+        activityName,
         distanceKm: Number(num(b.distanceKm, 5, 0.1, 500).toFixed(1)),
         durationMin: Math.round(num(b.durationMin, 30, 1, 1440)),
         avgPaceOrSpeed,
+        coolEquivalentPaceOrSpeed,
+        heatTaxLabel,
+        heatPenaltyPct: heatPenaltyPct ?? undefined,
         paceFadePct: Number(num(b.paceFadePct, 0, -80, 150).toFixed(1)),
+        secondHalfPaceOrSpeed,
+        paceVariabilityPct: paceVariabilityPct ?? undefined,
+        fastSurgeCount: fastSurgeCount != null ? Math.round(fastSurgeCount) : undefined,
+        fastestStretchPace,
+        slowestStretchPace,
         elevationGainM: Math.round(num(b.elevationGainM, 0, 0, 10000)),
         hrMean: optNum(b.hrMean, 40, 240),
         hrMax: optNum(b.hrMax, 40, 250),
@@ -537,8 +586,40 @@ async function startServer() {
         meanWindReliefMs: Number(num(b.meanWindReliefMs, 3.0, 0, 40).toFixed(1)),
         minWindReliefMs: Number(num(b.minWindReliefMs, 2.0, 0, 40).toFixed(1)),
         deadzonePct: Math.round(num(b.deadzonePct, 0, 0, 100)),
+        headwindCoolingPct:
+          headwindCoolingPct != null ? Math.round(headwindCoolingPct) : undefined,
       };
 
+      const stravaActivityId =
+        typeof b.stravaActivityId === "string" && /^\d{1,20}$/.test(b.stravaActivityId)
+          ? b.stravaActivityId
+          : null;
+      const activityStartEpochSec = optNum(b.activityStartEpochSec, 946684800, 2524608000);
+      const meanSpeedMs = num(b.meanSpeedMs, mode === "cycling" ? 8.0 : 3.3, 0.7, 20.0);
+
+      let historyContext = null;
+      if (stravaActivityId) {
+        const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+        const session = await getValidStravaSession(sid);
+        if (sid && session) {
+          try {
+            historyContext = await buildStravaHistoryContext({
+              sessionId: sid,
+              accessToken: session.accessToken,
+              mode,
+              currentActivityId: stravaActivityId,
+              currentStartEpochSec: activityStartEpochSec,
+              currentSpeedMs: meanSpeedMs,
+              currentHrMean: payload.hrMean,
+              currentPerceivedTempC: payload.meanPerceivedTempC,
+            });
+          } catch {
+            historyContext = null;
+          }
+        }
+      }
+
+      payload.historyContext = historyContext;
       const forceRefresh = Boolean(b.forceRefresh);
       const result = await generateEffortSummary(payload, forceRefresh);
       res.json(result);
@@ -723,6 +804,8 @@ async function startServer() {
     }
     const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
     deleteStravaSession(sid);
+    clearSessionActivities(sid);
+    clearSessionAcclimatization(sid);
     res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_BASE);
     res.json({ ok: true });
   });
@@ -741,6 +824,7 @@ async function startServer() {
       });
       if (r.status === 401) {
         deleteStravaSession(sid);
+        clearSessionActivities(sid);
         res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_BASE);
         res.status(401).json({ error: "Strava session expired. Please reconnect." });
         return;
@@ -750,6 +834,7 @@ async function startServer() {
         return;
       }
       const list = (await r.json()) as Array<Record<string, unknown>>;
+      rememberSessionActivities(sid, list);
       res.json({
         athleteName: session.athleteName,
         activities: list.map((a) => {
@@ -771,6 +856,49 @@ async function startServer() {
     } catch {
       res.status(500).json({ error: "Unable to load Strava activities." });
     }
+  });
+
+  app.get("/api/strava/acclimatization", async (req, res) => {
+    const endDateRaw = typeof req.query["end_date"] === "string" ? req.query["end_date"] : "";
+    const endDateIso = /^\d{4}-\d{2}-\d{2}$/.test(endDateRaw)
+      ? endDateRaw
+      : new Date().toISOString().slice(0, 10);
+    const forceRefresh = req.query["force"] === "1";
+
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = await getValidStravaSession(sid);
+
+    if (!sid || !session) {
+      res.json({
+        status: "ready",
+        report: buildSampleHeatAcclimatization(endDateIso),
+      });
+      return;
+    }
+
+    const result = getOrStartStravaHeatAcclimatization({
+      sessionId: sid,
+      accessToken: session.accessToken,
+      athleteName: session.athleteName,
+      endDateIso,
+      forceRefresh,
+    });
+
+    if (result.unauthorized) {
+      deleteStravaSession(sid);
+      clearSessionActivities(sid);
+      clearSessionAcclimatization(sid);
+      res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_BASE);
+      res.status(401).json({ error: result.error || "Strava session expired. Please reconnect." });
+      return;
+    }
+
+    if (result.error || !result.response) {
+      res.status(500).json({ error: result.error || "Unable to calculate heat acclimatization." });
+      return;
+    }
+
+    res.json(result.response);
   });
 
   app.get("/api/strava/activities/:activityId/streams", async (req, res) => {

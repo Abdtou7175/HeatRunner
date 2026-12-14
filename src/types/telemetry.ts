@@ -179,3 +179,94 @@ export interface BenchmarkReport {
   deadzone_check_passed: boolean;
   minetti_check_passed: boolean;
 }
+
+export type HeatStressBand = "cool" | "warm" | "hot" | "extreme";
+
+export interface AcclimatizationActivityPoint {
+  id: string;
+  name: string;
+  sport: DisciplineMode;
+  dateIso: string; // YYYY-MM-DD local date
+  distanceKm: number;
+  durationMin: number;
+  airTempC: number;
+  wbgtC: number;
+  thermalDose: number; // dimensionless daily stimulus contribution (0..1.5)
+  band: HeatStressBand;
+  avgHr: number | null;
+}
+
+export interface AcclimatizationDayPoint {
+  dateIso: string; // YYYY-MM-DD
+  acclimPct: number; // 0..100 composite (45% plasma volume + 55% sudomotor/core)
+  plasmaPct: number; // 0..100 relative plasma volume adaptation
+  plasmaExpansionPct: number; // 0..10.0 estimated % blood plasma volume increase
+  thermoPct: number; // 0..100 sudomotor & core-temperature adaptation
+  dailyDose: number; // total thermal stimulus on this day
+  coolStreakDays: number; // consecutive days without meaningful heat stimulus
+  maxWbgtC: number | null;
+  activities: AcclimatizationActivityPoint[];
+}
+
+export type AcclimatizationStatus =
+  | "Unacclimated"
+  | "Building"
+  | "Moderately Acclimated"
+  | "Heat Adapted"
+  | "Decaying";
+
+export interface HeatAcclimatizationReport {
+  source: "strava" | "sample";
+  athleteName: string | null;
+  windowDays: number;
+  startDateIso: string;
+  endDateIso: string;
+  current: {
+    acclimPct: number;
+    plasmaPct: number;
+    plasmaExpansionPct: number;
+    thermoPct: number;
+    estHrBenefitBpm: number;
+    delta7dPct: number;
+    status: AcclimatizationStatus;
+    coolStreakDays: number;
+    lastHeatDateIso: string | null;
+  };
+  totals: {
+    totalOutdoorSessions: number;
+    weatherMatchedSessions: number;
+    heatSessionsCount: number;
+    heatSessionSharePct: number;
+    totalHeatHours: number;
+    peakAcclimPct: number;
+    peakAcclimDateIso: string | null;
+    hottestWbgtC: number | null;
+    hottestAirTempC: number | null;
+    hottestDateIso: string | null;
+    bands: {
+      cool: number;
+      warm: number;
+      hot: number;
+      extreme: number;
+    };
+  };
+  notableHeatSessions: AcclimatizationActivityPoint[];
+  timeline: AcclimatizationDayPoint[];
+}
+
+export interface AcclimatizationSyncProgress {
+  phase: "fetching_strava" | "fetching_weather" | "computing_physics" | "complete";
+  stravaPagesLoaded: number;
+  activitiesFound: number;
+  weatherBucketsDone: number;
+  weatherBucketsTotal: number;
+  weatherMatchedActivities: number;
+}
+
+export interface AcclimatizationApiResponse {
+  status: "syncing" | "ready";
+  progress?: AcclimatizationSyncProgress;
+  report?: HeatAcclimatizationReport;
+}
+
+
