@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useState } from "react";
+import { ChevronDown, ChevronUp, SlidersHorizontal } from "lucide-react";
 import type { DisciplineMode, SimulateResponse } from "../types/telemetry";
 import {
   daysAgoLocalIso,
@@ -62,6 +63,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   onModeChange,
   onMetarChange,
 }) => {
+  const [mobileExpanded, setMobileExpanded] = useState(false);
+
   const summary = simData?.summary;
   const paceSliderVal =
     mode === "running"
@@ -77,10 +80,55 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   return (
     <section
-      className="col-span-12 bg-[var(--grey-paper)] text-[var(--black-ink)] p-5 flex flex-col justify-between gap-4"
+      className="col-span-12 bg-[var(--grey-paper)] text-[var(--black-ink)] p-3.5 md:p-5 flex flex-col gap-3 md:gap-4"
       aria-label="Simulation Parameters"
     >
-      <div>
+      {/* Mobile-only compact summary strip + expand toggle (keeps controls 1 tap away without eating screen height) */}
+      <div className="md:hidden flex flex-col gap-2.5">
+        <div className="border border-[var(--black-ink)] bg-[var(--white)] px-3.5 py-3 grid grid-cols-2 divide-x divide-dashed divide-[var(--grey-paper)] font-mono-tech tabular-nums">
+          <div className="pr-3">
+            <span className="block text-[11px] font-medium text-[var(--grey-mid)]">
+              Peak perceived
+            </span>
+            <strong className="mt-0.5 block text-lg font-bold text-[var(--black-ink)]">
+              {summary ? `${summary.peak_wbgt_c.toFixed(1)} °C` : "-- °C"}
+            </strong>
+          </div>
+          <div className="pl-3">
+            <span className="block text-[11px] font-medium text-[var(--grey-mid)]">
+              Peak air temp
+            </span>
+            <strong className="mt-0.5 block text-lg font-bold text-[var(--black-ink)]">
+              {summary ? `${summary.ta_max_c.toFixed(1)} °C` : "-- °C"}
+            </strong>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setMobileExpanded((v) => !v)}
+          aria-expanded={mobileExpanded}
+          className="w-full min-h-[44px] border border-[var(--black-ink)] bg-[var(--white)] hover:bg-[var(--cream-tab)] px-3.5 py-2 flex items-center justify-between gap-2 font-mono-tech text-xs cursor-pointer"
+        >
+          <span className="flex items-center gap-2 min-w-0 truncate tabular-nums">
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--orange-safety)] shrink-0" />
+            <span className="font-bold text-[var(--black-ink)] truncate">
+              {dateIso} · {formatHourClock(startHour)} · {formatPaceOrSpeed(targetSpeedMs, mode)}
+            </span>
+          </span>
+          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--orange-safety)] shrink-0 whitespace-nowrap">
+            <span>{mobileExpanded ? "Done" : "Adjust"}</span>
+            {mobileExpanded ? (
+              <ChevronUp className="w-3.5 h-3.5" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5" />
+            )}
+          </span>
+        </button>
+      </div>
+
+      {/* Parameter Controls (Always visible on desktop, collapsible on mobile) */}
+      <div className={mobileExpanded ? "block" : "hidden md:block"}>
         {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA, HISTORICAL ERA5, OR 7-DAY FORECAST) */}
         <div className="flex flex-col gap-1.5">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="activity-date">
@@ -93,7 +141,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               <span className="text-[11px] text-[var(--orange-safety)]">From GPX</span>
             ) : null}
           </label>
-          <div className="flex flex-wrap gap-1.5 items-center">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-1.5 sm:items-center">
             <input
               id="activity-date"
               type="date"
@@ -103,57 +151,59 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               onChange={(e) => {
                 if (e.target.value) onDateChange(e.target.value);
               }}
-              className="flex-1 min-w-[140px] border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-1.5 font-mono-tech text-xs font-bold"
+              className="w-full sm:w-auto sm:flex-1 sm:min-w-[140px] border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold"
             />
-            <button
-              type="button"
-              disabled={!originalDateIso}
-              onClick={onRestoreOriginalDate}
-              title={
-                originalDateIso
-                  ? `Revert to original activity date (${originalDateIso})`
-                  : "Active route has no embedded GPX activity date"
-              }
-              className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 ${
-                !originalDateIso
-                  ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
-                  : dateIso === originalDateIso
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
-                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
-              }`}
-            >
-              Original
-            </button>
-            {[
-              ["-7d", -7],
-              ["Today", 0],
-              ["+1d", 1],
-              ["+3d", 3],
-              ["+7d", 7],
-            ].map(([label, offset]) => {
-              const offsetNum = offset as number;
-              const target =
-                offsetNum < 0 ? daysAgoLocalIso(-offsetNum) : daysOffsetLocalIso(offsetNum);
-              const active = dateIso === target;
-              return (
-                <button
-                  key={label as string}
-                  type="button"
-                  onClick={() => onDateChange(target)}
-                  className={`border-[1.5px] border-[var(--black-ink)] px-2 py-1.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
-                    active
-                      ? offsetNum > 0
-                        ? "bg-[var(--cobalt)] text-[var(--white)]"
-                        : "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                      : offsetNum > 0
-                        ? "bg-[var(--cream-tab)] text-[var(--black-ink)] hover:bg-[var(--white)]"
-                        : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                  }`}
-                >
-                  {label}
-                </button>
-              );
-            })}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                disabled={!originalDateIso}
+                onClick={onRestoreOriginalDate}
+                title={
+                  originalDateIso
+                    ? `Revert to original activity date (${originalDateIso})`
+                    : "Active route has no embedded GPX activity date"
+                }
+                className={`border-[1.5px] border-[var(--black-ink)] px-2.5 sm:px-2 py-2 sm:py-1.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                  !originalDateIso
+                    ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
+                    : dateIso === originalDateIso
+                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
+                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
+                }`}
+              >
+                Original
+              </button>
+              {[
+                ["-7d", -7],
+                ["Today", 0],
+                ["+1d", 1],
+                ["+3d", 3],
+                ["+7d", 7],
+              ].map(([label, offset]) => {
+                const offsetNum = offset as number;
+                const target =
+                  offsetNum < 0 ? daysAgoLocalIso(-offsetNum) : daysOffsetLocalIso(offsetNum);
+                const active = dateIso === target;
+                return (
+                  <button
+                    key={label as string}
+                    type="button"
+                    onClick={() => onDateChange(target)}
+                    className={`border-[1.5px] border-[var(--black-ink)] px-2.5 sm:px-2 py-2 sm:py-1.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                      active
+                        ? offsetNum > 0
+                          ? "bg-[var(--cobalt)] text-[var(--white)]"
+                          : "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                        : offsetNum > 0
+                          ? "bg-[var(--cream-tab)] text-[var(--black-ink)] hover:bg-[var(--white)]"
+                          : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
@@ -175,7 +225,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             onMouseUp={onStartHourCommit}
             onTouchEnd={onStartHourCommit}
             onKeyUp={onStartHourCommit}
-            className="w-full accent-[var(--black-ink)] cursor-pointer"
+            className="w-full h-7 sm:h-auto accent-[var(--black-ink)] cursor-pointer"
           />
         </div>
 
@@ -214,90 +264,99 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             onMouseUp={onTargetSpeedCommit}
             onTouchEnd={onTargetSpeedCommit}
             onKeyUp={onTargetSpeedCommit}
-            className="w-full accent-[var(--black-ink)] cursor-pointer"
+            className="w-full h-7 sm:h-auto accent-[var(--black-ink)] cursor-pointer"
           />
         </div>
 
-        <div className="mt-3 flex flex-col gap-1.5">
-          <div className="font-mono-tech text-xs font-bold">
-            <span>Discipline</span>
+        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1.5">
+            <div className="font-mono-tech text-xs font-bold">
+              <span>Discipline</span>
+            </div>
+            <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
+              <button
+                type="button"
+                onClick={() => onModeChange("running")}
+                className={`py-2.5 sm:py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
+                  mode === "running"
+                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                }`}
+              >
+                Running
+              </button>
+              <button
+                type="button"
+                onClick={() => onModeChange("cycling")}
+                className={`py-2.5 sm:py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
+                  mode === "cycling"
+                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                }`}
+              >
+                Cycling
+              </button>
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
-            <button
-              type="button"
-              onClick={() => onModeChange("running")}
-              className={`py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
-                mode === "running"
-                  ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                  : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-              }`}
-            >
-              Running
-            </button>
-            <button
-              type="button"
-              onClick={() => onModeChange("cycling")}
-              className={`py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
-                mode === "cycling"
-                  ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                  : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-              }`}
-            >
-              Cycling
-            </button>
-          </div>
-        </div>
 
-        <div className="mt-3 flex flex-col gap-1.5">
-          <div className="font-mono-tech text-xs font-bold">
-            <span>Weather baseline</span>
-          </div>
-          <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
-            <button
-              type="button"
-              onClick={() => onMetarChange(false)}
-              className={`py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
-                !useMetar || isNonLiveDate
-                  ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                  : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-              }`}
-            >
-              {isForecast ? "Open-Meteo Forecast" : "Open-Meteo ERA5"}
-            </button>
-            <button
-              type="button"
-              disabled={isNonLiveDate}
-              onClick={() => onMetarChange(true)}
-              title={
-                isNonLiveDate
-                  ? "Live airport METAR only applies to today's simulations"
-                  : "Blend live NOAA Aviation Weather METAR temp, wind & pressure"
-              }
-              className={`py-2 px-3 font-mono-tech text-xs font-bold whitespace-nowrap ${
-                isNonLiveDate
-                  ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
-                  : useMetar
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
-                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
-              }`}
-            >
-              {isNonLiveDate ? "METAR (Live Only)" : "+ NOAA METAR"}
-            </button>
+          <div className="flex flex-col gap-1.5">
+            <div className="font-mono-tech text-xs font-bold">
+              <span>Weather baseline</span>
+            </div>
+            <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
+              <button
+                type="button"
+                onClick={() => onMetarChange(false)}
+                className={`py-2.5 sm:py-2 px-2 sm:px-3 font-mono-tech text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap ${
+                  !useMetar || isNonLiveDate
+                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                }`}
+              >
+                <span className="sm:hidden">{isForecast ? "Forecast" : "ERA5"}</span>
+                <span className="hidden sm:inline">
+                  {isForecast ? "Open-Meteo Forecast" : "Open-Meteo ERA5"}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isNonLiveDate}
+                onClick={() => onMetarChange(true)}
+                title={
+                  isNonLiveDate
+                    ? "Live airport METAR only applies to today's simulations"
+                    : "Blend live NOAA Aviation Weather METAR temp, wind & pressure"
+                }
+                className={`py-2.5 sm:py-2 px-2 sm:px-3 font-mono-tech text-[11px] sm:text-xs font-bold whitespace-nowrap ${
+                  isNonLiveDate
+                    ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
+                    : useMetar
+                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
+                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
+                }`}
+              >
+                <span className="sm:hidden">{isNonLiveDate ? "METAR (Today)" : "+ METAR"}</span>
+                <span className="hidden sm:inline">
+                  {isNonLiveDate ? "METAR (Live Only)" : "+ NOAA METAR"}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="border border-[var(--black-ink)] bg-[var(--white)] px-6 py-5 sm:px-8 sm:py-6 grid grid-cols-1 sm:grid-cols-2 gap-6 sm:divide-x sm:divide-dashed sm:divide-[var(--grey-paper)] font-mono-tech tabular-nums">
+      {/* Desktop KPI summary bar */}
+      <div className="hidden md:grid border border-[var(--black-ink)] bg-[var(--white)] px-8 py-6 grid-cols-2 gap-6 divide-x divide-dashed divide-[var(--grey-paper)] font-mono-tech tabular-nums">
         <div>
           <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak perceived temp</span>
           <strong className="mt-1 block text-xl font-bold text-[var(--black-ink)]">
             {summary ? `${summary.peak_wbgt_c.toFixed(1)} °C` : "-- °C"}
           </strong>
         </div>
-        <div className="sm:pl-6">
-          <span className="block text-xs font-medium text-[var(--grey-mid)]">Sweat loss</span>
+        <div className="pl-6">
+          <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak air temp</span>
           <strong className="mt-1 block text-xl font-bold text-[var(--black-ink)]">
-            {summary ? `${summary.mean_sweat_l_hr.toFixed(2)} L/hr` : "-- L/hr"}
+            {summary ? `${summary.ta_max_c.toFixed(1)} °C` : "-- °C"}
           </strong>
         </div>
       </div>

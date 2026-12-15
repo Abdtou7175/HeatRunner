@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CheckCircle2, Link2, Route, Upload } from "lucide-react";
+import {
+  Activity,
+  CheckCircle2,
+  Flame,
+  Link2,
+  Map as MapIcon,
+  Route,
+  Share2,
+  Upload,
+} from "lucide-react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
 import { BetterStartTimes } from "./components/BetterStartTimes";
 import { HeatAcclimatizationSection } from "./components/HeatAcclimatizationSection";
@@ -17,6 +26,7 @@ import {
 } from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
 import { TrueEffortPaceSection } from "./components/TrueEffortPaceSection";
+import { useIsMobile } from "./hooks/useIsMobile";
 import type {
   DisciplineMode,
   EnrichResponse,
@@ -32,7 +42,11 @@ import {
 } from "./utils/routeLibrary";
 import { getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
 
+type MobileTab = "route" | "insights" | "acclim" | "share";
+
 export default function App() {
+  const isMobile = useIsMobile();
+  const [mobileTab, setMobileTab] = useState<MobileTab>("route");
   const [routeName, setRouteName] = useState("Loading Demo Route...");
   const [segments, setSegments] = useState<RouteSegment[]>([]);
   const [dateIso, setDateIso] = useState(() => getTodayLocalIso());
@@ -157,6 +171,16 @@ export default function App() {
     [fetchSimulation]
   );
 
+  const handleSwitchMobileTab = useCallback((tab: MobileTab) => {
+    setMobileTab(tab);
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    if (tab === "route") {
+      requestAnimationFrame(() => {
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
+  }, []);
+
   const handlePreviewStartHour = useCallback(
     async (targetHr: number) => {
       if (segments.length < 2) return;
@@ -164,10 +188,18 @@ export default function App() {
       const prevHour = startHour;
       const prevSim = simData;
 
-      // Scroll smoothly up to the map so the user sees the current map first
-      document
-        .getElementById("sec-viewport")
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (isMobile) {
+        setMobileTab("route");
+        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+        requestAnimationFrame(() => {
+          window.dispatchEvent(new Event("resize"));
+        });
+      } else {
+        // Scroll smoothly up to the map so the user sees the current map first
+        document
+          .getElementById("sec-viewport")
+          ?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
 
       if (!prevSim) {
         setStartHour(targetHr);
@@ -230,6 +262,7 @@ export default function App() {
       dateIso,
       enrichData,
       fetchSimulation,
+      isMobile,
       massKg,
       mode,
       runSimulation,
@@ -489,7 +522,7 @@ export default function App() {
     }
   }, []);
 
-  const openStravaActivities = useCallback(async () => {
+  const openStravaActivities = useCallback(async (force = false) => {
     setModal({
       type: "strava",
       oauthConfigured: true,
@@ -502,7 +535,8 @@ export default function App() {
     });
 
     try {
-      const r = await fetch("/api/strava/activities", { credentials: "include" });
+      const url = force ? "/api/strava/activities?force=1" : "/api/strava/activities";
+      const r = await fetch(url, { credentials: "include" });
       if (r.status === 401) {
         setStravaConnected(false);
         setStravaAthlete(null);
@@ -604,6 +638,7 @@ export default function App() {
     if (!file || !workerRef.current) return;
     setActiveStravaActivity(null);
     setIsLoading(true);
+    if (isMobile) handleSwitchMobileTab("route");
     const buffer = await file.arrayBuffer();
     workerRef.current.postMessage({ type: "PARSE_FILE", payload: { name: file.name, buffer } }, [
       buffer,
@@ -720,6 +755,7 @@ export default function App() {
     setActiveStravaActivity({ id: activityId, startEpochSec });
     setModal({ type: "closed" });
     setIsLoading(true);
+    if (isMobile) handleSwitchMobileTab("route");
     workerRef.current.postMessage({
       type: "PULL_STRAVA",
       payload: { activityId },
@@ -745,6 +781,7 @@ export default function App() {
       setDateSource(slotOrigDate ? "file" : "demo");
       setStartHour(nextHour);
     }
+    if (isMobile) handleSwitchMobileTab("route");
     enrichAndSimulate(
       slot.segments,
       nextDate,
@@ -763,110 +800,121 @@ export default function App() {
     if (activeSlotId === id) setActiveSlotId(null);
   };
 
+  const tabClass = (tab: MobileTab) =>
+    isMobile && mobileTab !== tab ? "hidden" : "contents";
+
   return (
-    <div className="min-h-screen bg-[var(--black-ink)] text-[var(--black-ink)]">
-      <TopBar />
+    <div className="min-h-screen bg-[var(--black-ink)] text-[var(--black-ink)] pb-16 md:pb-0">
+      <TopBar routeName={routeName} />
 
       <main className="bento-grid-shell">
-        {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
-        <section
-          className="col-span-12 bg-[var(--grey-paper)] px-5 py-4 flex flex-col gap-3.5"
-          aria-label="Activity route sources"
-        >
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".gpx"
-            onChange={handleFileChange}
-            className="hidden"
-          />
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            <button
-              type="button"
-              onClick={handleUploadClick}
-              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
-            >
-              <Upload className="w-5 h-5 shrink-0" strokeWidth={2.25} />
-              <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                Upload .GPX
-              </span>
-            </button>
+        <div className={tabClass("route")}>
+          {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
+          <section
+            className="col-span-12 bg-[var(--grey-paper)] px-3 py-3 md:px-5 md:py-4 flex flex-col gap-2.5 md:gap-3.5"
+            aria-label="Activity route sources"
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".gpx"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+            <div className="grid grid-cols-3 gap-2 md:gap-3.5">
+              <button
+                type="button"
+                onClick={handleUploadClick}
+                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2.5 md:px-5 md:py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+              >
+                <Upload className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
+                <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  <span className="md:hidden">GPX</span>
+                  <span className="hidden md:inline">Upload .GPX</span>
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleOpenStrava}
-              disabled={stravaConnecting}
-              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
-            >
-              {stravaConnected ? (
-                <CheckCircle2 className="w-5 h-5 shrink-0" strokeWidth={2.25} />
-              ) : (
-                <Link2 className="w-5 h-5 shrink-0" strokeWidth={2.25} />
-              )}
-              <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                {stravaConnecting
-                  ? "Connecting Strava..."
-                  : stravaConnected
-                    ? "Strava Activities"
-                    : "Connect Strava"}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={handleOpenStrava}
+                disabled={stravaConnecting}
+                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2.5 md:px-5 md:py-3.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
+              >
+                {stravaConnected ? (
+                  <CheckCircle2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
+                ) : (
+                  <Link2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
+                )}
+                <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  <span className="md:hidden">
+                    {stravaConnecting ? "Linking..." : "Strava"}
+                  </span>
+                  <span className="hidden md:inline">
+                    {stravaConnecting
+                      ? "Connecting Strava..."
+                      : stravaConnected
+                        ? "Strava Activities"
+                        : "Connect Strava"}
+                  </span>
+                </span>
+              </button>
 
-            <button
-              type="button"
-              onClick={loadDemoRoute}
-              className="group flex items-center justify-center gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-5 py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
-            >
-              <Route className="w-5 h-5 shrink-0" strokeWidth={2.25} />
-              <span className="font-mono-tech text-sm sm:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                Load Demo Route (10.0 km)
-              </span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={loadDemoRoute}
+                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2.5 md:px-5 md:py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+              >
+                <Route className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
+                <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  <span className="md:hidden">Demo</span>
+                  <span className="hidden md:inline">Load Demo Route (10.0 km)</span>
+                </span>
+              </button>
+            </div>
 
-          {savedRoutes.length > 0 && (
-            <div className="pt-2.5 border-t border-[var(--black-ink)]/25 flex flex-wrap items-center gap-2">
-              <span className="font-mono-tech text-[11px] font-bold text-[var(--grey-dark)] mr-1 whitespace-nowrap">
-                Saved Routes:
-              </span>
-              {savedRoutes.map((slot) => {
-                const isActive = activeSlotId === slot.id;
-                return (
-                  <div
-                    key={slot.id}
-                    className={`inline-flex items-stretch border border-[var(--black-ink)] font-mono-tech text-[11px] ${
-                      isActive
-                        ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                        : "bg-[var(--white)] text-[var(--black-ink)]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleLoadSavedSlot(slot)}
-                      className="px-2.5 py-1 font-bold hover:underline cursor-pointer whitespace-nowrap tabular-nums"
-                    >
-                      {slot.name} · {slot.distanceKm} km
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteSavedSlot(slot.id)}
-                      aria-label={`Remove saved route ${slot.name}`}
-                      title="Remove saved route"
-                      className={`px-2 py-1 border-l border-[var(--black-ink)]/40 font-bold cursor-pointer hover:bg-[var(--orange-vivid)] hover:text-[var(--black-ink)] ${
-                        isActive ? "text-[var(--grey-paper)]" : "text-[var(--grey-mid)]"
+            {savedRoutes.length > 0 && (
+              <div className="hidden md:flex pt-2.5 border-t border-[var(--black-ink)]/25 flex-wrap items-center gap-2">
+                <span className="font-mono-tech text-[11px] font-bold text-[var(--grey-dark)] mr-1 whitespace-nowrap shrink-0">
+                  Saved Routes:
+                </span>
+                {savedRoutes.slice(0, 3).map((slot) => {
+                  const isActive = activeSlotId === slot.id;
+                  return (
+                    <div
+                      key={slot.id}
+                      className={`shrink-0 inline-flex items-stretch border border-[var(--black-ink)] font-mono-tech text-[11px] ${
+                        isActive
+                          ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                          : "bg-[var(--white)] text-[var(--black-ink)]"
                       }`}
                     >
-                      ×
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSavedSlot(slot)}
+                        className="px-2.5 py-1 font-bold hover:underline cursor-pointer whitespace-nowrap tabular-nums"
+                      >
+                        {slot.name} · {slot.distanceKm} km
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSavedSlot(slot.id)}
+                        aria-label={`Remove saved route ${slot.name}`}
+                        title="Remove saved route"
+                        className={`px-2 py-1 border-l border-[var(--black-ink)]/40 font-bold cursor-pointer hover:bg-[var(--orange-vivid)] hover:text-[var(--black-ink)] ${
+                          isActive ? "text-[var(--grey-paper)]" : "text-[var(--grey-mid)]"
+                        }`}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
 
-        {/* 3D THERMAL RIBBON VIEWPORT + WHAT-IF CONTROLS */}
-        <ThermalMapViewport
+          {/* 3D THERMAL RIBBON VIEWPORT + WHAT-IF CONTROLS */}
+          <ThermalMapViewport
           simData={simData}
           enrichData={enrichData}
           mode={mode}
@@ -986,54 +1034,62 @@ export default function App() {
           }}
         />
 
-        {/* DEDICATED PACE, HEART RATE & CADENCE TELEMETRY SECTION */}
-        <ActivityTelemetrySection
-          segments={segments}
-          simData={simData}
-          mode={mode}
-          activityName={routeName}
-          stravaActivityId={activeStravaActivity?.id ?? null}
-          activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
-        />
+        </div>
 
-        {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
-        <TrueEffortPaceSection
-          simData={simData}
-          targetSpeedMs={targetSpeedMs}
-          mode={mode}
-        />
+        <div className={tabClass("insights")}>
+          {/* DEDICATED PACE, HEART RATE & CADENCE TELEMETRY SECTION */}
+          <ActivityTelemetrySection
+            segments={segments}
+            simData={simData}
+            mode={mode}
+            activityName={routeName}
+            stravaActivityId={activeStravaActivity?.id ?? null}
+            activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
+          />
 
-        {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
-        <BetterStartTimes
-          rows={simData?.matrix.rows ?? []}
-          hourlyWeather={enrichData?.hourly_weather ?? []}
-          tzLabel={tzInfo.shortName}
-          startHour={startHour}
-          targetSpeedMs={targetSpeedMs}
-          onSelectHour={handlePreviewStartHour}
-        />
+          {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
+          <TrueEffortPaceSection
+            simData={simData}
+            targetSpeedMs={targetSpeedMs}
+            mode={mode}
+          />
 
-        {/* 2-YEAR HEAT ACCLIMATIZATION TRACKER */}
-        <HeatAcclimatizationSection
-          stravaStatusChecked={stravaStatusChecked}
-          stravaConnected={stravaConnected}
-          stravaConnecting={stravaConnecting}
-          onConnectStrava={startStravaOAuthPopup}
-        />
+          {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
+          <BetterStartTimes
+            rows={simData?.matrix.rows ?? []}
+            hourlyWeather={enrichData?.hourly_weather ?? []}
+            tzLabel={tzInfo.shortName}
+            startHour={startHour}
+            targetSpeedMs={targetSpeedMs}
+            onSelectHour={handlePreviewStartHour}
+          />
+        </div>
 
-        {/* SHAREABLE PNG SUMMARY CARD STUDIO */}
-        <ShareableCardSection
-          simData={simData}
-          routeName={routeName}
-          dateIso={dateIso}
-          startHour={startHour}
-          tzLabel={tzInfo.shortName}
-          targetSpeedMs={targetSpeedMs}
-          mode={mode}
-        />
+        <div className={tabClass("acclim")}>
+          {/* 2-YEAR HEAT ACCLIMATIZATION TRACKER */}
+          <HeatAcclimatizationSection
+            stravaStatusChecked={stravaStatusChecked}
+            stravaConnected={stravaConnected}
+            stravaConnecting={stravaConnecting}
+            onConnectStrava={startStravaOAuthPopup}
+          />
+        </div>
 
-        {/* FOOTER */}
-        <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-5 py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+        <div className={tabClass("share")}>
+          {/* SHAREABLE PNG SUMMARY CARD STUDIO */}
+          <ShareableCardSection
+            simData={simData}
+            routeName={routeName}
+            dateIso={dateIso}
+            startHour={startHour}
+            tzLabel={tzInfo.shortName}
+            targetSpeedMs={targetSpeedMs}
+            mode={mode}
+          />
+        </div>
+
+        {/* FOOTER (Desktop) */}
+        <footer className="hidden md:flex col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-5 py-5 flex-row items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
             <span className="font-display font-bold text-sm tracking-tight text-[var(--white)]">
@@ -1050,11 +1106,52 @@ export default function App() {
         </footer>
       </main>
 
+      {/* MOBILE-EXCLUSIVE BOTTOM TAB NAVIGATION (< 768px) */}
+      <nav
+        aria-label="Mobile sections"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--black-carbon)] border-t-2 border-[var(--black-ink)] pb-safe"
+      >
+        <div className="grid grid-cols-4 h-16">
+          {(
+            [
+              { id: "route", label: "Route", Icon: MapIcon },
+              { id: "insights", label: "Insights", Icon: Activity },
+              { id: "acclim", label: "Acclim", Icon: Flame },
+              { id: "share", label: "Share", Icon: Share2 },
+            ] as const
+          ).map(({ id, label, Icon }) => {
+            const active = mobileTab === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleSwitchMobileTab(id)}
+                aria-current={active ? "page" : undefined}
+                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] font-mono-tech text-[11px] font-bold tracking-tight transition-colors cursor-pointer ${
+                  active
+                    ? "text-[var(--orange-vivid)] bg-[var(--black-ink)]"
+                    : "text-[var(--grey-paper)]/70 active:text-[var(--white)]"
+                }`}
+              >
+                {active && (
+                  <span
+                    className="absolute top-0 inset-x-3 h-[2.5px] bg-[var(--orange-vivid)]"
+                    aria-hidden="true"
+                  />
+                )}
+                <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2.4 : 1.9} />
+                <span className="whitespace-nowrap leading-none">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
       <TelemetryModal
         modal={modal}
         onClose={() => setModal({ type: "closed" })}
         onConnectStrava={startStravaOAuthPopup}
-        onRefreshStrava={openStravaActivities}
+        onRefreshStrava={() => openStravaActivities(true)}
         onDisconnectStrava={handleDisconnectStrava}
         onPullStravaStream={handlePullStravaStream}
       />

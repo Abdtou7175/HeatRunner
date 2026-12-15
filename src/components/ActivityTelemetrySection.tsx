@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import type { DisciplineMode, RouteSegment, SimulateResponse } from "../types/telemetry";
+import { useIsMobile } from "../hooks/useIsMobile";
 import { computeHeatPaceAnalysis, formatPaceOrSpeedValue } from "../utils/heatInsights";
 import { analyzeActivityTelemetry, formatSpeedMetric } from "../utils/telemetryInsights";
 
@@ -40,6 +41,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     wbgt: false,
     wind: true,
   });
+  const isMobile = useIsMobile();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [overview, setOverview] = useState<{ headline: string; body: string } | null>(null);
   const [overviewLoading, setOverviewLoading] = useState<boolean>(false);
@@ -359,13 +361,13 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   const hasMultiAxis = channelCount >= 2;
   const isMultiOverlay = channelCount >= 3;
 
-  const chartW = 940;
-  const padL = 68;
-  const padR = hasMultiAxis ? 68 : 20;
-  const padTop = 18;
-  const padBot = 30;
+  const chartW = isMobile ? 360 : 940;
+  const padL = isMobile ? 46 : 68;
+  const padR = isMobile ? (hasMultiAxis ? 46 : 12) : hasMultiAxis ? 68 : 20;
+  const padTop = 16;
+  const padBot = 28;
   const innerW = chartW - padL - padR;
-  const innerH = isMultiOverlay ? 296 : 272;
+  const innerH = isMobile ? 205 : isMultiOverlay ? 296 : 272;
   const chartH = padTop + innerH + padBot;
 
   // Precompute domains, smoothed display series, and gently staggered vertical bands on one unified canvas
@@ -427,11 +429,27 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     return bandTop + (1 - t) * (bandBottom - bandTop);
   };
 
-  const handleMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const relX = ((e.clientX - rect.left) / rect.width) * chartW;
+  const updateHoverFromClientX = (clientX: number, svgEl: SVGSVGElement) => {
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const relX = ((clientX - rect.left) / rect.width) * chartW;
     const norm = Math.max(0, Math.min(1, (relX - padL) / innerW));
     setHoverIdx(Math.round(norm * (n - 1)));
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.pointerType === "touch" && e.buttons === 0) return;
+    updateHoverFromClientX(e.clientX, e.currentTarget);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    updateHoverFromClientX(e.clientX, e.currentTarget);
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<SVGSVGElement>) => {
+    const touch = e.touches[0];
+    if (!touch) return;
+    updateHoverFromClientX(touch.clientX, e.currentTarget);
   };
 
   const activeIdx = hoverIdx !== null && segs[hoverIdx] ? hoverIdx : Math.floor(n / 2);
@@ -446,15 +464,15 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       aria-label="Activity Telemetry Overlay"
     >
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
-      <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] p-5 flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--grey-dark)] pb-3">
+      <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] px-4 py-4 sm:p-5 flex flex-col gap-3">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 border-b border-[var(--grey-dark)] pb-3">
           <div>
-            <h2 className="font-display text-lg font-extrabold tracking-tight text-[var(--white)]">
-              Activity Telemetry Overlay
+            <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--white)]">
+              Activity Telemetry
             </h2>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
             {channels.map((ch) => {
               const active = ch.available && activeChannels[ch.key];
               return (
@@ -487,7 +505,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         </div>
 
         {/* LIVE / SEGMENT VALUE STRIP FOR ACTIVE CHANNELS */}
-        <div className="flex flex-wrap gap-x-8 gap-y-2 py-1.5 border-b border-[var(--grey-dark)] font-mono-tech text-xs tabular-nums">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-x-6 sm:gap-x-8 gap-y-2 py-1 border-b border-[var(--grey-dark)] font-mono-tech text-xs tabular-nums">
           {channelScales.map(({ ch, rawMin, rawMax }) => {
             const val = ch.getVal(activeIdx);
             return (
@@ -495,7 +513,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                 <span className="block text-[10px] text-[#989a9b]">
                   {ch.label} {hoverIdx !== null ? `@ ${activeKm} km` : "range"}
                 </span>
-                <strong className="text-sm" style={{ color: ch.color }}>
+                <strong className="text-xs sm:text-sm" style={{ color: ch.color }}>
                   {hoverIdx !== null
                     ? val != null
                       ? ch.formatVal(val)
@@ -517,9 +535,13 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         <div className="relative">
           <svg
             viewBox={`0 0 ${chartW} ${chartH}`}
-            className="w-full cursor-crosshair select-none block h-[305px] sm:h-[345px]"
-            onMouseMove={handleMouseMove}
-            onMouseLeave={() => setHoverIdx(null)}
+            className="w-full cursor-crosshair select-none block h-auto sm:h-[345px] touch-pan-y"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onTouchMove={handleTouchMove}
+            onMouseLeave={() => {
+              if (!isMobile) setHoverIdx(null);
+            }}
             role="img"
             aria-label="Overlaid pace, heart rate, cadence, perceived temperature, and wind relief graph"
           >
@@ -568,14 +590,27 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               {/* Clean left Y-axis (channel 0) and right Y-axis (channel 1) without overlapping labels */}
               {channelScales.slice(0, 2).map(({ ch, min, max, bandTop, bandBottom }, idx) => {
                 const isRight = idx === 1;
-                const xPos = isRight ? padL + innerW + 8 : padL - 8;
+                const xPos = isRight ? padL + innerW + (isMobile ? 5 : 8) : padL - (isMobile ? 5 : 8);
                 const anchor = isRight ? "start" : "end";
-                const fracList = hasMultiAxis ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1];
+                const fracList = isMobile
+                  ? [0, 1]
+                  : hasMultiAxis
+                    ? [0, 0.5, 1]
+                    : [0, 0.25, 0.5, 0.75, 1];
                 return (
                   <g key={`axis-${ch.key}`}>
                     {fracList.map((f) => {
                       const val = max - f * (max - min);
                       const y = bandTop + f * (bandBottom - bandTop);
+                      const compactText = isMobile
+                        ? ch.key === "hr"
+                          ? `${Math.round(val)}`
+                          : ch.key === "wind"
+                            ? `${val.toFixed(1)}`
+                            : ch.key === "wbgt"
+                              ? `${val.toFixed(0)}°`
+                              : ch.formatVal(val).replace(/\s*(bpm|m\/s|spm|rpm)$/i, "")
+                        : ch.formatVal(val);
                       return (
                         <text
                           key={f}
@@ -583,11 +618,11 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                           y={y + 3}
                           textAnchor={anchor}
                           fill={ch.color}
-                          fillOpacity="0.9"
-                          fontSize="9.5"
+                          fillOpacity="0.92"
+                          fontSize={isMobile ? "9.5" : "9.5"}
                           fontFamily="JetBrains Mono, monospace"
                         >
-                          {ch.formatVal(val)}
+                          {compactText}
                         </text>
                       );
                     })}
@@ -695,11 +730,11 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             />
 
             {/* Distance ticks */}
-            {[0, 0.25, 0.5, 0.75, 1].map((frac) => (
+            {(isMobile ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((frac) => (
               <text
                 key={frac}
                 x={padL + frac * innerW}
-                y={chartH - 9}
+                y={chartH - 8}
                 textAnchor={frac === 0 ? "start" : frac === 1 ? "end" : "middle"}
                 fill="#b4b6b8"
                 fontSize="10"
@@ -710,10 +745,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             ))}
           </svg>
 
-          {/* Compact floating HUD readout on hover */}
+          {/* Compact floating HUD readout on hover (desktop only; mobile uses the readable strip above) */}
           {hoverIdx !== null && (
             <div
-              className="pointer-events-none absolute top-3 z-10 bg-[#040301]/95 border border-[var(--grey-mid)] px-3 py-2 font-mono-tech text-[11px] tabular-nums min-w-[175px]"
+              className="hidden sm:block pointer-events-none absolute top-3 z-10 bg-[#040301]/95 border border-[var(--grey-mid)] px-3 py-2 font-mono-tech text-[11px] tabular-nums min-w-[175px]"
               style={
                 activeIdx > n * 0.65
                   ? { left: "78px" }
@@ -740,7 +775,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           )}
         </div>
 
-        <div className="pt-2 border-t border-[var(--grey-dark)] flex flex-wrap justify-end gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
+        <div className="pt-2 border-t border-[var(--grey-dark)] flex flex-wrap justify-between sm:justify-end items-center gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
+          {isMobile && (
+            <span className="text-[10px] text-[#8a8c8e]">Slide graph to scrub</span>
+          )}
           <span>
             Air <strong className="text-[var(--white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
             <strong className="text-[var(--white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
@@ -753,8 +791,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       </div>
 
       {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS + GEMINI AI SUMMARY */}
-      <div className="bg-[var(--white)] text-[var(--black-ink)] px-6 py-7 sm:px-8 sm:py-8 flex flex-col gap-5 font-mono-tech">
-        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-3 flex justify-between items-center gap-3">
+      <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 flex flex-col gap-4 sm:gap-5 font-mono-tech">
+        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-2.5 sm:pb-3 flex justify-between items-center gap-3">
           <span>Effort insights</span>
           <button
             type="button"
@@ -764,13 +802,13 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--grey-mid)] hover:text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
-            <span>Refresh summary</span>
+            <span>Refresh</span>
           </button>
         </div>
 
         {/* Overview: bold 2–3 line headline + tight single data-anchored paragraph */}
-        <div className="border-l-2 border-[var(--orange-safety)] bg-[#f7f7f5] px-4 py-4 sm:px-5 sm:py-5">
-          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-2">
+        <div className="border border-[var(--black-ink)]/20 bg-[#f7f7f5] px-3.5 py-3.5 sm:px-5 sm:py-5">
+          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-1.5 sm:mb-2">
             Overview
           </div>
 
@@ -808,15 +846,15 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             </div>
           ) : overview ? (
             <div
-              className={`space-y-2.5 transition-opacity ${
+              className={`space-y-2 transition-opacity ${
                 overviewLoading ? "opacity-55" : "opacity-100"
               }`}
             >
-              <p className="font-display text-[16px] sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
+              <p className="font-display text-[15px] sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
                 {overview.headline}
               </p>
               {overview.body && (
-                <p className="text-[13.5px] leading-relaxed text-[#222220]">
+                <p className="text-[12.5px] sm:text-[13.5px] leading-relaxed text-[#222220]">
                   {overview.body}
                 </p>
               )}
@@ -828,7 +866,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           {analysis.insights.map((item) => (
             <div
               key={item.label}
-              className="py-4 first:pt-1 last:pb-1 flex items-baseline justify-between gap-6 text-[13px]"
+              className="py-3 sm:py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-6 text-[12.5px] sm:text-[13px]"
             >
               <p className="text-[#1d1d1b] leading-relaxed">
                 <span className="font-bold text-[var(--black-ink)]">{item.label}:</span>{" "}

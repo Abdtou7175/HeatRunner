@@ -144,21 +144,20 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
   return (
     <section
       id="sec-better-times"
-      className="col-span-12 bg-[var(--grey-paper)] text-[var(--black-ink)] px-6 py-7 sm:px-8 sm:py-8 font-mono-tech"
+      className="col-span-12 bg-[var(--grey-paper)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 font-mono-tech"
       aria-label="Better start times"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)] pb-3.5">
-        <h2 className="font-display text-lg font-extrabold tracking-tight text-[var(--black-ink)]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 border-b border-[var(--black-ink)] pb-3">
+        <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--black-ink)]">
           Better start times
         </h2>
-        <div className="text-xs text-[var(--grey-dark)] tabular-nums">
-          Current start: <strong className="text-[var(--black-ink)]">{formatHourClock(startHour)}</strong>{" "}
-          {tzLabel} · <strong className="text-[var(--black-ink)]">{currentWbgt.toFixed(1)} °C</strong>{" "}
-          perceived
+        <div className="text-[11px] sm:text-xs text-[var(--grey-dark)] tabular-nums">
+          Current: <strong className="text-[var(--black-ink)]">{formatHourClock(startHour)}</strong>{" "}
+          {tzLabel} · <strong className="text-[var(--black-ink)]">{currentWbgt.toFixed(1)} °C</strong>
         </div>
       </div>
 
-      <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="mt-4 sm:mt-5 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
         {options.map((opt) => {
           const isCooler = opt.deltaC <= -0.2;
           const isSimilar = Math.abs(opt.deltaC) < 0.2;
@@ -181,15 +180,15 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               key={opt.hour}
               type="button"
               onClick={() => onSelectHour(opt.hour)}
-              className="border border-[var(--black-ink)] bg-[var(--cream-tab)] hover:bg-[#dacb91] p-5 text-left flex flex-col justify-between gap-4 cursor-pointer transition-colors"
+              className="border border-[var(--black-ink)] bg-[var(--cream-tab)] hover:bg-[#dacb91] p-3.5 sm:p-5 text-left flex flex-col justify-between gap-3 sm:gap-4 cursor-pointer transition-colors"
             >
               <div>
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-xs text-[var(--grey-dark)]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
                     {opt.daypart} · {opt.tag}
                   </span>
                   <span
-                    className={`text-xs font-bold tabular-nums whitespace-nowrap ${
+                    className={`text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
                       isCooler ? "text-[var(--orange-safety)]" : "text-[var(--grey-dark)]"
                     }`}
                   >
@@ -197,8 +196,8 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
                   </span>
                 </div>
 
-                <div className="mt-2.5 flex items-baseline justify-between gap-3">
-                  <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums">
+                <div className="mt-2 flex items-baseline justify-between gap-3">
+                  <span className="text-xl sm:text-2xl font-bold text-[var(--black-ink)] tabular-nums">
                     {formatHourClock(opt.hour)}
                   </span>
                   <span className="text-sm font-bold text-[var(--black-ink)] tabular-nums">
@@ -208,8 +207,11 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               </div>
 
               {details && (
-                <div className="pt-3 border-t border-dashed border-[var(--black-ink)]/25 text-[11px] text-[var(--grey-dark)] tabular-nums">
-                  {details}
+                <div className="pt-2.5 sm:pt-3 border-t border-dashed border-[var(--black-ink)]/25 flex items-center justify-between gap-2 text-[11px] text-[var(--grey-dark)] tabular-nums">
+                  <span>{details}</span>
+                  <span className="md:hidden text-[10px] font-bold text-[var(--black-ink)] shrink-0">
+                    Preview →
+                  </span>
                 </div>
               )}
             </button>

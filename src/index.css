@@ -27,6 +27,20 @@ body {
   font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.35;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .font-display {

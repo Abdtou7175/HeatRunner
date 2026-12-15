@@ -1235,42 +1235,52 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         setMapBearing(map.getBearing());
       });
 
-      map.on("mousemove", (e: MapLayerMouseEvent) => {
+      const pickSegmentAtPoint = (pt: { x: number; y: number }): DisplaySegment | null => {
         const activeLayers = ["thermal-ribbon-3d", "thermal-line-core"].filter((id) =>
           Boolean(map.getLayer(id))
         );
         const feats = activeLayers.length
-          ? map.queryRenderedFeatures(e.point, { layers: activeLayers })
+          ? map.queryRenderedFeatures([pt.x, pt.y], { layers: activeLayers })
           : [];
         const feat = feats[0];
         if (feat && feat.properties) {
           const idx = Number(feat.properties.idx);
           const matched = analysisRef.current.segments[idx];
-          if (matched) {
-            setHoveredSeg({ seg: matched, x: e.point.x, y: e.point.y });
-            return;
-          }
+          if (matched) return matched;
         }
-
-        // Screen-space nearest-segment fallback picking on visually separated lanes
         const segs = analysisRef.current.segments;
         if (segs.length >= 2) {
           let best: DisplaySegment | null = null;
-          let bestD2 = 360; // ~19px radius
+          let bestD2 = 484; // ~22px touch/mouse radius
           for (const s of segs) {
-            const pt = map.project([s.visLon, s.visLat]);
-            const d2 = (pt.x - e.point.x) ** 2 + (pt.y - e.point.y) ** 2;
+            const p = map.project([s.visLon, s.visLat]);
+            const d2 = (p.x - pt.x) ** 2 + (p.y - pt.y) ** 2;
             if (d2 < bestD2) {
               bestD2 = d2;
               best = s;
             }
           }
-          if (best) {
-            setHoveredSeg({ seg: best, x: e.point.x, y: e.point.y });
-            return;
-          }
+          return best;
         }
-        setHoveredSeg(null);
+        return null;
+      };
+
+      map.on("mousemove", (e: MapLayerMouseEvent) => {
+        const matched = pickSegmentAtPoint(e.point);
+        if (matched) {
+          setHoveredSeg({ seg: matched, x: e.point.x, y: e.point.y });
+        } else {
+          setHoveredSeg(null);
+        }
+      });
+
+      map.on("click", (e: MapLayerMouseEvent) => {
+        const matched = pickSegmentAtPoint(e.point);
+        if (matched) {
+          setHoveredSeg({ seg: matched, x: e.point.x, y: e.point.y });
+        } else {
+          setHoveredSeg(null);
+        }
       });
 
       map.on("mouseout", () => setHoveredSeg(null));
@@ -1721,15 +1731,18 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       className="col-span-12 relative z-[1] -my-[1px] bg-[var(--grey-paper)] flex justify-center"
       aria-label="3D Thermal Ribbon Visualization"
     >
-      <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-[540px]">
-      <div className="px-5 py-3 border-b border-[var(--grey-dark)] flex flex-wrap justify-between items-center gap-2 font-mono-tech text-xs">
-        <span className="font-bold">Route Thermal Map</span>
-        <div className="flex flex-wrap items-center gap-1.5">
+      <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-0 sm:min-h-[540px]">
+      <div className="px-3 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--grey-dark)] flex items-center justify-between gap-2 font-mono-tech text-xs">
+        <span className="font-bold whitespace-nowrap shrink-0">
+          <span className="sm:hidden">Map</span>
+          <span className="hidden sm:inline">Thermal Map</span>
+        </span>
+        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
           {(
             [
-              ["esri-dark", "Dark Map"],
+              ["esri-dark", "Dark"],
               ["esri-satellite", "Satellite"],
-              ["osm-street", "OSM Street"],
+              ["osm-street", "Street"],
               ["schematic", "2D Grid"],
             ] as Array<[BasemapChoice, string]>
           ).map(([id, label]) => (
@@ -1750,59 +1763,62 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       </div>
 
       {/* Sub-toolbar: Map Layer Coloring & Out-and-Back Lane Separation */}
-      <div className="px-5 py-2 border-b border-[var(--grey-dark)] bg-[#141414] flex flex-wrap justify-between items-center gap-2 font-mono-tech text-[11px]">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[var(--grey-mid)] mr-1">Layer:</span>
+      <div className="px-3.5 py-2 sm:px-5 border-b border-[var(--grey-dark)] bg-[#141414] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar font-mono-tech text-[11px]">
+        <div className="flex items-center gap-1.5 shrink-0">
+          <span className="hidden sm:inline text-[var(--grey-mid)] mr-1">Layer:</span>
           {(
             [
-              ["wind", "Wind Relief (m/s)"],
-              ["wbgt", "Perceived Temperature (°C)"],
-            ] as Array<[MapColorMode, string]>
-          ).map(([modeId, label]) => (
+              ["wind", "Wind", "Wind Relief (m/s)"],
+              ["wbgt", "Temp °C", "Perceived Temperature (°C)"],
+            ] as Array<[MapColorMode, string, string]>
+          ).map(([modeId, shortLabel, fullLabel]) => (
             <button
               key={modeId}
               type="button"
               onClick={() => setColorMode(modeId)}
-              className={`border px-2 py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`border px-2 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
                 colorMode === modeId
                   ? "border-[var(--white)] bg-[var(--white)] text-[var(--black-ink)] font-bold"
                   : "border-[var(--grey-dark)] text-[var(--grey-paper)] hover:border-[var(--grey-mid)]"
               }`}
             >
-              {label}
+              <span className="sm:hidden">{shortLabel}</span>
+              <span className="hidden sm:inline">{fullLabel}</span>
             </button>
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowWindFlow((v) => !v)}
             title="Toggle live directional wind streamlines on the map"
-            className={`border px-2.5 py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
               showWindFlow
                 ? "border-[#06b6d4] bg-[#06b6d4] text-[var(--black-ink)] font-bold"
                 : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
             }`}
           >
-            {showWindFlow ? "Wind Flow: On" : "Wind Flow: Off"}
+            <span className="sm:hidden">{showWindFlow ? "Flow On" : "Flow Off"}</span>
+            <span className="hidden sm:inline">{showWindFlow ? "Wind Flow: On" : "Wind Flow: Off"}</span>
           </button>
           <button
             type="button"
             onClick={() => setSplitLanes((v) => !v)}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
-            className={`border px-2.5 py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
               splitLanes
                 ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] font-bold"
                 : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
             }`}
           >
-            {splitLanes ? "Split Lanes: On" : "Split Lanes: Off"}
+            <span className="sm:hidden">{splitLanes ? "Split On" : "Split Off"}</span>
+            <span className="hidden sm:inline">{splitLanes ? "Split Lanes: On" : "Split Lanes: Off"}</span>
           </button>
         </div>
       </div>
 
-      <div className="relative flex-1 h-[440px] min-h-[440px] bg-[#181b20] overflow-hidden cursor-crosshair">
+      <div className="relative flex-1 h-[320px] min-h-[320px] sm:h-[440px] sm:min-h-[440px] bg-[#181b20] overflow-hidden cursor-crosshair">
         {basemap !== "schematic" && (
           <>
             <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
@@ -1826,21 +1842,23 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           aria-hidden="true"
         />
 
-        <div className="absolute top-3 left-3.5 right-3.5 flex flex-wrap justify-between gap-2 pointer-events-none z-10 font-mono-tech text-[11px]">
-          <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2.5 py-1 tabular-nums">
-            Air: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.ta_mean_c}°C` : "--"}</strong>
+        <div className="absolute top-2.5 left-2.5 right-2.5 sm:top-3 sm:left-3.5 sm:right-3.5 flex flex-wrap justify-between gap-1.5 sm:gap-2 pointer-events-none z-10 font-mono-tech text-[10px] sm:text-[11px]">
+          <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 tabular-nums">
+            Air <strong className="text-[var(--orange-safety)]">{summary ? `${summary.ta_mean_c}°C` : "--"}</strong>
             {" · "}
-            RH: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
-            {" · "}
-            Dew: <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
+            RH <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
+            <span className="hidden sm:inline">
+              {" · "}
+              Dew <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
+            </span>
           </div>
-          <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2.5 py-1 flex items-center gap-2 tabular-nums">
+          <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 flex items-center gap-1.5 sm:gap-2 tabular-nums">
             {summary && (
               <svg
-                width="16"
-                height="16"
+                width="14"
+                height="14"
                 viewBox="0 0 24 24"
-                className="shrink-0"
+                className="shrink-0 sm:w-4 sm:h-4"
                 style={{
                   transform: `rotate(${
                     ((summary.wind_from_mean_deg + 180 - (basemap === "schematic" ? 0 : mapBearing)) % 360 +
@@ -1857,7 +1875,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               </svg>
             )}
             <span>
-              Wind from{" "}
+              <span className="hidden sm:inline">Wind from </span>
               <strong className="text-[var(--orange-safety)]">
                 {summary ? `${summary.wind_from_mean_deg}°` : "--"}
               </strong>{" "}
@@ -1865,8 +1883,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               <strong className="text-[var(--white)]">
                 {summary ? `${Math.round((summary.wind_from_mean_deg + 180) % 360)}°` : "--"}
               </strong>
-              {" · "}
-              Dead-zones: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} segs</strong>
+              <span className="hidden sm:inline">
+                {" · "}
+                Dead-zones: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} segs</strong>
+              </span>
             </span>
           </div>
         </div>
@@ -1877,8 +1897,13 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             mapContainerRef.current?.clientWidth ??
             schematicCanvasRef.current?.clientWidth ??
             700;
-          const tooltipLeft = Math.max(12, Math.min(hoveredSeg.x + 16, containerW - 255));
-          const tooltipTop = Math.max(48, Math.min(hoveredSeg.y - 44, 300));
+          const containerH =
+            mapContainerRef.current?.clientHeight ??
+            schematicCanvasRef.current?.clientHeight ??
+            360;
+          const cardW = containerW < 500 ? 196 : 244;
+          const tooltipLeft = Math.max(8, Math.min(hoveredSeg.x + 12, containerW - cardW - 8));
+          const tooltipTop = Math.max(44, Math.min(hoveredSeg.y - 44, containerH - 130));
           const windLabel =
             seg.windRelation === "HEADWIND"
               ? "Headwind"
@@ -1902,7 +1927,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
           return (
             <div
-              className="absolute z-20 pointer-events-none bg-[#040301]/95 text-[var(--white)] border px-4 py-3 min-w-[232px] shadow-[4px_4px_0_rgba(4,3,1,0.7)] tabular-nums"
+              className="absolute z-20 pointer-events-none bg-[#040301]/95 text-[var(--white)] border px-3 py-2.5 sm:px-4 sm:py-3 min-w-[184px] sm:min-w-[232px] shadow-[4px_4px_0_rgba(4,3,1,0.7)] tabular-nums"
               style={{
                 left: `${tooltipLeft}px`,
                 top: `${tooltipTop}px`,
@@ -1957,10 +1982,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           );
         })()}
 
-        {/* Preview transition comparison bar (holding old map -> morphing -> done) */}
+        {/* Desktop floating preview transition comparison bar */}
         {(previewPending || bannerState) && (
           <div
-            className={`absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#040301]/95 border px-4 py-2.5 font-mono-tech text-xs text-[var(--white)] shadow-[4px_4px_0_rgba(4,3,1,0.75)] tabular-nums max-w-[calc(100%-24px)] ${
+            className={`hidden sm:block absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#040301]/95 border px-4 py-2.5 font-mono-tech text-xs text-[var(--white)] shadow-[4px_4px_0_rgba(4,3,1,0.75)] tabular-nums max-w-[calc(100%-24px)] ${
               colorMode === "wind" ? "border-[#38bdf8]" : "border-[var(--cream-tab)]"
             }`}
           >
@@ -2066,13 +2091,124 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         )}
       </div>
 
-      <div className="flex flex-wrap justify-between items-center gap-3 border-t border-[var(--grey-dark)] px-5 py-2.5 bg-[#0a0a0a] font-mono-tech text-[11px]">
+      {/* Mobile docked preview comparison bar (zero map occlusion) */}
+      {(previewPending || bannerState) && (
+        <div
+          className={`sm:hidden border-t bg-[#0a0a0a] px-3 py-2 font-mono-tech text-[11px] text-[var(--white)] tabular-nums ${
+            colorMode === "wind" ? "border-[#38bdf8]/70" : "border-[var(--orange-safety)]/70"
+          }`}
+        >
+          {previewPending ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#c9cac8] truncate">
+                {formatHourClock(previewPending.fromHour)}{" "}
+                <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
+                  →
+                </span>{" "}
+                <strong className={colorMode === "wind" ? "text-[#bae6fd]" : "text-[var(--cream-tab)]"}>
+                  {formatHourClock(previewPending.toHour)}
+                </strong>
+              </span>
+              <span className="shrink-0 text-[10px] text-[var(--grey-mid)]">Updating...</span>
+            </div>
+          ) : bannerState ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1 leading-snug">
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="text-[#c9cac8]">{formatHourClock(bannerState.fromHour)}</span>
+                    <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
+                      →
+                    </span>
+                    <strong className={colorMode === "wind" ? "text-[#bae6fd]" : "text-[var(--cream-tab)]"}>
+                      {formatHourClock(bannerState.toHour)}
+                    </strong>
+                    {bannerState.phase === "done" && (
+                      <span
+                        className={`ml-1 font-bold ${
+                          colorMode === "wind" ? "text-[#38bdf8]" : "text-[var(--orange-vivid)]"
+                        }`}
+                      >
+                        {colorMode === "wind"
+                          ? bannerState.toWindMs - bannerState.fromWindMs >= 0.1
+                            ? `+${(bannerState.toWindMs - bannerState.fromWindMs).toFixed(1)} m/s`
+                            : bannerState.toWindMs - bannerState.fromWindMs <= -0.1
+                              ? `${(bannerState.toWindMs - bannerState.fromWindMs).toFixed(1)} m/s`
+                              : "Same wind"
+                          : bannerState.toWbgt - bannerState.fromWbgt <= -0.1
+                            ? `${Math.abs(bannerState.toWbgt - bannerState.fromWbgt).toFixed(1)}°C cooler`
+                            : bannerState.toWbgt - bannerState.fromWbgt >= 0.1
+                              ? `+${(bannerState.toWbgt - bannerState.fromWbgt).toFixed(1)}°C`
+                              : "Same temp"}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-[#a7a8a7] whitespace-nowrap">
+                    {colorMode === "wind"
+                      ? `${bannerState.fromWindMs.toFixed(1)} → ${
+                          bannerState.phase === "morphing" && morphProgress !== null
+                            ? lerp(bannerState.fromWindMs, bannerState.toWindMs, morphProgress).toFixed(1)
+                            : bannerState.toWindMs.toFixed(1)
+                        } m/s · ${bannerState.fromWbgt.toFixed(1)} → ${
+                          bannerState.phase === "morphing" && morphProgress !== null
+                            ? lerp(bannerState.fromWbgt, bannerState.toWbgt, morphProgress).toFixed(1)
+                            : bannerState.toWbgt.toFixed(1)
+                        }°C`
+                      : `${bannerState.fromWbgt.toFixed(1)}°C → ${
+                          bannerState.phase === "morphing" && morphProgress !== null
+                            ? lerp(bannerState.fromWbgt, bannerState.toWbgt, morphProgress).toFixed(1)
+                            : bannerState.toWbgt.toFixed(1)
+                        }°C perceived`}
+                  </div>
+                </div>
+
+                {bannerState.phase === "done" && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onRevertPreview && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const revertHr = bannerState.fromHour;
+                          setBannerState(null);
+                          onRevertPreview(revertHr);
+                        }}
+                        className="border border-[var(--grey-mid)] px-2.5 py-1 text-[11px] font-bold text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
+                      >
+                        Revert
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setBannerState(null)}
+                      aria-label="Dismiss comparison"
+                      className="border border-[var(--grey-dark)] px-2 py-1 text-[11px] text-[var(--grey-mid)] hover:text-[var(--white)] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {bannerState.phase === "morphing" && morphProgress !== null && (
+                <div className="w-full h-1 bg-[var(--grey-dark)] overflow-hidden">
+                  <div
+                    className={colorMode === "wind" ? "h-full bg-[#38bdf8]" : "h-full bg-[var(--orange-vivid)]"}
+                    style={{ width: `${Math.round(morphProgress * 100)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+      )}
+
+      <div className="flex flex-wrap justify-between items-center gap-2 sm:gap-3 border-t border-[var(--grey-dark)] px-3.5 sm:px-5 py-2 sm:py-2.5 bg-[#0a0a0a] font-mono-tech text-[10px] sm:text-[11px]">
         {colorMode === "wbgt" && (
           <div className="flex items-center gap-2">
-            <span>Perceived Temperature:</span>
+            <span className="hidden sm:inline">Perceived Temperature:</span>
             <span>18°C</span>
             <div
-              className="w-[140px] h-2.5 border border-[var(--grey-mid)]"
+              className="w-[100px] sm:w-[140px] h-2.5 border border-[var(--grey-mid)]"
               style={{
                 background: "linear-gradient(90deg, #9ca3af 0%, #e4daad 30%, #f59e0b 58%, #f15007 80%, #8e1b00 100%)",
               }}
@@ -2081,17 +2217,17 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           </div>
         )}
         {colorMode === "wind" && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span>Wind Relief:</span>
-            <span>Dead-Zone / Tailwind</span>
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <span className="hidden sm:inline">Wind Relief:</span>
+            <span>Tailwind</span>
             <div
-              className="w-[170px] h-2.5 border border-[var(--grey-mid)]"
+              className="w-[96px] sm:w-[170px] h-2.5 border border-[var(--grey-mid)]"
               style={{
                 background:
                   "linear-gradient(90deg, #b91c1c 0%, #ef4444 11%, #f97316 22%, #facc15 33%, #f8fafc 44%, #bae6fd 53%, #60a5fa 63%, #2589e6 74%, #1d4ed8 86%, #143bb8 100%)",
               }}
             />
-            <span>Strong Headwind</span>
+            <span>Headwind</span>
           </div>
         )}
       </div>

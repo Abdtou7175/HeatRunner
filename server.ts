@@ -20,8 +20,11 @@ import {
 } from "./src/server/physics.ts";
 import {
   buildStravaHistoryContext,
+  cacheStravaActivitySummaries,
   clearSessionActivities,
+  getCachedStravaActivitySummaries,
   rememberSessionActivities,
+  type StravaModalActivityItem,
 } from "./src/server/stravaHistory.ts";
 import {
   buildSampleHeatAcclimatization,
@@ -818,26 +821,84 @@ async function startServer() {
       return;
     }
 
+    const forceRefresh = req.query["force"] === "1";
+    if (!forceRefresh) {
+      const cached = getCachedStravaActivitySummaries(sid);
+      if (cached) {
+        res.json({
+          athleteName: session.athleteName,
+          activities: cached,
+          cached: true,
+        });
+        return;
+      }
+    }
+
     try {
-      const r = await fetch("https://www.strava.com/api/v3/athlete/activities?per_page=50", {
-        headers: { Authorization: `Bearer ${session.accessToken}` },
+      const MAX_PAGES = 5; // Up to 1,000 newest activities (covers ~1 year in 1-3 requests for most athletes)
+      const PER_PAGE = 200;
+      const cutoffEpochMs = Date.now() - 366 * 24 * 60 * 60 * 1000;
+
+      const rawAll: Array<Record<string, unknown>> = [];
+      const seenIds = new Set<number>();
+
+      for (let page = 1; page <= MAX_PAGES; page++) {
+        const r = await fetch(
+          `https://www.strava.com/api/v3/athlete/activities?per_page=${PER_PAGE}&page=${page}`,
+          {
+            headers: { Authorization: `Bearer ${session.accessToken}` },
+          }
+        );
+        if (r.status === 401) {
+          deleteStravaSession(sid);
+          clearSessionActivities(sid);
+          clearSessionAcclimatization(sid);
+          res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_BASE);
+          res.status(401).json({ error: "Strava session expired. Please reconnect." });
+          return;
+        }
+        if (r.status === 429) {
+          res
+            .status(429)
+            .json({ error: "Strava API rate limit reached. Please wait a few minutes and try again." });
+          return;
+        }
+        if (!r.ok) {
+          res.status(r.status).json({ error: `Strava API returned ${r.status}` });
+          return;
+        }
+
+        const batch = (await r.json()) as Array<Record<string, unknown>>;
+        if (!Array.isArray(batch) || batch.length === 0) break;
+
+        let reachedCutoff = false;
+        for (const item of batch) {
+          const id = Number(item.id);
+          if (!Number.isFinite(id) || seenIds.has(id)) continue;
+          seenIds.add(id);
+          rawAll.push(item);
+
+          const startStr = String(item.start_date || item.start_date_local || "");
+          const startMs = Date.parse(startStr);
+          if (Number.isFinite(startMs) && startMs < cutoffEpochMs) {
+            reachedCutoff = true;
+          }
+        }
+
+        if (batch.length < PER_PAGE || reachedCutoff) break;
+      }
+
+      // Keep everything from the last 12 months; if fewer than 10 exist, keep up to 20 most recent
+      const withinYear = rawAll.filter((a) => {
+        const startMs = Date.parse(String(a.start_date || a.start_date_local || ""));
+        return !Number.isFinite(startMs) || startMs >= cutoffEpochMs;
       });
-      if (r.status === 401) {
-        deleteStravaSession(sid);
-        clearSessionActivities(sid);
-        res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_BASE);
-        res.status(401).json({ error: "Strava session expired. Please reconnect." });
-        return;
-      }
-      if (!r.ok) {
-        res.status(r.status).json({ error: `Strava API returned ${r.status}` });
-        return;
-      }
-      const list = (await r.json()) as Array<Record<string, unknown>>;
-      rememberSessionActivities(sid, list);
-      res.json({
-        athleteName: session.athleteName,
-        activities: list.map((a) => {
+      const selectedRaw = withinYear.length >= 10 ? withinYear : rawAll.slice(0, Math.max(20, withinYear.length));
+
+      rememberSessionActivities(sid, selectedRaw);
+
+      const activities: StravaModalActivityItem[] = selectedRaw
+        .map((a) => {
           const startLatLng = Array.isArray(a.start_latlng) ? a.start_latlng : [];
           return {
             id: Number(a.id),
@@ -851,7 +912,15 @@ async function startServer() {
             average_heartrate:
               typeof a.average_heartrate === "number" ? Math.round(a.average_heartrate) : null,
           };
-        }),
+        })
+        .sort((a, b) => (Date.parse(b.start_date) || 0) - (Date.parse(a.start_date) || 0));
+
+      cacheStravaActivitySummaries(sid, activities);
+
+      res.json({
+        athleteName: session.athleteName,
+        activities,
+        cached: false,
       });
     } catch {
       res.status(500).json({ error: "Unable to load Strava activities." });

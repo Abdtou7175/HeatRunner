@@ -19,7 +19,7 @@ export interface SavedRouteSlot {
 const DB_NAME = "thermgrid_route_library";
 const DB_VERSION = 1;
 const STORE_NAME = "routes";
-const MAX_SAVED_ROUTES = 12;
+const MAX_SAVED_ROUTES = 3;
 
 function openLibraryDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === "undefined") return Promise.resolve(null);
@@ -59,21 +59,37 @@ export function makeRouteSlotId(name: string, segments: RouteSegment[]): string 
 export async function listSavedRoutes(): Promise<SavedRouteSlot[]> {
   const db = await openLibraryDb();
   if (!db) return [];
-  return new Promise((resolve) => {
+  const items = await new Promise<SavedRouteSlot[]>((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
       const store = tx.objectStore(STORE_NAME);
       const req = store.getAll();
       req.onsuccess = () => {
-        const items = Array.isArray(req.result) ? (req.result as SavedRouteSlot[]) : [];
-        items.sort((a, b) => b.savedAtIso.localeCompare(a.savedAtIso));
-        resolve(items);
+        const rows = Array.isArray(req.result) ? (req.result as SavedRouteSlot[]) : [];
+        rows.sort((a, b) => b.savedAtIso.localeCompare(a.savedAtIso));
+        resolve(rows);
       };
       req.onerror = () => resolve([]);
     } catch {
       resolve([]);
     }
   });
+
+  if (items.length > MAX_SAVED_ROUTES) {
+    const excess = items.slice(MAX_SAVED_ROUTES);
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      for (const item of excess) {
+        store.delete(item.id);
+      }
+    } catch {
+      // Ignore prune failures
+    }
+    return items.slice(0, MAX_SAVED_ROUTES);
+  }
+
+  return items;
 }
 
 export async function saveRouteSlot(slot: SavedRouteSlot): Promise<SavedRouteSlot[]> {

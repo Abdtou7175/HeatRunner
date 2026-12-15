@@ -17,6 +17,17 @@ export interface StravaLightweightActivity {
   avgHr: number | null;
 }
 
+export interface StravaModalActivityItem {
+  id: number;
+  name: string;
+  type: string;
+  distance_km: number;
+  moving_time_s: number;
+  start_date: string;
+  has_gps: boolean;
+  average_heartrate: number | null;
+}
+
 export interface AthleteHistoryContext {
   sampleCount: number;
   weatherSampleCount: number;
@@ -56,6 +67,12 @@ const MAX_SPATIAL_BUCKETS = 4;
 const sessionActivitiesCache = new Map<
   string,
   { fetchedAt: number; items: StravaLightweightActivity[] }
+>();
+
+const MODAL_ACTIVITY_CACHE_TTL_MS = 15 * 60 * 1000;
+const sessionModalActivitiesCache = new Map<
+  string,
+  { fetchedAt: number; items: StravaModalActivityItem[] }
 >();
 
 function classifySport(rawType: unknown): DisciplineMode | null {
@@ -154,9 +171,31 @@ export function rememberSessionActivities(
   sessionActivitiesCache.set(sessionId, { fetchedAt: Date.now(), items });
 }
 
+export function getCachedStravaActivitySummaries(
+  sessionId: string | undefined
+): StravaModalActivityItem[] | null {
+  if (!sessionId) return null;
+  const entry = sessionModalActivitiesCache.get(sessionId);
+  if (!entry) return null;
+  if (Date.now() - entry.fetchedAt > MODAL_ACTIVITY_CACHE_TTL_MS) {
+    sessionModalActivitiesCache.delete(sessionId);
+    return null;
+  }
+  return entry.items;
+}
+
+export function cacheStravaActivitySummaries(
+  sessionId: string | undefined,
+  items: StravaModalActivityItem[]
+): void {
+  if (!sessionId) return;
+  sessionModalActivitiesCache.set(sessionId, { fetchedAt: Date.now(), items });
+}
+
 export function clearSessionActivities(sessionId: string | undefined): void {
   if (!sessionId) return;
   sessionActivitiesCache.delete(sessionId);
+  sessionModalActivitiesCache.delete(sessionId);
 }
 
 async function fetchWithTimeout(url: string, timeoutMs = 4500): Promise<Response> {
