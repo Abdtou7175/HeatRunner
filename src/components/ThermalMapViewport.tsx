@@ -1728,7 +1728,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   return (
     <section
       id="sec-viewport"
-      className="col-span-12 relative z-[1] -my-[1px] bg-[var(--grey-paper)] flex justify-center"
+      className="col-span-12 relative z-[1] -my-[1px] bg-[var(--grey-paper)] flex justify-center md:scroll-mt-14"
       aria-label="3D Thermal Ribbon Visualization"
     >
       <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-0 sm:min-h-[540px]">

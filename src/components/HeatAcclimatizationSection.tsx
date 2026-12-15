@@ -330,13 +330,13 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     return visibleDays[visibleDays.length - 1];
   }, [visibleDays, hoverIdx]);
 
-  // Responsive SVG chart geometry so text renders at true ~11px on mobile instead of shrinking to 3px
-  const W = isMobile ? 360 : 960;
-  const H = isMobile ? 225 : 264;
-  const PAD_L = isMobile ? 34 : 44;
-  const PAD_R = isMobile ? 10 : 16;
-  const PAD_T = isMobile ? 22 : 18;
-  const PAD_B = isMobile ? 28 : 30;
+  // Responsive SVG chart geometry so mobile text stays readable and desktop fits cleanly in one viewport
+  const W = isMobile ? 360 : 1120;
+  const H = isMobile ? 225 : 215;
+  const PAD_L = isMobile ? 34 : 42;
+  const PAD_R = isMobile ? 10 : 14;
+  const PAD_T = isMobile ? 22 : 14;
+  const PAD_B = isMobile ? 28 : 24;
   const plotW = W - PAD_L - PAD_R;
   const plotH = H - PAD_T - PAD_B;
 
@@ -564,11 +564,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   return (
     <section
       id="sec-heat-acclimatization"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 font-mono-tech"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-7 sm:py-4 font-mono-tech"
       aria-label="Heat acclimatization tracker"
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-[var(--black-ink)] pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--black-ink)] pb-2.5">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
           <div className="relative inline-flex items-center gap-2" ref={scoreInfoRef}>
             <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--black-ink)]">
@@ -721,21 +721,20 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       {!isBusy && !error && isDemo && (
         <div
           role="status"
-          className="mt-4 sm:mt-5 border-[2px] border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)] px-3.5 py-3 sm:px-5 sm:py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4"
+          className="mt-3 border-[1.5px] sm:border-[2px] border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)] px-3.5 py-2.5 sm:px-4 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4"
         >
-          <div className="flex items-start gap-2.5 sm:gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
             <AlertTriangle
-              className="w-4 h-4 sm:w-5 sm:h-5 text-[var(--orange-vivid)] shrink-0 mt-0.5"
+              className="w-4 h-4 text-[var(--orange-vivid)] shrink-0 mt-0.5 sm:mt-0"
               strokeWidth={2.25}
             />
-            <div>
-              <div className="font-display text-[13px] sm:text-[15px] font-extrabold tracking-tight text-[var(--orange-vivid)]">
-                Demo data only. Connect Strava for your real data.
-              </div>
-              <p className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-[var(--grey-paper)]/85 leading-relaxed">
-                Simulated demo runs below. Connect Strava to track your actual 2-year heat
-                acclimatization history.
-              </p>
+            <div className="min-w-0 flex flex-col sm:flex-row sm:items-baseline sm:gap-2.5">
+              <span className="font-display text-[13px] sm:text-sm font-extrabold tracking-tight text-[var(--orange-vivid)] whitespace-nowrap">
+                Demo data only.
+              </span>
+              <span className="text-[11px] sm:text-xs text-[var(--grey-paper)]/85 leading-snug">
+                Connect Strava to track your actual 2-year heat acclimatization history.
+              </span>
             </div>
           </div>
 
@@ -743,16 +742,16 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             type="button"
             onClick={onConnectStrava}
             disabled={stravaConnecting}
-            className="w-full sm:w-auto min-h-[40px] inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--orange-vivid)] bg-[var(--orange-safety)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] hover:border-[var(--white)] px-4 py-2 text-xs font-bold text-[var(--black-ink)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+            className="w-full sm:w-auto min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--orange-vivid)] bg-[var(--orange-safety)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] hover:border-[var(--white)] px-3.5 py-1.5 text-xs font-bold text-[var(--black-ink)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Link2 className="w-4 h-4 shrink-0" />
+            <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>{stravaConnecting ? "Connecting Strava..." : "Connect Strava"}</span>
           </button>
         </div>
       )}
 
       {!isBusy && !error && report && report.source === "strava" && report.totals.weatherMatchedSessions === 0 && (
-        <div className="mt-5 border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 px-5 py-8 text-center">
+        <div className="mt-4 border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 px-5 py-8 text-center">
           <p className="text-sm font-bold text-[var(--black-ink)]">
             No outdoor GPS runs or rides found in the last 2 years.
           </p>
@@ -764,11 +763,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       )}
 
       {!isBusy && !error && report && (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
-        <div className="mt-4 sm:mt-5 space-y-4 sm:space-y-5">
-          {/* 4-Column KPI Strip (Compact 2x2 on mobile, 4-col on desktop) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+        <div className="mt-3 space-y-3">
+          {/* 4-Column KPI Strip (Compact 2x2 on mobile, sleek 4-col on desktop) */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
             {/* KPI 1: Current Acclimatization */}
-            <div className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 sm:p-4 flex flex-col justify-between gap-2 sm:gap-3">
+            <div className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
               <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                 <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
                   {isDemo ? "Demo score" : "Acclimatization"}
@@ -778,7 +777,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <span className="text-2xl sm:text-3xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
                   {report.current.acclimPct}%
                 </span>
                 <span className="text-[11px] sm:text-xs text-[var(--grey-dark)] tabular-nums">
@@ -792,7 +791,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             </div>
 
             {/* KPI 2: Estimated Plasma Volume Expansion */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 sm:p-4 flex flex-col justify-between gap-2 sm:gap-3">
+            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
               <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                 <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">Blood plasma</span>
                 <span className="text-[11px] font-bold text-[var(--cobalt)] tabular-nums">
@@ -800,7 +799,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span className="text-2xl sm:text-3xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
                   +{report.current.plasmaExpansionPct.toFixed(1)}%
                 </span>
                 <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">volume</span>
@@ -808,7 +807,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             </div>
 
             {/* KPI 3: Heat Sessions Count (Window-scoped) */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 sm:p-4 flex flex-col justify-between gap-2 sm:gap-3">
+            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
               <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                 <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
                   Heat runs ({activeRangeMeta.shortLabel})
@@ -818,7 +817,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span className="text-2xl sm:text-3xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
                   {windowStats.heatSessionsCount}
                 </span>
                 <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
@@ -828,7 +827,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             </div>
 
             {/* KPI 4: Window Peak & Hottest */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 sm:p-4 flex flex-col justify-between gap-2 sm:gap-3">
+            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
               <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                 <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
                   Peak ({activeRangeMeta.shortLabel})
@@ -838,7 +837,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </span>
               </div>
               <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span className="text-2xl sm:text-3xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
                   {windowStats.peakAcclimPct}%
                 </span>
                 <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">max</span>
@@ -847,9 +846,9 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
           </div>
 
           {/* Interactive Timeline Chart Frame */}
-          <div className="border border-[var(--black-ink)] bg-[var(--white)] p-3 sm:p-5">
+          <div className="border border-[var(--black-ink)] bg-[var(--white)] p-3 sm:p-3.5">
             {/* Chart Toolbar: Range Switcher (top on mobile) + Series Toggles */}
-            <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 pb-3 border-b border-[var(--black-ink)]/20">
+            <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-[var(--black-ink)]/20">
               <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
                 <button
                   type="button"
@@ -937,7 +936,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
             {/* Live Day Inspector Card (clean mobile stack + desktop single row) */}
             {activeDay && (
-              <div className="mt-3 px-3 py-2.5 bg-[var(--grey-paper)]/50 border border-[var(--black-ink)]/20 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-5 gap-y-1.5 text-xs tabular-nums">
+              <div className="mt-2.5 sm:mt-2 px-3 py-2 sm:py-1.5 bg-[var(--grey-paper)]/50 border border-[var(--black-ink)]/20 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
                 <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-3 gap-y-1">
                   <div className="flex items-center gap-2">
                     <strong className="text-[var(--black-ink)]">
@@ -998,8 +997,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             )}
 
-            {/* SVG Timeline Canvas (Native 360px mobile viewBox + touch scrubbing) */}
-            <div className="mt-2.5 sm:mt-3 w-full overflow-hidden">
+            {/* SVG Timeline Canvas (Native 360px mobile viewBox + compact wide desktop viewBox) */}
+            <div className="mt-2 sm:mt-1.5 w-full overflow-hidden">
               <svg
                 viewBox={`0 0 ${W} ${H}`}
                 className="w-full h-auto block select-none cursor-crosshair touch-pan-y"
