@@ -189,11 +189,14 @@ export interface AcclimatizationActivityPoint {
   dateIso: string; // YYYY-MM-DD local date
   distanceKm: number;
   durationMin: number;
+  avgSpeedMs: number;
+  elevationGainM: number;
   airTempC: number;
   wbgtC: number;
   thermalDose: number; // dimensionless daily stimulus contribution (0..1.5)
   band: HeatStressBand;
   avgHr: number | null;
+  acclimBeforePct?: number; // 0..100 acclimatization state entering this session's day
 }
 
 export interface AcclimatizationDayPoint {

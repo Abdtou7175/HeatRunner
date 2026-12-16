@@ -10,6 +10,7 @@ import type {
 } from "../types/telemetry";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { getTodayLocalIso } from "../utils/timezone";
+import { HeatHrValidationPanel } from "./HeatHrValidationPanel";
 
 interface HeatAcclimatizationSectionProps {
   stravaStatusChecked: boolean;
@@ -764,11 +765,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
       {!isBusy && !error && report && (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
         <div className="mt-3 space-y-3">
-          {/* 4-Column KPI Strip (Compact 2x2 on mobile, sleek 4-col on desktop) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          {/* 3-Column KPI Strip (Hero full-width + 2-col on mobile, sleek 3-col on desktop) */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
             {/* KPI 1: Current Acclimatization */}
-            <div className="border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-              <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
+            <div className="col-span-2 sm:col-span-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
+              <div className="flex items-baseline justify-between gap-2">
                 <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
                   {isDemo ? "Demo score" : "Acclimatization"}
                 </span>
@@ -790,23 +791,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             </div>
 
-            {/* KPI 2: Estimated Plasma Volume Expansion */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-              <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">Blood plasma</span>
-                <span className="text-[11px] font-bold text-[var(--cobalt)] tabular-nums">
-                  {report.current.plasmaPct}% adapted
-                </span>
-              </div>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
-                  +{report.current.plasmaExpansionPct.toFixed(1)}%
-                </span>
-                <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">volume</span>
-              </div>
-            </div>
-
-            {/* KPI 3: Heat Sessions Count (Window-scoped) */}
+            {/* KPI 2: Heat Sessions Count (Window-scoped) */}
             <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
               <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                 <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
@@ -958,9 +943,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     </span>
                     <span className="text-[var(--cobalt)] font-bold">
                       Plasma +{activeDay.plasmaExpansionPct.toFixed(1)}%
-                    </span>
-                    <span className="hidden sm:inline text-[var(--grey-dark)]">
-                      Sweat/Core {activeDay.thermoPct}%
                     </span>
                   </div>
                 </div>
@@ -1297,6 +1279,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               )}
             </div>
           </div>
+          {/* Collapsible HR-in-Heat Calibration Lab (hidden by default inside Acclim tab) */}
+          <HeatHrValidationPanel timeline={report.timeline} isDemo={isDemo} />
         </div>
       )}
     </section>

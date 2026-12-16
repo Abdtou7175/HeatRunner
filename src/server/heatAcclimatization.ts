@@ -139,12 +139,15 @@ function computeAcclimatizationReport(opts: {
   for (let offset = 0; offset < totalSimDays; offset++) {
     const dateIso = addDaysIso(warmupStartIso, offset);
     const dayActs = byDate.get(dateIso) ?? [];
+    const preSessionAcclimPct = Math.round(0.45 * plasmaPct + 0.55 * thermoPct);
 
     let sumDose = 0;
     let maxWbgt: number | null = null;
+    const enrichedDayActs: AcclimatizationActivityPoint[] = [];
     for (const a of dayActs) {
       sumDose += a.thermalDose;
       if (maxWbgt === null || a.wbgtC > maxWbgt) maxWbgt = a.wbgtC;
+      enrichedDayActs.push({ ...a, acclimBeforePct: preSessionAcclimPct });
     }
     const dailyDose = Number(Math.min(1.6, sumDose).toFixed(3));
 
@@ -186,7 +189,7 @@ function computeAcclimatizationReport(opts: {
         dailyDose,
         coolStreakDays,
         maxWbgtC: maxWbgt !== null ? Number(maxWbgt.toFixed(1)) : null,
-        activities: dayActs,
+        activities: enrichedDayActs,
       });
     }
   }
@@ -547,6 +550,8 @@ async function runAcclimatizationJob(
           dateIso,
           distanceKm: act.distanceKm,
           durationMin,
+          avgSpeedMs: act.avgSpeedMs,
+          elevationGainM: act.elevationGainM,
           airTempC,
           wbgtC,
           thermalDose,
@@ -684,12 +689,22 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
   ];
 
   const acts: AcclimatizationActivityPoint[] = [];
+  let simPlasma = 0;
+  let simThermo = 0;
+  let simCoolStreak = 0;
 
   for (let offset = 0; offset < totalDays; offset++) {
     const dateIso = addDaysIso(warmupStartIso, offset);
     const dayOfWeek = offset % 7;
     const isRunDay = dayOfWeek === 0 || dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 6;
-    if (!isRunDay) continue;
+    if (!isRunDay) {
+      simCoolStreak += 1;
+      if (simCoolStreak === 1) simPlasma *= 0.985;
+      else simPlasma = Math.max(0, simPlasma * 0.922 - 0.55);
+      if (simCoolStreak <= 2) simThermo *= 0.994;
+      else simThermo = Math.max(0, simThermo * 0.974 - 0.65);
+      continue;
+    }
 
     // Derive true calendar day-of-year so northern-hemisphere summer peaks occur in Jun-Sep
     // across both years, with realistic cool spells and heatwaves.
@@ -728,9 +743,18 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
     const distanceKm = isLongRun
       ? Number((14.0 + (offset % 5)).toFixed(1))
       : Number((7.5 + (offset % 4) * 1.4).toFixed(1));
-    const speedMs = isLongRun ? 3.35 : 3.65 + (offset % 3) * 0.14;
+    const speedMs = Number((isLongRun ? 3.35 + (offset % 2) * 0.08 : 3.55 + (offset % 4) * 0.14).toFixed(3));
+    const elevationGainM = Math.round(distanceKm * (5 + (offset % 4) * 3.5));
     const durationMin = Math.round((distanceKm * 1000) / speedMs / 60);
-    const avgHr = Math.round(145 + Math.max(0, wbgtC - 18) * 1.6 + (offset % 3) * 3);
+
+    // Pre-session acclimatization fraction (0..1) blunts heat-induced cardiac drift realistically
+    const preAcclimFrac = Math.max(0, Math.min(1, (0.45 * simPlasma + 0.55 * simThermo) / 100));
+    const effSpeedMs = (distanceKm * 1000 + elevationGainM * 8) / Math.max(60, durationMin * 60);
+    const coolBaselineHr = 129 + (effSpeedMs - 3.2) * 19.5 + Math.log(distanceKm / 8) * 5.2;
+    const heatExcessC = Math.max(0, wbgtC - 17.5);
+    const heatHrPenalty = heatExcessC * (1.58 - 0.86 * preAcclimFrac);
+    const dayNoise = Math.sin(offset * 2.71) * 2.2 + Math.cos(offset * 1.13) * 1.4;
+    const avgHr = Math.round(Math.max(118, Math.min(188, coolBaselineHr + heatHrPenalty + dayNoise)));
 
     const thermalDose = computeSessionThermalDose({
       wbgtC,
@@ -741,6 +765,18 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       avgHr,
     });
 
+    if (thermalDose >= 0.08) {
+      simCoolStreak = 0;
+      simPlasma = Math.min(100, simPlasma + (100 - simPlasma) * (1 - Math.exp(-0.34 * thermalDose)));
+      simThermo = Math.min(100, simThermo + (100 - simThermo) * (1 - Math.exp(-0.19 * thermalDose)));
+    } else {
+      simCoolStreak += 1;
+      if (simCoolStreak === 1) simPlasma *= 0.985;
+      else simPlasma = Math.max(0, simPlasma * 0.922 - 0.55);
+      if (simCoolStreak <= 2) simThermo *= 0.994;
+      else simThermo = Math.max(0, simThermo * 0.974 - 0.65);
+    }
+
     acts.push({
       id: `sample-${offset}`,
       name: sampleNames[offset % sampleNames.length],
@@ -748,6 +784,8 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       dateIso,
       distanceKm,
       durationMin,
+      avgSpeedMs: speedMs,
+      elevationGainM,
       airTempC,
       wbgtC,
       thermalDose,
