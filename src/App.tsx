@@ -838,25 +838,35 @@ export default function App() {
                 type="button"
                 onClick={handleOpenStrava}
                 disabled={stravaConnecting}
-                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2.5 md:px-5 md:py-3.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
+                className="group min-h-[44px] flex flex-col items-center justify-center gap-0.5 md:gap-1 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2 md:px-5 md:py-2.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
               >
-                {stravaConnected ? (
-                  <CheckCircle2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
-                ) : (
-                  <Link2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
-                )}
-                <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
-                  <span className="md:hidden">
-                    {stravaConnecting ? "Linking..." : "Strava"}
-                  </span>
-                  <span className="hidden md:inline">
-                    {stravaConnecting
-                      ? "Connecting Strava..."
-                      : stravaConnected
-                        ? "Strava Activities"
-                        : "Connect Strava"}
+                <span className="inline-flex items-center justify-center gap-1.5 md:gap-2.5 max-w-full">
+                  {stravaConnected ? (
+                    <CheckCircle2
+                      className="w-4 h-4 md:w-5 md:h-5 shrink-0 text-[#4ade80] fill-[#040301]"
+                      strokeWidth={2.35}
+                    />
+                  ) : (
+                    <Link2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
+                  )}
+                  <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                    <span className="md:hidden">
+                      {stravaConnecting ? "Linking..." : stravaConnected ? "Connected" : "Strava"}
+                    </span>
+                    <span className="hidden md:inline">
+                      {stravaConnecting
+                        ? "Connecting Strava..."
+                        : stravaConnected
+                          ? "Strava connected"
+                          : "Connect Strava"}
+                    </span>
                   </span>
                 </span>
+                {stravaConnected && !stravaConnecting && stravaAthlete && (
+                  <span className="font-mono-tech text-[10px] md:text-[11px] font-semibold leading-none opacity-85 truncate max-w-full">
+                    {stravaAthlete}
+                  </span>
+                )}
               </button>
 
               <button
