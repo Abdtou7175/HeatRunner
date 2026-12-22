@@ -21,6 +21,7 @@ RUN npm install --omit=dev --legacy-peer-deps && npm cache clean --force
 
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server.mjs ./server.mjs
+COPY --from=builder /app/src/server/demoRouteData.json ./src/server/demoRouteData.json
 
 EXPOSE 8080
 
