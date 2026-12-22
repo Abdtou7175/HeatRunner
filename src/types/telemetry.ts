@@ -215,6 +215,76 @@ export type AcclimatizationStatus =
   | "Heat Adapted"
   | "Decaying";
 
+export type FitnessStimulusBand = "easy" | "base" | "threshold" | "high";
+
+export type FitnessStatus =
+  | "Base Building"
+  | "Building"
+  | "Maintaining"
+  | "Peak Form"
+  | "Detraining";
+
+export interface FitnessActivityPoint {
+  id: string;
+  name: string;
+  sport: DisciplineMode;
+  dateIso: string;
+  distanceKm: number;
+  durationMin: number;
+  elevationGainM: number;
+  avgHr: number | null;
+  wbgtC: number;
+  fitnessLoad: number; // TRIMP-equivalent physiological training impulse
+  stimulusBand: FitnessStimulusBand;
+  loadSource: "hr" | "pace";
+}
+
+export interface FitnessDayPoint {
+  dateIso: string;
+  ctl: number; // 42-day Banister chronic training load (slow-building fitness)
+  atl: number; // 7-day acute training load (fast-response strain / plasma responsiveness)
+  tsb: number; // ctl - atl (training stress balance / freshness)
+  dailyLoad: number;
+  restStreakDays: number;
+  activities: FitnessActivityPoint[];
+}
+
+export interface FitnessReport {
+  model: {
+    ctlTauDays: number;
+    atlTauDays: number;
+    ctlHalfLifeDays: number;
+    atlHalfLifeDays: number;
+    hrLoadSharePct: number;
+    estHrMaxBpm: number;
+  };
+  current: {
+    ctl: number;
+    atl: number;
+    tsb: number;
+    delta7dCtl: number;
+    status: FitnessStatus;
+    restStreakDays: number;
+    lastActivityDateIso: string | null;
+  };
+  totals: {
+    runsCount: number;
+    totalDistanceKm: number;
+    totalHours: number;
+    avgLoadPerRun: number;
+    peakCtl: number;
+    peakCtlDateIso: string | null;
+    bands: {
+      easy: number;
+      base: number;
+      threshold: number;
+      high: number;
+    };
+  };
+  topFitnessSessions: FitnessActivityPoint[];
+  timeline: FitnessDayPoint[];
+}
+
 export interface HeatAcclimatizationReport {
   source: "strava" | "sample";
   athleteName: string | null;
@@ -252,6 +322,7 @@ export interface HeatAcclimatizationReport {
   };
   notableHeatSessions: AcclimatizationActivityPoint[];
   timeline: AcclimatizationDayPoint[];
+  fitness?: FitnessReport;
 }
 
 export interface AcclimatizationSyncProgress {
@@ -268,5 +339,3 @@ export interface AcclimatizationApiResponse {
   progress?: AcclimatizationSyncProgress;
   report?: HeatAcclimatizationReport;
 }
-
-

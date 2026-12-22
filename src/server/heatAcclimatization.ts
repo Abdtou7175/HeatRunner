@@ -8,6 +8,7 @@ import type {
   HeatAcclimatizationReport,
   HeatStressBand,
 } from "../types/telemetry.ts";
+import { computeFitnessReport, type FitnessInputActivity } from "./fitnessModel.ts";
 import { runSegmentPhysics } from "./physics.ts";
 import {
   fetchBatchedBucketWeather,
@@ -110,9 +111,17 @@ function computeAcclimatizationReport(opts: {
   windowDays: number;
   totalOutdoorSessions: number;
   weatherActivities: AcclimatizationActivityPoint[];
+  fitnessActivities: FitnessInputActivity[];
 }): HeatAcclimatizationReport {
-  const { source, athleteName, endDateIso, windowDays, totalOutdoorSessions, weatherActivities } =
-    opts;
+  const {
+    source,
+    athleteName,
+    endDateIso,
+    windowDays,
+    totalOutdoorSessions,
+    weatherActivities,
+    fitnessActivities,
+  } = opts;
 
   const startDateIso = addDaysIso(endDateIso, -(windowDays - 1));
   const warmupStartIso = addDaysIso(startDateIso, -WARMUP_DAYS);
@@ -286,6 +295,12 @@ function computeAcclimatizationReport(opts: {
     },
     notableHeatSessions,
     timeline: visibleTimeline,
+    fitness: computeFitnessReport({
+      activities: fitnessActivities,
+      endDateIso,
+      windowDays,
+      warmupDays: WARMUP_DAYS,
+    }),
   };
 }
 
@@ -468,6 +483,7 @@ async function runAcclimatizationJob(
 
     job.progress.phase = "computing_physics";
     const weatherActivities: AcclimatizationActivityPoint[] = [];
+    const fitnessActivities: FitnessInputActivity[] = [];
 
     for (const sport of ["running", "cycling"] as const) {
       const group = bySport[sport];
@@ -555,6 +571,19 @@ async function runAcclimatizationJob(
           band: classifyHeatBand(wbgtC),
           avgHr: act.avgHr,
         });
+
+        fitnessActivities.push({
+          id: act.id,
+          name: act.name,
+          sport,
+          dateIso,
+          distanceKm: act.distanceKm,
+          durationMin,
+          elevationGainM: act.elevationGainM,
+          avgSpeedMs: act.avgSpeedMs,
+          avgHr: act.avgHr,
+          wbgtC,
+        });
       }
     }
 
@@ -565,6 +594,7 @@ async function runAcclimatizationJob(
       windowDays: WINDOW_DAYS,
       totalOutdoorSessions: visibleOutdoorCount,
       weatherActivities,
+      fitnessActivities,
     });
 
     job.report = report;
@@ -739,6 +769,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
   ];
 
   const acts: AcclimatizationActivityPoint[] = [];
+  const fitnessActs: FitnessInputActivity[] = [];
 
   for (let offset = 0; offset < totalDays; offset++) {
     const dateIso = addDaysIso(warmupStartIso, offset);
@@ -780,12 +811,29 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
     const airTempC = Number(Math.max(7.5, Math.min(37.5, wbgtC + 2.8 + Math.max(0, seasonCos) * 2.2)).toFixed(1));
 
     const isLongRun = dayOfWeek === 6;
+    const isTempoDay = dayOfWeek === 2 && offset % 14 === 2;
     const distanceKm = isLongRun
-      ? Number((14.0 + (offset % 5)).toFixed(1))
-      : Number((7.5 + (offset % 4) * 1.4).toFixed(1));
-    const speedMs = isLongRun ? 3.35 + (offset % 2) * 0.08 : 3.55 + (offset % 4) * 0.14;
+      ? Number((14.0 + (offset % 5) * 1.4).toFixed(1))
+      : isTempoDay
+        ? Number((11.5 + (offset % 3)).toFixed(1))
+        : Number((7.2 + (offset % 4) * 1.3).toFixed(1));
+    const speedMs = isLongRun
+      ? 3.32 + (offset % 2) * 0.1
+      : isTempoDay
+        ? 3.92 + (offset % 3) * 0.1
+        : 3.45 + (offset % 3) * 0.12;
     const durationMin = Math.round((distanceKm * 1000) / speedMs / 60);
-    const avgHr = isLongRun ? 148 + (offset % 4) : 142 + (offset % 5);
+    const avgHr = isLongRun
+      ? 150 + (offset % 5)
+      : isTempoDay
+        ? 166 + (offset % 6)
+        : 140 + (offset % 5);
+    const elevationGainM = isLongRun ? 140 + (offset % 6) * 25 : isTempoDay ? 65 : 40 + (offset % 4) * 15;
+
+    // Realistic training-block dip during the mid-summer travel gap to illustrate detraining
+    if (daysFromEnd >= 115 && daysFromEnd <= 125 && !isLongRun) {
+      continue;
+    }
 
     const thermalDose = computeSessionThermalDose({
       wbgtC,
@@ -809,6 +857,19 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       band: classifyHeatBand(wbgtC),
       avgHr,
     });
+
+    fitnessActs.push({
+      id: `sample-${offset}`,
+      name: sampleNames[offset % sampleNames.length],
+      sport: "running",
+      dateIso,
+      distanceKm,
+      durationMin,
+      elevationGainM,
+      avgSpeedMs: speedMs,
+      avgHr,
+      wbgtC,
+    });
   }
 
   const visibleCount = acts.filter(
@@ -822,5 +883,6 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
     windowDays: WINDOW_DAYS,
     totalOutdoorSessions: visibleCount,
     weatherActivities: acts,
+    fitnessActivities: fitnessActs,
   });
 }
