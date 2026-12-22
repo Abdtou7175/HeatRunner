@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { LogOut, RefreshCw, Search, X } from "lucide-react";
+import { CheckCircle2, LogOut, RefreshCw, Search, X } from "lucide-react";
 import { useIsMobile } from "../hooks/useIsMobile";
 import type {
   BenchmarkReport,
@@ -42,6 +42,8 @@ export type ModalState =
 
 interface TelemetryModalProps {
   modal: ModalState;
+  stravaAvatarUrl?: string | null;
+  onStravaAvatarError?: () => void;
   onClose: () => void;
   onConnectStrava: () => void;
   onRefreshStrava: () => void;
@@ -78,6 +80,8 @@ function formatDuration(sec: number): string {
 
 export const TelemetryModal: React.FC<TelemetryModalProps> = ({
   modal,
+  stravaAvatarUrl,
+  onStravaAvatarError,
   onClose,
   onConnectStrava,
   onRefreshStrava,
@@ -179,15 +183,26 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
       >
         {/* Pinned compact top bar */}
         <div className="shrink-0 bg-[var(--black-carbon)] text-[var(--white)] border-b-2 border-[var(--black-ink)] px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="font-mono-tech text-sm font-bold leading-tight truncate">
-              Strava Activities
-            </div>
-            {modal.connected && !searchFocused && (
-              <div className="font-mono-tech text-[10px] text-[var(--grey-paper)]/70 truncate mt-0.5">
-                {modal.athleteName || "Strava Athlete"}
-              </div>
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {modal.connected && !searchFocused && stravaAvatarUrl && (
+              <img
+                src={stravaAvatarUrl}
+                alt={modal.athleteName ? `${modal.athleteName} Strava avatar` : "Strava avatar"}
+                referrerPolicy="no-referrer"
+                onError={onStravaAvatarError}
+                className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--orange-safety)] bg-[var(--white)]"
+              />
             )}
+            <div className="min-w-0 flex-1">
+              <div className="font-mono-tech text-sm font-bold leading-tight truncate">
+                Strava Activities
+              </div>
+              {modal.connected && !searchFocused && (
+                <div className="font-mono-tech text-[10px] text-[var(--grey-paper)]/70 truncate mt-0.5">
+                  {modal.athleteName || "Strava Athlete"}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
@@ -690,10 +705,30 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
           <div className="space-y-3 text-xs">
             {modal.connected ? (
               <div className="space-y-3">
-                <div className="bg-[var(--white)] border border-[var(--black-ink)] px-3 py-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono-tech font-bold text-[var(--black-ink)]">
-                    Signed in as {modal.athleteName || "Strava Athlete"}
-                  </span>
+                <div className="bg-[var(--white)] border border-[var(--black-ink)] px-3 py-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {stravaAvatarUrl ? (
+                      <img
+                        src={stravaAvatarUrl}
+                        alt={modal.athleteName ? `${modal.athleteName} Strava avatar` : "Strava avatar"}
+                        referrerPolicy="no-referrer"
+                        onError={onStravaAvatarError}
+                        className="w-9 h-9 rounded-full object-cover shrink-0 border-2 border-[var(--black-ink)] bg-[var(--grey-paper)]"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full shrink-0 border-2 border-[var(--black-ink)] bg-[var(--black-ink)] flex items-center justify-center">
+                        <CheckCircle2 className="w-5 h-5 text-[#4ade80]" strokeWidth={2.35} />
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="font-mono-tech text-[10px] uppercase tracking-wider text-[var(--grey-dark)] leading-tight">
+                        Connected to Strava
+                      </div>
+                      <div className="font-mono-tech text-xs font-bold text-[var(--black-ink)] truncate leading-tight mt-0.5">
+                        {modal.athleteName || "Strava Athlete"}
+                      </div>
+                    </div>
+                  </div>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"

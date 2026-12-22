@@ -1181,6 +1181,8 @@ export default function App() {
 
       <TelemetryModal
         modal={modal}
+        stravaAvatarUrl={stravaAvatarUrl && !stravaAvatarFailed ? stravaAvatarUrl : null}
+        onStravaAvatarError={() => setStravaAvatarFailed(true)}
         onClose={() => setModal({ type: "closed" })}
         onConnectStrava={startStravaOAuthPopup}
         onRefreshStrava={() => openStravaActivities(true)}
