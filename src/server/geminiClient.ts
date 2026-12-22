@@ -33,6 +33,11 @@ export interface EffortSummaryPayload {
   deadzonePct: number;
   headwindCoolingPct?: number;
   historyContext?: AthleteHistoryContext | null;
+  acclimatizationContext?: {
+    acclimPct: number;
+    status: string;
+    isHistoricalDate: boolean;
+  } | null;
 }
 
 export interface EffortOverviewResult {
@@ -68,7 +73,8 @@ Strict style and wording constraints:
 - Write all numbers as digits with compact units (e.g., "10 km", "33.7°C", "4:51/km", "38%", "169 bpm").
 - Never use technical jargon or acronyms like WBGT, VPD, v_app, S_net, Minetti, or "cardiac drift".
 - Plain text only inside the JSON strings: no markdown, no asterisks, no bullets, no quotes, no emojis, no ALL-CAPS words.
-- Never invent facts or reference training history unless preceding-session baseline data is explicitly given in the prompt.`;
+- Never invent facts or reference training history unless preceding-session baseline data is explicitly given in the prompt.
+- Heat acclimatization: Only mention heat acclimatization if explicitly provided in the prompt AND it meaningfully explains how the athlete handled the heat on this session (for example, low adaptation increasing heat strain, or high adaptation helping absorb the thermal load). If it is not provided or adds no clear insight, skip it completely.`;
 
 const overviewCache = new Map<string, { headline: string; body: string }>();
 const MAX_CACHE_ENTRIES = 160;
@@ -284,7 +290,20 @@ function buildPrompt(p: EffortSummaryPayload): string {
     }
   }
 
-  return `Generate a Strava-style Overview JSON ("headline" + single tight 60 to 85 word "body" paragraph) for this ${activity}. Anchor the body in concrete numbers, percentages, and comparisons (raw pace vs. cool-day 12°C equivalent, dead-zone/headwind percentages, heart-rate stats, and preceding baseline if provided). Never use em dashes (use commas instead), never say "grit", "gritty", or "fartlek", and keep it completely timeless:\n${lines.join("\n")}`;
+  // Only surface heat acclimatization to the model when conditions are actually warm/hot
+  const isHeatRelevant =
+    p.meanPerceivedTempC >= 18.0 ||
+    p.peakPerceivedTempC >= 20.5 ||
+    p.airTempC >= 22.0 ||
+    (p.heatPenaltyPct != null && p.heatPenaltyPct >= 1.5);
+  if (p.acclimatizationContext && isHeatRelevant) {
+    const { acclimPct, status } = p.acclimatizationContext;
+    lines.push(
+      `Heat acclimatization entering this session: ${acclimPct}% (${status}), weave in briefly only if relevant to the heat impact`
+    );
+  }
+
+  return `Generate a Strava-style Overview JSON ("headline" + single tight 60 to 85 word "body" paragraph) for this ${activity}. Anchor the body in concrete numbers, percentages, and comparisons (raw pace vs. cool-day 12°C equivalent, dead-zone/headwind percentages, heart-rate stats, preceding baseline if provided, and heat acclimatization only if provided and relevant). Never use em dashes (use commas instead), never say "grit", "gritty", or "fartlek", and keep it completely timeless:\n${lines.join("\n")}`;
 }
 
 export async function generateEffortSummary(

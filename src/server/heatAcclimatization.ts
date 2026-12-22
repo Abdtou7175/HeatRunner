@@ -665,6 +665,59 @@ export function getOrStartStravaHeatAcclimatization(opts: {
   };
 }
 
+export interface AcclimatizationSummaryContext {
+  acclimPct: number;
+  status: AcclimatizationStatus;
+  isHistoricalDate: boolean;
+}
+
+/**
+ * Returns the athlete's cached Strava heat acclimatization state entering the given
+ * activity date (YYYY-MM-DD), or null if no ready Strava report exists or the date
+ * falls outside the 2-year window. Zero extra API calls.
+ */
+export function getAcclimatizationContextForSession(
+  sessionId: string | undefined,
+  activityDateIso: string | null
+): AcclimatizationSummaryContext | null {
+  if (!sessionId) return null;
+  const job = sessionJobs.get(sessionId);
+  if (!job || job.status !== "ready" || !job.report || job.report.source !== "strava") {
+    return null;
+  }
+
+  const { timeline, current, endDateIso } = job.report;
+  if (timeline.length === 0) return null;
+
+  // No date or today/future planned route: use current acclimatization
+  if (!activityDateIso || activityDateIso >= endDateIso) {
+    return {
+      acclimPct: current.acclimPct,
+      status: current.status,
+      isHistoricalDate: false,
+    };
+  }
+
+  // Older than the 2-year timeline: do not extrapolate stale state
+  if (activityDateIso < timeline[0].dateIso) {
+    return null;
+  }
+
+  const idx = timeline.findIndex((d) => d.dateIso === activityDateIso);
+  if (idx === -1) return null;
+
+  // Use the prior day's state when available so the session's own dose isn't counted
+  const refDay = idx > 0 ? timeline[idx - 1] : timeline[idx];
+  const prevIdx = Math.max(0, (idx > 0 ? idx - 1 : idx) - 7);
+  const delta7dPct = refDay.acclimPct - timeline[prevIdx].acclimPct;
+
+  return {
+    acclimPct: refDay.acclimPct,
+    status: classifyStatus(refDay.acclimPct, delta7dPct, refDay.coolStreakDays),
+    isHistoricalDate: true,
+  };
+}
+
 /**
  * Deterministic 2-year seasonal demo preview shown before Strava is connected so users
  * can inspect multi-season heat build, plasma volume kinetics, and cool-weather decay.

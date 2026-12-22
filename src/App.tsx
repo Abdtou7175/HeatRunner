@@ -1034,23 +1034,6 @@ export default function App() {
           }}
         />
 
-          {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
-          <TrueEffortPaceSection
-            simData={simData}
-            targetSpeedMs={targetSpeedMs}
-            mode={mode}
-          />
-
-          {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
-          <BetterStartTimes
-            rows={simData?.matrix.rows ?? []}
-            hourlyWeather={enrichData?.hourly_weather ?? []}
-            tzLabel={tzInfo.shortName}
-            startHour={startHour}
-            targetSpeedMs={targetSpeedMs}
-            onSelectHour={handlePreviewStartHour}
-          />
-
         </div>
 
         <div className={tabClass("acclim")}>
@@ -1064,7 +1047,7 @@ export default function App() {
         </div>
 
         <div className={tabClass("insights")}>
-          {/* DEDICATED PACE, HEART RATE & CADENCE TELEMETRY SECTION */}
+          {/* DEDICATED EFFORT INSIGHTS, TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}
           <ActivityTelemetrySection
             segments={segments}
             simData={simData}
@@ -1072,7 +1055,25 @@ export default function App() {
             activityName={routeName}
             stravaActivityId={activeStravaActivity?.id ?? null}
             activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
-          />
+            activityDateIso={dateIso}
+          >
+            {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
+            <TrueEffortPaceSection
+              simData={simData}
+              targetSpeedMs={targetSpeedMs}
+              mode={mode}
+            />
+
+            {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
+            <BetterStartTimes
+              rows={simData?.matrix.rows ?? []}
+              hourlyWeather={enrichData?.hourly_weather ?? []}
+              tzLabel={tzInfo.shortName}
+              startHour={startHour}
+              targetSpeedMs={targetSpeedMs}
+              onSelectHour={handlePreviewStartHour}
+            />
+          </ActivityTelemetrySection>
         </div>
 
         <div className={tabClass("share")}>

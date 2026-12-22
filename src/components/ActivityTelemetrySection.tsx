@@ -12,6 +12,8 @@ interface ActivityTelemetrySectionProps {
   activityName?: string | null;
   stravaActivityId?: string | null;
   activityStartEpochSec?: number | null;
+  activityDateIso?: string | null;
+  children?: React.ReactNode;
 }
 
 type ChannelKey = "pace" | "hr" | "cadence" | "wbgt" | "wind";
@@ -33,6 +35,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   activityName = null,
   stravaActivityId = null,
   activityStartEpochSec = null,
+  activityDateIso = null,
+  children,
 }) => {
   const [activeChannels, setActiveChannels] = useState<Record<ChannelKey, boolean>>({
     pace: false,
@@ -192,8 +196,9 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       meanSpeedMs: Number(analysis.meanSpeedMs.toFixed(3)),
       stravaActivityId,
       activityStartEpochSec,
+      activityDateIso,
     };
-  }, [simData, analysis, mode, activityName, stravaActivityId, activityStartEpochSec]);
+  }, [simData, analysis, mode, activityName, stravaActivityId, activityStartEpochSec, activityDateIso]);
 
   const payloadKey = useMemo(
     () => (summaryPayload ? JSON.stringify(summaryPayload) : null),
@@ -266,7 +271,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   }, [payloadKey, fetchOverview]);
 
   if (!simData || !analysis) {
-    return null;
+    return children ? <>{children}</> : null;
   }
 
   const segs = simData.segments;
@@ -534,24 +539,9 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             </div>
           ) : null}
         </div>
-
-        <div className="flex flex-col divide-y divide-dashed divide-[var(--grey-paper)]">
-          {analysis.insights.map((item) => (
-            <div
-              key={item.label}
-              className="py-3 sm:py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-6 text-[12.5px] sm:text-[13px]"
-            >
-              <p className="text-[#1d1d1b] leading-relaxed">
-                <span className="font-bold text-[var(--black-ink)]">{item.label}:</span>{" "}
-                {item.summary}
-              </p>
-              <span className="text-xs sm:text-[13px] font-bold text-[var(--orange-safety)] whitespace-nowrap shrink-0 tabular-nums">
-                {item.figure}
-              </span>
-            </div>
-          ))}
-        </div>
       </div>
+
+      {children}
 
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
       <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] px-4 py-4 sm:p-5 flex flex-col gap-3">

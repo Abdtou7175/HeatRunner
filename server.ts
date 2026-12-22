@@ -29,6 +29,7 @@ import {
 import {
   buildSampleHeatAcclimatization,
   clearSessionAcclimatization,
+  getAcclimatizationContextForSession,
   getOrStartStravaHeatAcclimatization,
 } from "./src/server/heatAcclimatization.ts";
 import {
@@ -600,29 +601,39 @@ async function startServer() {
       const activityStartEpochSec = optNum(b.activityStartEpochSec, 946684800, 2524608000);
       const meanSpeedMs = num(b.meanSpeedMs, mode === "cycling" ? 8.0 : 3.3, 0.7, 20.0);
 
+      const activityDateIso =
+        typeof b.activityDateIso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(b.activityDateIso)
+          ? b.activityDateIso
+          : null;
+
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
       let historyContext = null;
-      if (stravaActivityId) {
-        const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-        const session = await getValidStravaSession(sid);
-        if (sid && session) {
-          try {
-            historyContext = await buildStravaHistoryContext({
-              sessionId: sid,
-              accessToken: session.accessToken,
-              mode,
-              currentActivityId: stravaActivityId,
-              currentStartEpochSec: activityStartEpochSec,
-              currentSpeedMs: meanSpeedMs,
-              currentHrMean: payload.hrMean,
-              currentPerceivedTempC: payload.meanPerceivedTempC,
-            });
-          } catch {
-            historyContext = null;
+      let acclimatizationContext = null;
+      if (sid) {
+        acclimatizationContext = getAcclimatizationContextForSession(sid, activityDateIso);
+        if (stravaActivityId) {
+          const session = await getValidStravaSession(sid);
+          if (session) {
+            try {
+              historyContext = await buildStravaHistoryContext({
+                sessionId: sid,
+                accessToken: session.accessToken,
+                mode,
+                currentActivityId: stravaActivityId,
+                currentStartEpochSec: activityStartEpochSec,
+                currentSpeedMs: meanSpeedMs,
+                currentHrMean: payload.hrMean,
+                currentPerceivedTempC: payload.meanPerceivedTempC,
+              });
+            } catch {
+              historyContext = null;
+            }
           }
         }
       }
 
       payload.historyContext = historyContext;
+      payload.acclimatizationContext = acclimatizationContext;
       const forceRefresh = Boolean(b.forceRefresh);
       const result = await generateEffortSummary(payload, forceRefresh);
       res.json(result);
