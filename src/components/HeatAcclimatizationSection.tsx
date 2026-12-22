@@ -147,14 +147,11 @@ function fitnessStatusToneClass(status: FitnessStatus): string {
 }
 
 function computeNiceAxisMax(rawMax: number): number {
-  const target = Math.max(40, rawMax * 1.12);
-  if (target <= 60) return 60;
-  if (target <= 80) return 80;
-  if (target <= 100) return 100;
-  if (target <= 120) return 120;
-  if (target <= 160) return 160;
-  if (target <= 200) return 200;
-  return Math.ceil(target / 40) * 40;
+  const safeMax = Math.max(4, rawMax);
+  const targetStep = (safeMax * 1.14) / 4;
+  const niceSteps = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 100];
+  const step = niceSteps.find((s) => s >= targetStep) ?? Math.ceil(targetStep / 25) * 25;
+  return step * 4;
 }
 
 export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProps> = ({
@@ -653,6 +650,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       idx: number;
     }> = [];
 
+    const maxDailyLoad = Math.max(
+      80,
+      visibleFitnessDays.reduce((m, d) => (d.dailyLoad > m ? d.dailyLoad : m), 0)
+    );
+
     for (let i = 0; i < n; i++) {
       const d = visibleFitnessDays[i];
       const x = xOf(i);
@@ -662,7 +664,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       atlPts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${yA.toFixed(1)}`);
 
       if (d.dailyLoad > 0) {
-        const barH = Math.max(6, Math.min(plotH * 0.42, (d.dailyLoad / 180) * (plotH * 0.42)));
+        const barH = Math.max(5, Math.min(plotH * 0.42, (d.dailyLoad / maxDailyLoad) * (plotH * 0.42)));
         const band: FitnessStimulusBand =
           d.dailyLoad >= 110
             ? "high"
@@ -1825,14 +1827,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         );
                       })()
                     ) : activeFitnessDay.restStreakDays > 0 ? (
-                      <span>
-                        Rest day {activeFitnessDay.restStreakDays}
-                        {activeFitnessDay.restStreakDays <= 3
-                          ? " (adaptation & glycogen rebound)"
-                          : activeFitnessDay.restStreakDays <= 9
-                            ? " (plasma volume begins dipping)"
-                            : " (oxidative enzymes & VO2max fading)"}
-                      </span>
+                      <span>Rest day {activeFitnessDay.restStreakDays}</span>
                     ) : (
                       <span>Recovery day</span>
                     )}
@@ -1868,6 +1863,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     const bandBotVal = Math.max(0, fitnessWindowStats.peakCtl * 0.85);
                     const yTop = PAD_T + plotH - (bandTopVal / yMax) * plotH;
                     const yBot = PAD_T + plotH - (bandBotVal / yMax) * plotH;
+                    const labelY = yTop - PAD_T >= 16 ? yTop - 5 : PAD_T + 11;
                     return (
                       <>
                         <rect
@@ -1880,7 +1876,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         />
                         <text
                           x={W - PAD_R - 4}
-                          y={Math.max(PAD_T + 11, yTop + 12)}
+                          y={labelY}
                           textAnchor="end"
                           fontSize={isMobile ? "9.5" : "10"}
                           fill="#6a6c6f"
@@ -2153,69 +2149,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     No runs or rides recorded in this window.
                   </p>
                 )}
-              </div>
-            </div>
-
-            {/* Research Summary Strip: Fast vs Slow Gains, Detraining Timeline & Modifiers */}
-            <div className="border border-[var(--black-ink)] bg-[var(--white)] p-3.5 sm:p-5">
-              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[var(--black-ink)]/25 pb-2 mb-3">
-                <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
-                  Endurance fitness science
-                </h3>
-                <span className="text-[10px] sm:text-[11px] text-[var(--grey-mid)]">
-                  Banister (1975) · Mujika &amp; Padilla (2000) · Seiler (2010)
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 sm:gap-4 text-[11px] sm:text-xs leading-relaxed text-[var(--grey-dark)]">
-                <div className="border border-[var(--black-ink)]/20 bg-[var(--grey-paper)]/35 p-3 space-y-1.5">
-                  <div className="font-bold text-[var(--black-ink)]">
-                    How fast fitness builds
-                  </div>
-                  <p>
-                    <strong className="text-[var(--black-ink)]">Fast (2–6 wks):</strong> Hard VO2max
-                    intervals and sharp threshold efforts lift cardiac output and stroke volume
-                    quickly, then plateau and carry higher fatigue cost.
-                  </p>
-                  <p>
-                    <strong className="text-[var(--black-ink)]">Slow (months–years):</strong> Easy
-                    aerobic volume builds mitochondria, capillary beds, fat oxidation, and tendon
-                    durability. Best gains usually pair 75–80% easy running with 10–20% hard work.
-                  </p>
-                </div>
-
-                <div className="border border-[var(--black-ink)]/20 bg-[var(--grey-paper)]/35 p-3 space-y-1.5">
-                  <div className="font-bold text-[var(--black-ink)]">
-                    How fast fitness drops
-                  </div>
-                  <p>
-                    <strong className="text-[var(--black-ink)]">Days 1–7:</strong> Plasma volume
-                    shrinks 5–12% inside 4 weeks, raising easy-run heart rate before true aerobic
-                    fitness vanishes.
-                  </p>
-                  <p>
-                    <strong className="text-[var(--black-ink)]">Weeks 2–4+:</strong> Oxidative
-                    enzymes dip around days 10–14 and VO2max falls ~5–10% over 2–4 weeks off, then
-                    levels off above untrained baseline.
-                  </p>
-                </div>
-
-                <div className="border border-[var(--black-ink)]/20 bg-[var(--grey-paper)]/35 p-3 space-y-1.5">
-                  <div className="font-bold text-[var(--black-ink)]">
-                    Factors that shift the rate
-                  </div>
-                  <p>
-                    <strong className="text-[var(--black-ink)]">Training age &amp; consistency:</strong>{" "}
-                    Newer runners gain far faster than seasoned athletes; steady months beat erratic
-                    hard blocks.
-                  </p>
-                  <p>
-                    <strong className="text-[var(--black-ink)]">Recovery, heat &amp; age:</strong>{" "}
-                    Adaptation locks in during sleep. Heat and altitude add plasma/EPO stress, while
-                    VO2max eases ~5–10% per decade after 30 (slowed roughly in half by consistent
-                    intensity).
-                  </p>
-                </div>
               </div>
             </div>
           </div>
