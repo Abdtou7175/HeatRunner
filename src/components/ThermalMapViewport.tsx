@@ -637,31 +637,34 @@ function drawRouteAnnotations(
   drawDot(pStart, "#ffffff", "#040301");
   drawDot(pEnd, "#040301", "#ffffff");
 
+  const showCalloutBoxes = typeof window === "undefined" || window.innerWidth >= 768;
   const startFinishClose = Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y) < 58;
-  drawCanvasTag(
-    ctx,
-    pStart.x,
-    pStart.y - (startFinishClose ? 20 : 14),
-    "Start",
-    "#d7d8d8",
-    "rgba(4,3,1,0.92)",
-    "#ffffff",
-    width,
-    height
-  );
-
-  if (!startFinishClose || analysis.isOutAndBack) {
+  if (showCalloutBoxes) {
     drawCanvasTag(
       ctx,
-      pEnd.x,
-      pEnd.y + (startFinishClose ? 20 : 14),
-      "Finish",
-      "#f8521e",
+      pStart.x,
+      pStart.y - (startFinishClose ? 20 : 14),
+      "Start",
+      "#d7d8d8",
       "rgba(4,3,1,0.92)",
-      "#e4daad",
+      "#ffffff",
       width,
       height
     );
+
+    if (!startFinishClose || analysis.isOutAndBack) {
+      drawCanvasTag(
+        ctx,
+        pEnd.x,
+        pEnd.y + (startFinishClose ? 20 : 14),
+        "Finish",
+        "#f8521e",
+        "rgba(4,3,1,0.92)",
+        "#e4daad",
+        width,
+        height
+      );
+    }
   }
 
   // Turnaround + Outbound / Return midpoint directional wind callouts
@@ -670,59 +673,63 @@ function drawRouteAnnotations(
     const pTurn = projected[tIdx];
     if (pTurn) {
       drawDot(pTurn, "#f8521e", "#ffffff");
-      drawCanvasTag(
-        ctx,
-        pTurn.x,
-        pTurn.y - 16,
-        `180° Turn · ${analysis.turnaroundKm ?? "?"} km`,
-        "#f8521e",
-        "rgba(4,3,1,0.95)",
-        "#f8521e",
-        width,
-        height
-      );
+      if (showCalloutBoxes) {
+        drawCanvasTag(
+          ctx,
+          pTurn.x,
+          pTurn.y - 16,
+          `180° Turn · ${analysis.turnaroundKm ?? "?"} km`,
+          "#f8521e",
+          "rgba(4,3,1,0.95)",
+          "#f8521e",
+          width,
+          height
+        );
+      }
     }
 
-    const outMidIdx = Math.max(1, Math.min(tIdx - 1, Math.floor(tIdx * 0.45)));
-    const retMidIdx = Math.max(
-      tIdx + 1,
-      Math.min(segs.length - 2, tIdx + Math.floor((segs.length - 1 - tIdx) * 0.55))
-    );
-
-    const drawLegCallout = (idx: number, prefix: string, windLabel: string) => {
-      const a = projected[Math.max(0, idx - 1)];
-      const b = projected[Math.min(projected.length - 1, idx + 1)];
-      const p = projected[idx];
-      const dx = b.x - a.x;
-      const dy = b.y - a.y;
-      const len = Math.hypot(dx, dy) || 1;
-      // Screen-space right-hand perpendicular shifts outward away from opposing lane
-      const nx = -dy / len;
-      const ny = dx / len;
-      const lx = p.x + nx * 24;
-      const ly = p.y + ny * 24;
-      const isHotWind = windLabel === "TAILWIND";
-      const accent = isHotWind ? "#f8521e" : windLabel === "HEADWIND" ? "#22d3ee" : "#e4daad";
-      const displayWind =
-        windLabel === "TAILWIND" ? "Tailwind" : windLabel === "HEADWIND" ? "Headwind" : "Crosswind";
-      drawCanvasTag(
-        ctx,
-        lx,
-        ly,
-        `${prefix} · ${displayWind}`,
-        accent,
-        "rgba(4,3,1,0.9)",
-        accent,
-        width,
-        height
+    if (showCalloutBoxes) {
+      const outMidIdx = Math.max(1, Math.min(tIdx - 1, Math.floor(tIdx * 0.45)));
+      const retMidIdx = Math.max(
+        tIdx + 1,
+        Math.min(segs.length - 2, tIdx + Math.floor((segs.length - 1 - tIdx) * 0.55))
       );
-    };
 
-    if (analysis.outboundStats) {
-      drawLegCallout(outMidIdx, "▶ Going", analysis.outboundStats.dominantWind);
-    }
-    if (analysis.returnStats) {
-      drawLegCallout(retMidIdx, "▶ Back", analysis.returnStats.dominantWind);
+      const drawLegCallout = (idx: number, prefix: string, windLabel: string) => {
+        const a = projected[Math.max(0, idx - 1)];
+        const b = projected[Math.min(projected.length - 1, idx + 1)];
+        const p = projected[idx];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const len = Math.hypot(dx, dy) || 1;
+        // Screen-space right-hand perpendicular shifts outward away from opposing lane
+        const nx = -dy / len;
+        const ny = dx / len;
+        const lx = p.x + nx * 24;
+        const ly = p.y + ny * 24;
+        const isHotWind = windLabel === "TAILWIND";
+        const accent = isHotWind ? "#f8521e" : windLabel === "HEADWIND" ? "#22d3ee" : "#e4daad";
+        const displayWind =
+          windLabel === "TAILWIND" ? "Tailwind" : windLabel === "HEADWIND" ? "Headwind" : "Crosswind";
+        drawCanvasTag(
+          ctx,
+          lx,
+          ly,
+          `${prefix} · ${displayWind}`,
+          accent,
+          "rgba(4,3,1,0.9)",
+          accent,
+          width,
+          height
+        );
+      };
+
+      if (analysis.outboundStats) {
+        drawLegCallout(outMidIdx, "▶ Going", analysis.outboundStats.dominantWind);
+      }
+      if (analysis.returnStats) {
+        drawLegCallout(retMidIdx, "▶ Back", analysis.returnStats.dominantWind);
+      }
     }
   }
 

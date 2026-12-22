@@ -19,6 +19,8 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: clip;
+  overscroll-behavior-y: none;
 }
 
 body {
@@ -27,7 +29,15 @@ body {
   font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.35;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-y: none;
+}
+
+@media (max-width: 767px) {
+  html,
+  body {
+    background-color: var(--white);
+  }
 }
 
 .no-scrollbar {

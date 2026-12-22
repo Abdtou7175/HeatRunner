@@ -77,6 +77,8 @@ export default function App() {
   const [stravaConnected, setStravaConnected] = useState(false);
   const [stravaConnecting, setStravaConnecting] = useState(false);
   const [stravaAthlete, setStravaAthlete] = useState<string | null>(null);
+  const [stravaAvatarUrl, setStravaAvatarUrl] = useState<string | null>(null);
+  const [stravaAvatarFailed, setStravaAvatarFailed] = useState(false);
   const [activeStravaActivity, setActiveStravaActivity] = useState<{
     id: string;
     startEpochSec: number | null;
@@ -581,23 +583,34 @@ export default function App() {
     }
   }, [stravaAthlete]);
 
+  // Refresh Strava session metadata (name + avatar URL) from server status endpoint
+  const syncStravaStatus = useCallback(async () => {
+    try {
+      const r = await fetch("/api/auth/strava/status", { credentials: "include" });
+      if (!r.ok) return null;
+      const status = (await r.json()) as {
+        connected?: boolean;
+        athleteName?: string | null;
+        athleteAvatarUrl?: string | null;
+      } | null;
+      if (status?.connected) {
+        setStravaConnected(true);
+        setStravaAthlete(status.athleteName ?? "Strava Athlete");
+        setStravaAvatarUrl(status.athleteAvatarUrl ?? null);
+        setStravaAvatarFailed(false);
+      }
+      return status;
+    } catch {
+      return null;
+    }
+  }, []);
+
   // Check existing HttpOnly Strava session on mount
   useEffect(() => {
-    fetch("/api/auth/strava/status", { credentials: "include" })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((status: { connected?: boolean; athleteName?: string | null } | null) => {
-        if (status?.connected) {
-          setStravaConnected(true);
-          setStravaAthlete(status.athleteName ?? "Strava Athlete");
-        }
-      })
-      .catch(() => {
-        // Ignore initial status check errors
-      })
-      .finally(() => {
-        setStravaStatusChecked(true);
-      });
-  }, []);
+    syncStravaStatus().finally(() => {
+      setStravaStatusChecked(true);
+    });
+  }, [syncStravaStatus]);
 
   // Listen for exact same-origin Strava OAuth popup completion
   useEffect(() => {
@@ -610,6 +623,7 @@ export default function App() {
         stravaPopupRef.current = null;
         setStravaConnecting(false);
         setStravaConnected(true);
+        void syncStravaStatus();
         openStravaActivities();
       } else if (event.data?.type === "OAUTH_AUTH_ERROR") {
         stopStravaPoll();
@@ -627,7 +641,7 @@ export default function App() {
       window.removeEventListener("message", handleMessage);
       stopStravaPoll();
     };
-  }, [openStravaActivities, stopStravaPoll]);
+  }, [openStravaActivities, stopStravaPoll, syncStravaStatus]);
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
@@ -690,21 +704,9 @@ export default function App() {
         stravaPopupRef.current = null;
         setStravaConnecting(false);
         // Re-check status in case a COOP header severed window.opener
-        try {
-          const statusRes = await fetch("/api/auth/strava/status", { credentials: "include" });
-          if (statusRes.ok) {
-            const status = (await statusRes.json()) as {
-              connected?: boolean;
-              athleteName?: string | null;
-            };
-            if (status.connected) {
-              setStravaConnected(true);
-              setStravaAthlete(status.athleteName ?? "Strava Athlete");
-              openStravaActivities();
-            }
-          }
-        } catch {
-          // Ignore transient status check errors on manual close
+        const status = await syncStravaStatus();
+        if (status?.connected) {
+          openStravaActivities();
         }
       }, 500);
     } catch (err) {
@@ -715,7 +717,7 @@ export default function App() {
         message: err instanceof Error ? err.message : "Unable to start Strava sign-in.",
       });
     }
-  }, [openStravaActivities, stopStravaPoll]);
+  }, [openStravaActivities, stopStravaPoll, syncStravaStatus]);
 
   const handleOpenStrava = () => {
     if (stravaConnected) {
@@ -736,6 +738,8 @@ export default function App() {
     }
     setStravaConnected(false);
     setStravaAthlete(null);
+    setStravaAvatarUrl(null);
+    setStravaAvatarFailed(false);
     setActiveStravaActivity(null);
     setModal({ type: "closed" });
   };
@@ -804,7 +808,7 @@ export default function App() {
     isMobile && mobileTab !== tab ? "hidden" : "contents";
 
   return (
-    <div className="min-h-screen bg-[var(--black-ink)] text-[var(--black-ink)] pb-16 md:pb-0">
+    <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--black-ink)] text-[var(--black-ink)] pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-0">
       <TopBar routeName={routeName} />
 
       <main className="bento-grid-shell">
@@ -842,29 +846,46 @@ export default function App() {
               >
                 <span className="inline-flex items-center justify-center gap-1.5 md:gap-2.5 max-w-full">
                   {stravaConnected ? (
-                    <CheckCircle2
-                      className="w-4 h-4 md:w-5 md:h-5 shrink-0 text-[#4ade80] fill-[#040301]"
-                      strokeWidth={2.35}
-                    />
+                    stravaAvatarUrl && !stravaAvatarFailed ? (
+                      <img
+                        src={stravaAvatarUrl}
+                        alt={stravaAthlete ? `${stravaAthlete} Strava avatar` : "Strava avatar"}
+                        referrerPolicy="no-referrer"
+                        onError={() => setStravaAvatarFailed(true)}
+                        className="w-5 h-5 md:w-6 md:h-6 rounded-full object-cover shrink-0 border border-[var(--black-ink)] bg-[var(--white)]"
+                      />
+                    ) : (
+                      <CheckCircle2
+                        className="w-4 h-4 md:w-5 md:h-5 shrink-0 text-[#4ade80] fill-[#040301]"
+                        strokeWidth={2.35}
+                      />
+                    )
                   ) : (
                     <Link2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
                   )}
                   <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
                     <span className="md:hidden">
-                      {stravaConnecting ? "Linking..." : stravaConnected ? "Connected" : "Strava"}
+                      {stravaConnecting ? "Linking..." : stravaConnected ? "Analyze" : "Strava"}
                     </span>
                     <span className="hidden md:inline">
                       {stravaConnecting
                         ? "Connecting Strava..."
                         : stravaConnected
-                          ? "Strava connected"
+                          ? "Analyze Strava Route"
                           : "Connect Strava"}
                     </span>
                   </span>
                 </span>
-                {stravaConnected && !stravaConnecting && stravaAthlete && (
+                {stravaConnected && !stravaConnecting && (
                   <span className="font-mono-tech text-[10px] md:text-[11px] font-semibold leading-none opacity-85 truncate max-w-full">
-                    {stravaAthlete}
+                    <span className="md:hidden">
+                      {stravaAthlete ? stravaAthlete : "Pick a run"}
+                    </span>
+                    <span className="hidden md:inline">
+                      {stravaAthlete
+                        ? `Connected · ${stravaAthlete}`
+                        : "Strava connected · Pick a run"}
+                    </span>
                   </span>
                 )}
               </button>

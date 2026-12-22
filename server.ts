@@ -44,6 +44,7 @@ import {
   getValidStravaSession,
   isAllowedRequestOrigin,
   renderOAuthCallbackHtml,
+  sanitizeStravaAvatarUrl,
   saveStravaSession,
 } from "./src/server/stravaOAuth.ts";
 
@@ -675,6 +676,7 @@ async function startServer() {
       configured,
       connected: Boolean(session),
       athleteName: session?.athleteName ?? null,
+      athleteAvatarUrl: session?.athleteAvatarUrl ?? null,
       redirectUri: getRedirectUri("/auth/callback"),
       callbackDomain: getCallbackDomain(),
     });
@@ -767,7 +769,12 @@ async function startServer() {
         access_token?: string;
         refresh_token?: string;
         expires_at?: number;
-        athlete?: { firstname?: string; lastname?: string };
+        athlete?: {
+          firstname?: string;
+          lastname?: string;
+          profile_medium?: string;
+          profile?: string;
+        };
         message?: string;
       };
 
@@ -782,6 +789,9 @@ async function startServer() {
       const athleteName =
         [tokenData.athlete?.firstname, tokenData.athlete?.lastname].filter(Boolean).join(" ") ||
         "Strava Athlete";
+      const athleteAvatarUrl =
+        sanitizeStravaAvatarUrl(tokenData.athlete?.profile_medium) ??
+        sanitizeStravaAvatarUrl(tokenData.athlete?.profile);
 
       const sessionId = crypto.randomBytes(32).toString("hex");
       saveStravaSession(sessionId, {
@@ -792,6 +802,7 @@ async function startServer() {
             ? tokenData.expires_at
             : Math.floor(Date.now() / 1000) + 6 * 3600,
         athleteName,
+        athleteAvatarUrl,
         scope: grantedScope,
       });
 
