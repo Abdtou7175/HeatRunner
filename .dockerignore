@@ -1,0 +1,9 @@
+node_modules
+dist
+server.mjs
+.git
+.env
+.env.*
+.aistudio
+*.log
+.DS_Store

@@ -48,7 +48,7 @@ import {
 } from "./src/server/stravaOAuth.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 
 function linearInterp(x: number, xs: number[], ys: number[]): number {
   if (x <= xs[0]) return ys[0];
