@@ -14,8 +14,8 @@ const DESKTOP_SECTIONS: Array<{
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
   { id: "route", label: "Route", targetId: null, Icon: MapIcon },
-  { id: "insights", label: "Insights", targetId: "sec-telemetry-channels", Icon: Activity },
   { id: "acclim", label: "Acclim", targetId: "sec-heat-acclimatization", Icon: Flame },
+  { id: "insights", label: "Insights", targetId: "sec-telemetry-channels", Icon: Activity },
   { id: "share", label: "Share", targetId: "sec-share-card", Icon: Share2 },
 ];
 
@@ -48,10 +48,10 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
 
       if (shareEl && shareEl.getBoundingClientRect().top <= offset) {
         setActiveSection("share");
-      } else if (acclimEl && acclimEl.getBoundingClientRect().top <= offset) {
-        setActiveSection("acclim");
       } else if (insightsEl && insightsEl.getBoundingClientRect().top <= offset) {
         setActiveSection("insights");
+      } else if (acclimEl && acclimEl.getBoundingClientRect().top <= offset) {
+        setActiveSection("acclim");
       } else {
         setActiveSection("route");
       }

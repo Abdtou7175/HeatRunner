@@ -1034,19 +1034,6 @@ export default function App() {
           }}
         />
 
-        </div>
-
-        <div className={tabClass("insights")}>
-          {/* DEDICATED PACE, HEART RATE & CADENCE TELEMETRY SECTION */}
-          <ActivityTelemetrySection
-            segments={segments}
-            simData={simData}
-            mode={mode}
-            activityName={routeName}
-            stravaActivityId={activeStravaActivity?.id ?? null}
-            activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
-          />
-
           {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
           <TrueEffortPaceSection
             simData={simData}
@@ -1063,6 +1050,7 @@ export default function App() {
             targetSpeedMs={targetSpeedMs}
             onSelectHour={handlePreviewStartHour}
           />
+
         </div>
 
         <div className={tabClass("acclim")}>
@@ -1072,6 +1060,18 @@ export default function App() {
             stravaConnected={stravaConnected}
             stravaConnecting={stravaConnecting}
             onConnectStrava={startStravaOAuthPopup}
+          />
+        </div>
+
+        <div className={tabClass("insights")}>
+          {/* DEDICATED PACE, HEART RATE & CADENCE TELEMETRY SECTION */}
+          <ActivityTelemetrySection
+            segments={segments}
+            simData={simData}
+            mode={mode}
+            activityName={routeName}
+            stravaActivityId={activeStravaActivity?.id ?? null}
+            activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
           />
         </div>
 
@@ -1115,8 +1115,8 @@ export default function App() {
           {(
             [
               { id: "route", label: "Route", Icon: MapIcon },
-              { id: "insights", label: "Insights", Icon: Activity },
               { id: "acclim", label: "Acclim", Icon: Flame },
+              { id: "insights", label: "Insights", Icon: Activity },
               { id: "share", label: "Share", Icon: Share2 },
             ] as const
           ).map(({ id, label, Icon }) => {

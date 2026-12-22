@@ -463,6 +463,96 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       className="col-span-12 flex flex-col gap-[1px] bg-[var(--black-ink)]"
       aria-label="Activity Telemetry Overlay"
     >
+      {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS + GEMINI AI SUMMARY */}
+      <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 flex flex-col gap-4 sm:gap-5 font-mono-tech">
+        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-2.5 sm:pb-3 flex justify-between items-center gap-3">
+          <span>Effort insights</span>
+          <button
+            type="button"
+            onClick={() => fetchOverview(true)}
+            disabled={overviewLoading}
+            title="Regenerate overview"
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--grey-mid)] hover:text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
+            <span>Refresh</span>
+          </button>
+        </div>
+
+        {/* Overview: bold 2–3 line headline + tight single data-anchored paragraph */}
+        <div className="border border-[var(--black-ink)]/20 bg-[#f7f7f5] px-3.5 py-3.5 sm:px-5 sm:py-5">
+          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-1.5 sm:mb-2">
+            Overview
+          </div>
+
+          {overviewLoading && !overview ? (
+            <div
+              className="py-1 space-y-3"
+              role="status"
+              aria-live="polite"
+              aria-label="Generating overview"
+            >
+              <div className="flex items-center gap-2 text-xs font-bold text-[var(--orange-safety)]">
+                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" />
+                <span>Putting together your overview...</span>
+              </div>
+              <div className="space-y-2 animate-pulse motion-reduce:animate-none">
+                <div className="h-4 bg-[var(--black-ink)]/18 w-[96%]" />
+                <div className="h-4 bg-[var(--black-ink)]/18 w-[76%]" />
+              </div>
+              <div className="space-y-2 pt-1 animate-pulse motion-reduce:animate-none">
+                <div className="h-3 bg-[var(--black-ink)]/10 w-full" />
+                <div className="h-3 bg-[var(--black-ink)]/10 w-[94%]" />
+                <div className="h-3 bg-[var(--black-ink)]/10 w-[82%]" />
+              </div>
+            </div>
+          ) : overviewError ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--grey-dark)]">
+              <span>{overviewError}</span>
+              <button
+                type="button"
+                onClick={() => fetchOverview(true)}
+                className="underline font-bold text-[var(--black-ink)] cursor-pointer"
+              >
+                Retry
+              </button>
+            </div>
+          ) : overview ? (
+            <div
+              className={`space-y-2 transition-opacity ${
+                overviewLoading ? "opacity-55" : "opacity-100"
+              }`}
+            >
+              <p className="font-display text-[15px] sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
+                {overview.headline}
+              </p>
+              {overview.body && (
+                <p className="text-[12.5px] sm:text-[13.5px] leading-relaxed text-[#222220]">
+                  {overview.body}
+                </p>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex flex-col divide-y divide-dashed divide-[var(--grey-paper)]">
+          {analysis.insights.map((item) => (
+            <div
+              key={item.label}
+              className="py-3 sm:py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-6 text-[12.5px] sm:text-[13px]"
+            >
+              <p className="text-[#1d1d1b] leading-relaxed">
+                <span className="font-bold text-[var(--black-ink)]">{item.label}:</span>{" "}
+                {item.summary}
+              </p>
+              <span className="text-xs sm:text-[13px] font-bold text-[var(--orange-safety)] whitespace-nowrap shrink-0 tabular-nums">
+                {item.figure}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
       <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] px-4 py-4 sm:p-5 flex flex-col gap-3">
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 border-b border-[var(--grey-dark)] pb-3">
@@ -787,96 +877,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               <strong className="text-[var(--orange-vivid)]"> · [Dead-zone]</strong>
             )}
           </span>
-        </div>
-      </div>
-
-      {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS + GEMINI AI SUMMARY */}
-      <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 flex flex-col gap-4 sm:gap-5 font-mono-tech">
-        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-2.5 sm:pb-3 flex justify-between items-center gap-3">
-          <span>Effort insights</span>
-          <button
-            type="button"
-            onClick={() => fetchOverview(true)}
-            disabled={overviewLoading}
-            title="Regenerate overview"
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--grey-mid)] hover:text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-
-        {/* Overview: bold 2–3 line headline + tight single data-anchored paragraph */}
-        <div className="border border-[var(--black-ink)]/20 bg-[#f7f7f5] px-3.5 py-3.5 sm:px-5 sm:py-5">
-          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-1.5 sm:mb-2">
-            Overview
-          </div>
-
-          {overviewLoading && !overview ? (
-            <div
-              className="py-1 space-y-3"
-              role="status"
-              aria-live="polite"
-              aria-label="Generating overview"
-            >
-              <div className="flex items-center gap-2 text-xs font-bold text-[var(--orange-safety)]">
-                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" />
-                <span>Putting together your overview...</span>
-              </div>
-              <div className="space-y-2 animate-pulse motion-reduce:animate-none">
-                <div className="h-4 bg-[var(--black-ink)]/18 w-[96%]" />
-                <div className="h-4 bg-[var(--black-ink)]/18 w-[76%]" />
-              </div>
-              <div className="space-y-2 pt-1 animate-pulse motion-reduce:animate-none">
-                <div className="h-3 bg-[var(--black-ink)]/10 w-full" />
-                <div className="h-3 bg-[var(--black-ink)]/10 w-[94%]" />
-                <div className="h-3 bg-[var(--black-ink)]/10 w-[82%]" />
-              </div>
-            </div>
-          ) : overviewError ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--grey-dark)]">
-              <span>{overviewError}</span>
-              <button
-                type="button"
-                onClick={() => fetchOverview(true)}
-                className="underline font-bold text-[var(--black-ink)] cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          ) : overview ? (
-            <div
-              className={`space-y-2 transition-opacity ${
-                overviewLoading ? "opacity-55" : "opacity-100"
-              }`}
-            >
-              <p className="font-display text-[15px] sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
-                {overview.headline}
-              </p>
-              {overview.body && (
-                <p className="text-[12.5px] sm:text-[13.5px] leading-relaxed text-[#222220]">
-                  {overview.body}
-                </p>
-              )}
-            </div>
-          ) : null}
-        </div>
-
-        <div className="flex flex-col divide-y divide-dashed divide-[var(--grey-paper)]">
-          {analysis.insights.map((item) => (
-            <div
-              key={item.label}
-              className="py-3 sm:py-4 first:pt-1 last:pb-1 flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 sm:gap-6 text-[12.5px] sm:text-[13px]"
-            >
-              <p className="text-[#1d1d1b] leading-relaxed">
-                <span className="font-bold text-[var(--black-ink)]">{item.label}:</span>{" "}
-                {item.summary}
-              </p>
-              <span className="text-xs sm:text-[13px] font-bold text-[var(--orange-safety)] whitespace-nowrap shrink-0 tabular-nums">
-                {item.figure}
-              </span>
-            </div>
-          ))}
         </div>
       </div>
     </section>

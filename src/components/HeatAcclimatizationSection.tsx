@@ -10,7 +10,6 @@ import type {
 } from "../types/telemetry";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { getTodayLocalIso } from "../utils/timezone";
-import { HeatHrValidationPanel } from "./HeatHrValidationPanel";
 
 interface HeatAcclimatizationSectionProps {
   stravaStatusChecked: boolean;
@@ -1279,8 +1278,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               )}
             </div>
           </div>
-          {/* Collapsible HR-in-Heat Calibration Lab (hidden by default inside Acclim tab) */}
-          <HeatHrValidationPanel timeline={report.timeline} isDemo={isDemo} />
         </div>
       )}
     </section>
