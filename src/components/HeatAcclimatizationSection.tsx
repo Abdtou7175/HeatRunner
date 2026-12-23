@@ -146,12 +146,33 @@ function fitnessStatusToneClass(status: FitnessStatus): string {
   }
 }
 
-function computeNiceAxisMax(rawMax: number): number {
-  const safeMax = Math.max(4, rawMax);
-  const targetStep = (safeMax * 1.14) / 4;
-  const niceSteps = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 60, 75, 100];
-  const step = niceSteps.find((s) => s >= targetStep) ?? Math.ceil(targetStep / 25) * 25;
-  return step * 4;
+function computeFitnessAxis(rawMax: number): { max: number; ticks: number[] } {
+  const minNeeded = Math.max(4, rawMax * 1.1);
+  const niceSteps = [1, 2, 4, 5, 8, 10, 15, 20, 25, 30, 40, 50, 75, 100];
+  let bestMax = Infinity;
+  let bestStep = 1;
+  let bestIntervals = 4;
+
+  for (const intervals of [4, 5, 3]) {
+    const targetStep = minNeeded / intervals;
+    const step =
+      niceSteps.find((s) => s >= targetStep) ?? Math.ceil(targetStep / 25) * 25;
+    const candidateMax = step * intervals;
+    if (
+      candidateMax < bestMax ||
+      (candidateMax === bestMax && intervals === 4)
+    ) {
+      bestMax = candidateMax;
+      bestStep = step;
+      bestIntervals = intervals;
+    }
+  }
+
+  const ticks: number[] = [];
+  for (let i = 0; i <= bestIntervals; i++) {
+    ticks.push(i * bestStep);
+  }
+  return { max: bestMax, ticks };
 }
 
 export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProps> = ({
@@ -172,7 +193,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   const [showPlasma, setShowPlasma] = useState(true);
   const [showSessions, setShowSessions] = useState(true);
   const [showCtl, setShowCtl] = useState(true);
-  const [showAtl, setShowAtl] = useState(true);
+  const [showAtl, setShowAtl] = useState(false);
   const [showLoadBars, setShowLoadBars] = useState(true);
   const isMobile = useIsMobile();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -436,12 +457,21 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       totalHours: Number((totalMin / 60).toFixed(1)),
       avgLoadPerRun: runsCount > 0 ? Math.round(totalLoad / runsCount) : 0,
       peakCtl: Number(peakCtl.toFixed(1)),
+      peakAtl: Number(peakAtl.toFixed(1)),
       peakCtlDateIso,
-      yAxisMax: computeNiceAxisMax(Math.max(peakCtl, peakAtl)),
       bands,
       topFitnessSessions,
     };
   }, [visibleFitnessDays]);
+
+  const fitnessAxis = useMemo(() => {
+    const visibleMax = Math.max(
+      showCtl ? fitnessWindowStats.peakCtl : 0,
+      showAtl ? fitnessWindowStats.peakAtl : 0
+    );
+    return computeFitnessAxis(visibleMax > 0 ? visibleMax : fitnessWindowStats.peakCtl);
+  }, [showCtl, showAtl, fitnessWindowStats.peakCtl, fitnessWindowStats.peakAtl]);
+  const fitnessYAxisMax = fitnessAxis.max;
 
   const activeFitnessDay = useMemo<FitnessDayPoint | null>(() => {
     if (visibleFitnessDays.length === 0) return null;
@@ -620,7 +650,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
   const fitnessChartGeometry = useMemo(() => {
     const n = visibleFitnessDays.length;
-    const yMax = Math.max(1, fitnessWindowStats.yAxisMax);
+    const yMax = Math.max(1, fitnessYAxisMax);
     if (n < 2) {
       return {
         ctlPath: "",
@@ -664,7 +694,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       atlPts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${yA.toFixed(1)}`);
 
       if (d.dailyLoad > 0) {
-        const barH = Math.max(5, Math.min(plotH * 0.42, (d.dailyLoad / maxDailyLoad) * (plotH * 0.42)));
+        const barH = Math.max(5, Math.min(plotH * 0.36, (d.dailyLoad / maxDailyLoad) * (plotH * 0.36)));
         const band: FitnessStimulusBand =
           d.dailyLoad >= 110
             ? "high"
@@ -734,18 +764,18 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     }
 
     return { ctlPath, ctlArea, atlPath, xTicks, loadBars };
-  }, [visibleFitnessDays, fitnessWindowStats.yAxisMax, plotW, plotH, range, isMobile, PAD_L, PAD_T]);
+  }, [visibleFitnessDays, fitnessYAxisMax, plotW, plotH, range, isMobile, PAD_L, PAD_T]);
 
   const fitnessHoverCoords = useMemo(() => {
     const n = visibleFitnessDays.length;
-    const yMax = Math.max(1, fitnessWindowStats.yAxisMax);
+    const yMax = Math.max(1, fitnessYAxisMax);
     if (hoverIdx === null || n < 2 || hoverIdx < 0 || hoverIdx >= n) return null;
     const d = visibleFitnessDays[hoverIdx];
     const x = PAD_L + (hoverIdx / (n - 1)) * plotW;
     const yC = PAD_T + plotH - (Math.max(0, Math.min(yMax, d.ctl)) / yMax) * plotH;
     const yA = PAD_T + plotH - (Math.max(0, Math.min(yMax, d.atl)) / yMax) * plotH;
     return { x, yC, yA };
-  }, [hoverIdx, visibleFitnessDays, fitnessWindowStats.yAxisMax, plotW, plotH, PAD_L, PAD_T]);
+  }, [hoverIdx, visibleFitnessDays, fitnessYAxisMax, plotW, plotH, PAD_L, PAD_T]);
 
   const fitnessBandRows: Array<{
     key: FitnessStimulusBand;
@@ -1793,10 +1823,22 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       )}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                      <span className="text-[var(--orange-safety)] font-bold">
+                      <span
+                        className={
+                          showCtl
+                            ? "text-[var(--orange-safety)] font-bold"
+                            : "text-[var(--grey-mid)] font-normal"
+                        }
+                      >
                         Fitness {activeFitnessDay.ctl.toFixed(1)}
                       </span>
-                      <span className="text-[var(--cobalt)] font-bold">
+                      <span
+                        className={
+                          showAtl
+                            ? "text-[var(--cobalt)] font-bold"
+                            : "text-[var(--grey-mid)] font-normal"
+                        }
+                      >
                         Acute {activeFitnessDay.atl.toFixed(1)}
                       </span>
                       <span className="text-[var(--grey-dark)] font-semibold">
@@ -1857,8 +1899,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   </defs>
 
                   {/* Peak fitness zone band relative to window peak */}
-                  {fitnessWindowStats.peakCtl > 0 && (() => {
-                    const yMax = Math.max(1, fitnessWindowStats.yAxisMax);
+                  {showCtl && fitnessWindowStats.peakCtl > 0 && (() => {
+                    const yMax = Math.max(1, fitnessYAxisMax);
                     const bandTopVal = Math.min(yMax, fitnessWindowStats.peakCtl * 1.02);
                     const bandBotVal = Math.max(0, fitnessWindowStats.peakCtl * 0.85);
                     const yTop = PAD_T + plotH - (bandTopVal / yMax) * plotH;
@@ -1872,14 +1914,17 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           width={plotW}
                           height={Math.max(4, yBot - yTop)}
                           fill="#e4daad"
-                          fillOpacity="0.45"
+                          fillOpacity="0.5"
                         />
                         <text
                           x={W - PAD_R - 4}
                           y={labelY}
                           textAnchor="end"
                           fontSize={isMobile ? "9.5" : "10"}
-                          fill="#6a6c6f"
+                          fill="#525457"
+                          stroke="#ffffff"
+                          strokeWidth="3"
+                          paintOrder="stroke"
                           fontFamily="JetBrains Mono, monospace"
                         >
                           {isMobile ? "Peak band (85–100%)" : "Peak fitness band (85–100% of max)"}
@@ -1889,20 +1934,29 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   })()}
 
                   {/* Horizontal Gridlines & Y-Axis Labels */}
-                  {(isMobile ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((frac) => {
-                    const val = Math.round(fitnessWindowStats.yAxisMax * frac);
+                  {(isMobile
+                    ? Number.isInteger(fitnessYAxisMax / 2)
+                      ? [0, fitnessYAxisMax / 2, fitnessYAxisMax]
+                      : [
+                          fitnessAxis.ticks[0],
+                          fitnessAxis.ticks[Math.floor(fitnessAxis.ticks.length / 2)],
+                          fitnessAxis.ticks[fitnessAxis.ticks.length - 1],
+                        ]
+                    : fitnessAxis.ticks
+                  ).map((val) => {
+                    const frac = fitnessYAxisMax > 0 ? val / fitnessYAxisMax : 0;
                     const y = PAD_T + plotH - frac * plotH;
                     return (
-                      <g key={frac}>
+                      <g key={val}>
                         <line
                           x1={PAD_L}
                           x2={W - PAD_R}
                           y1={y}
                           y2={y}
                           stroke="#040301"
-                          strokeOpacity={frac === 0 ? 0.5 : 0.14}
-                          strokeWidth={frac === 0 ? 1.2 : 1}
-                          strokeDasharray={frac === 0 ? undefined : "3 3"}
+                          strokeOpacity={val === 0 ? 0.5 : 0.14}
+                          strokeWidth={val === 0 ? 1.2 : 1}
+                          strokeDasharray={val === 0 ? undefined : "3 3"}
                         />
                         <text
                           x={PAD_L - 6}
@@ -1928,7 +1982,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         width={barWidth}
                         height={bar.h}
                         fill={bar.color}
-                        fillOpacity={hoverIdx === bar.idx ? 0.95 : 0.42}
+                        fillOpacity={hoverIdx === bar.idx ? 0.92 : 0.36}
                       />
                     ))}
 
