@@ -141,7 +141,7 @@ export function analyzeRouteGeometry(
   const midLat = (minLat + maxLat) * 0.5;
   const cosLat = Math.max(0.2, Math.cos(midLat * DEG2RAD));
   const spanM = Math.max(800, haversineM(minLat, minLon, maxLat, maxLon));
-  const laneOffsetM = Math.min(85, Math.max(18, spanM * 0.0085));
+  const laneOffsetM = Math.min(130, Math.max(28, spanM * 0.0125));
 
   // 2. Unit forward vectors (east, north) for each segment
   const fx = new Float64Array(n);

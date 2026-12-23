@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Pause, Play, SkipForward, X } from "lucide-react";
 import {
   Map as MapLibreMap,
   NavigationControl,
@@ -128,6 +129,20 @@ function hexToRgb(hex: string): [number, number, number] {
 function rgbToHex(r: number, g: number, b: number): string {
   const toH = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");
   return `#${toH(r)}${toH(g)}${toH(b)}`;
+}
+
+function lerpHexColor(a: string, b: string, t: number): string {
+  const clamped = Math.max(0, Math.min(1, t));
+  if (clamped <= 0) return a;
+  if (clamped >= 1) return b;
+  const [r0, g0, b0] = hexToRgb(a);
+  const [r1, g1, b1] = hexToRgb(b);
+  return rgbToHex(r0 + (r1 - r0) * clamped, g0 + (g1 - g0) * clamped, b0 + (b1 - b0) * clamped);
+}
+
+function easeOutCubic(t: number): number {
+  const inv = 1 - Math.max(0, Math.min(1, t));
+  return 1 - inv * inv * inv;
 }
 
 function interpolateStops(value: number, stops: Array<[number, string]>): string {
@@ -480,11 +495,41 @@ function ensureArrowImage(map: MapLibreMap) {
   }
 }
 
+interface LayerMorphState {
+  fromMode: MapColorMode;
+  toMode: MapColorMode;
+  t: number; // 0..1 eased progress
+}
+
+interface BuildGeoOptions {
+  replayProgressIdx?: number | null;
+  layerMorph?: LayerMorphState | null;
+}
+
+function computeMetricHeightForMode(
+  seg: DisplaySegment,
+  colorMode: MapColorMode,
+  metrics: MapSegmentMetrics,
+  idx: number
+): number {
+  if (colorMode === "wind") {
+    return Math.max(14, (6.5 - Math.min(6.0, seg.v_app_ms)) * 15);
+  }
+  const normVal =
+    colorMode === "effort"
+      ? metrics.effortNorm[idx] ?? 0.45
+      : colorMode === "pace"
+        ? metrics.paceNorm[idx] ?? 0.45
+        : metrics.hrNorm[idx] ?? 0.45;
+  return 16 + normVal * 78;
+}
+
 function buildRouteGeoJson(
   analysis: RouteGeometryAnalysis,
   colorMode: MapColorMode,
   splitActive: boolean,
-  metrics: MapSegmentMetrics
+  metrics: MapSegmentMetrics,
+  options?: BuildGeoOptions
 ) {
   const segs = analysis.segments;
   if (segs.length < 2) {
@@ -497,42 +542,91 @@ function buildRouteGeoJson(
     };
   }
 
-  const minEle = Math.min(...segs.map((s) => s.ele));
+  let minEle = Infinity;
+  let maxEle = -Infinity;
+  for (const s of segs) {
+    if (s.ele < minEle) minEle = s.ele;
+    if (s.ele > maxEle) maxEle = s.ele;
+  }
+  const eleSpan = Math.max(1, maxEle - minEle);
+  const eleScale = eleSpan > 80 ? 1.9 : 3.4;
+
   const ribbonFeatures: Array<GeoFeature<{ type: "Polygon"; coordinates: number[][][] }>> = [];
   const lineFeatures: Array<GeoFeature<{ type: "LineString"; coordinates: number[][] }>> = [];
   const deadzoneFeatures: Array<GeoFeature<{ type: "Point"; coordinates: number[] }>> = [];
 
   const isSplit = splitActive && analysis.hasOverlap;
-  const halfWidthDeg = isSplit ? 0.000065 : 0.00012;
+  // Slightly slimmer walls in split mode keep a clean corridor between bold twin lanes
+  const halfWidthDeg = isSplit ? 0.000068 : 0.000148;
 
-  const centerlineCoords = segs.map((s) => [s.lon, s.lat]);
-  const arrowCoords = segs.map((s) => [s.visLon, s.visLat]);
+  const replayIdx =
+    options?.replayProgressIdx != null
+      ? Math.max(0, Math.min(segs.length - 1, options.replayProgressIdx))
+      : null;
+  const maxSegIdx = replayIdx != null ? Math.min(segs.length - 2, Math.floor(replayIdx)) : segs.length - 2;
+  const tipFrac = replayIdx != null ? replayIdx - Math.floor(replayIdx) : 1;
+  const layerMorph = options?.layerMorph ?? null;
 
-  for (let i = 0; i < segs.length - 1; i++) {
+  const centerlineCoords =
+    replayIdx != null
+      ? segs.map((s) => [s.visLon, s.visLat])
+      : segs.map((s) => [s.lon, s.lat]);
+
+  const arrowCoords: number[][] = [];
+  if (replayIdx != null) {
+    const endI = Math.min(segs.length - 1, Math.floor(replayIdx));
+    for (let i = 0; i <= endI; i++) {
+      arrowCoords.push([segs[i].visLon, segs[i].visLat]);
+    }
+    if (endI < segs.length - 1 && tipFrac > 0.05) {
+      arrowCoords.push([
+        lerp(segs[endI].visLon, segs[endI + 1].visLon, tipFrac),
+        lerp(segs[endI].visLat, segs[endI + 1].visLat, tipFrac),
+      ]);
+    }
+  } else {
+    for (const s of segs) arrowCoords.push([s.visLon, s.visLat]);
+  }
+
+  // Smooth neighborhood overlap weight so split-lane height reduction has no jarring cliffs
+  const emitCount = replayIdx != null ? Math.min(segs.length - 2, Math.floor(replayIdx)) : segs.length - 2;
+  const includePartialTip = replayIdx != null && emitCount < segs.length - 1 && tipFrac > 0.02;
+
+  const pushSeg = (i: number, bLon: number, bLat: number) => {
     const a = segs[i];
-    const b = segs[i + 1];
     const cosLat = Math.max(0.2, Math.cos((a.visLat * Math.PI) / 180));
-    const dx = (b.visLon - a.visLon) * cosLat;
-    const dy = b.visLat - a.visLat;
+    const dx = (bLon - a.visLon) * cosLat;
+    const dy = bLat - a.visLat;
     const len = Math.hypot(dx, dy) || 1e-6;
     const nx = (-dy / len) * (halfWidthDeg / cosLat);
     const ny = (dx / len) * halfWidthDeg;
 
-    const baseM = Math.max(2, (a.ele - minEle) * 2.4 + 3);
-    const normVal =
-      colorMode === "effort"
-        ? metrics.effortNorm[i] ?? 0.45
-        : colorMode === "pace"
-          ? metrics.paceNorm[i] ?? 0.45
-          : colorMode === "hr"
-            ? metrics.hrNorm[i] ?? 0.45
-            : 0;
-    const metricHeight =
-      colorMode === "wind"
-        ? Math.max(4, (6.5 - Math.min(6.0, a.v_app_ms)) * 9)
-        : 4 + normVal * 38;
-    const heightM = baseM + 10 + metricHeight;
-    const color = segmentColorHex(a, colorMode, metrics, i);
+    // Keep split lanes bold and sculptural while gently curbing extreme peaks for corridor readability
+    const overlapW = isSplit ? Math.max(0, Math.min(1, a.overlapWeight)) : 0;
+    const splitEleMul = 1 - 0.14 * overlapW;
+    const splitHeightMul = 1 - 0.18 * overlapW;
+    const baseCap = lerp(185, 145, overlapW);
+    const basePad = lerp(16, 12, overlapW);
+
+    const baseM = Math.max(3, Math.min(baseCap, (a.ele - minEle) * eleScale * splitEleMul) + 4);
+
+    let metricHeight: number;
+    let color: string;
+    if (layerMorph && layerMorph.fromMode !== layerMorph.toMode) {
+      const hFrom = computeMetricHeightForMode(a, layerMorph.fromMode, metrics, i);
+      const hTo = computeMetricHeightForMode(a, layerMorph.toMode, metrics, i);
+      metricHeight = lerp(hFrom, hTo, layerMorph.t);
+      const cFrom = segmentColorHex(a, layerMorph.fromMode, metrics, i);
+      const cTo = segmentColorHex(a, layerMorph.toMode, metrics, i);
+      color = lerpHexColor(cFrom, cTo, layerMorph.t);
+    } else {
+      metricHeight = computeMetricHeightForMode(a, colorMode, metrics, i);
+      color = segmentColorHex(a, colorMode, metrics, i);
+    }
+
+    // Always emit full height immediately during track lay-down so vertical-gradient shading
+    // never darkens or alters the segment's exact key color.
+    const heightM = baseM + (basePad + metricHeight) * splitHeightMul;
 
     const props = {
       idx: i,
@@ -550,8 +644,8 @@ function buildRouteGeoJson(
           [
             [a.visLon - nx, a.visLat - ny],
             [a.visLon + nx, a.visLat + ny],
-            [b.visLon + nx, b.visLat + ny],
-            [b.visLon - nx, b.visLat - ny],
+            [bLon + nx, bLat + ny],
+            [bLon - nx, bLat - ny],
             [a.visLon - nx, a.visLat - ny],
           ],
         ],
@@ -565,7 +659,7 @@ function buildRouteGeoJson(
         type: "LineString",
         coordinates: [
           [a.visLon, a.visLat],
-          [b.visLon, b.visLat],
+          [bLon, bLat],
         ],
       },
     });
@@ -580,33 +674,49 @@ function buildRouteGeoJson(
         },
       });
     }
+  };
+
+  for (let i = 0; i <= maxSegIdx; i++) {
+    if (replayIdx != null && i === emitCount && includePartialTip) {
+      const bLon = lerp(segs[i].visLon, segs[i + 1].visLon, tipFrac);
+      const bLat = lerp(segs[i].visLat, segs[i + 1].visLat, tipFrac);
+      pushSeg(i, bLon, bLat);
+    } else if (replayIdx != null && i >= emitCount) {
+      break;
+    } else {
+      pushSeg(i, segs[i + 1].visLon, segs[i + 1].visLat);
+    }
   }
 
   return {
-    centerlineCollection: isSplit
-      ? {
-          type: "FeatureCollection" as const,
-          features: [
-            {
-              type: "Feature" as const,
-              properties: {},
-              geometry: { type: "LineString" as const, coordinates: centerlineCoords },
-            },
-          ],
-        }
-      : EMPTY_FC,
+    centerlineCollection:
+      isSplit || replayIdx != null
+        ? {
+            type: "FeatureCollection" as const,
+            features: [
+              {
+                type: "Feature" as const,
+                properties: {},
+                geometry: { type: "LineString" as const, coordinates: centerlineCoords },
+              },
+            ],
+          }
+        : EMPTY_FC,
     ribbonCollection: { type: "FeatureCollection" as const, features: ribbonFeatures },
     lineCollection: { type: "FeatureCollection" as const, features: lineFeatures },
-    arrowCollection: {
-      type: "FeatureCollection" as const,
-      features: [
-        {
-          type: "Feature" as const,
-          properties: {},
-          geometry: { type: "LineString" as const, coordinates: arrowCoords },
-        },
-      ],
-    },
+    arrowCollection:
+      arrowCoords.length >= 2
+        ? {
+            type: "FeatureCollection" as const,
+            features: [
+              {
+                type: "Feature" as const,
+                properties: {},
+                geometry: { type: "LineString" as const, coordinates: arrowCoords },
+              },
+            ],
+          }
+        : EMPTY_FC,
     deadzoneCollection: { type: "FeatureCollection" as const, features: deadzoneFeatures },
   };
 }
@@ -725,8 +835,8 @@ function buildInlineStyle(
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": "#040301",
-        "line-width": isSplit ? 8.5 : 11.5,
-        "line-opacity": 0.88,
+        "line-width": isSplit ? 8 : 13,
+        "line-opacity": isSplit ? 0.72 : 0.9,
       },
     },
     {
@@ -736,8 +846,8 @@ function buildInlineStyle(
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": "#ffffff",
-        "line-width": isSplit ? 6.2 : 7.5,
-        "line-opacity": 0.45,
+        "line-width": isSplit ? 5.6 : 7.5,
+        "line-opacity": isSplit ? 0.45 : 0.45,
       },
     },
     {
@@ -747,7 +857,7 @@ function buildInlineStyle(
       layout: { "line-cap": "round", "line-join": "round" },
       paint: {
         "line-color": ["get", "color"],
-        "line-width": isSplit ? 4.2 : 5.0,
+        "line-width": isSplit ? 3.8 : 5.0,
         "line-opacity": 1.0,
       },
     },
@@ -759,7 +869,7 @@ function buildInlineStyle(
         "fill-extrusion-color": ["get", "color"],
         "fill-extrusion-base": ["get", "baseM"],
         "fill-extrusion-height": ["get", "heightM"],
-        "fill-extrusion-opacity": 0.88,
+        "fill-extrusion-opacity": isSplit ? 0.9 : 0.94,
         "fill-extrusion-vertical-gradient": true,
       },
     },
@@ -792,9 +902,341 @@ function buildInlineStyle(
 
   return {
     version: 8,
+    light: {
+      anchor: "viewport",
+      color: "#ffffff",
+      intensity: 0.48,
+      position: [1.25, 210, 42],
+    },
     sources,
     layers: baseLayers,
   };
+}
+
+interface ReplayHighlight {
+  id: string;
+  idx: number;
+  label: string;
+  detail: string;
+  mapTitle: string;
+  mapSub: string;
+  layer: MapColorMode;
+  pauseMs: number;
+  accent: string;
+}
+
+function buildReplayHighlights(
+  analysis: RouteGeometryAnalysis,
+  metrics: MapSegmentMetrics,
+  mode: DisciplineMode,
+  summary: SimulateResponse["summary"] | undefined
+): ReplayHighlight[] {
+  const segs = analysis.segments;
+  const n = segs.length;
+  if (n < 4) return [];
+
+  const minGap = Math.max(4, Math.floor(n * 0.14));
+  const usedIndices: number[] = [];
+  const highlights: ReplayHighlight[] = [];
+
+  const canPlace = (idx: number, allowClose = false) =>
+    allowClose || usedIndices.every((u) => Math.abs(u - idx) >= minGap);
+
+  const fmtPace = (vMs: number) =>
+    mode === "cycling"
+      ? `${(vMs * 3.6).toFixed(1)} km/h`
+      : `${formatPaceSec(1000 / Math.max(0.5, vMs))}/km`;
+
+  // 1. Start frame (always Effort base layer)
+  const totalKm = (analysis.totalDistM / 1000).toFixed(1);
+  highlights.push({
+    id: "start",
+    idx: 0,
+    label: "Start",
+    detail: `${totalKm} km · avg ${fmtPace(metrics.meanSpeedMs || segs[0].v_seg_ms)}${
+      metrics.meanHrBpm != null ? ` · ${metrics.meanHrBpm} bpm` : ""
+    }`,
+    mapTitle: `START · ${totalKm} km`,
+    mapSub: `Avg ${fmtPace(metrics.meanSpeedMs || segs[0].v_seg_ms)}`,
+    layer: "effort",
+    pauseMs: 1250,
+    accent: "#f8521e",
+  });
+  usedIndices.push(0);
+
+  // 2. Peak Effort (Effort base layer)
+  if (metrics.hasEffortVariation) {
+    let bestI = 1;
+    let bestV = -1;
+    for (let i = 1; i < n - 1; i++) {
+      if (metrics.effortNorm[i] > bestV) {
+        bestV = metrics.effortNorm[i];
+        bestI = i;
+      }
+    }
+    const s = segs[bestI];
+    const g = metrics.gradePct[bestI] ?? 0;
+    const km = (s.cumDistM / 1000).toFixed(1);
+    highlights.push({
+      id: "peak-effort",
+      idx: bestI,
+      label: "Peak Effort",
+      detail: `${metrics.effortScore[bestI]}/100 · ${fmtPace(s.v_seg_ms)}${
+        Math.abs(g) >= 0.8 ? ` · ${g > 0 ? "+" : ""}${g.toFixed(1)}%` : ""
+      }${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
+      mapTitle: `PEAK EFFORT · ${metrics.effortScore[bestI]}/100`,
+      mapSub: `km ${km} · ${fmtPace(s.v_seg_ms)}${Math.abs(g) >= 0.8 ? ` · ${g > 0 ? "+" : ""}${g.toFixed(1)}%` : ""}`,
+      layer: "effort",
+      pauseMs: 2450,
+      accent: "#ef4444",
+    });
+    usedIndices.push(bestI);
+  }
+
+  // 3. Fastest Split (switches temporarily to Pace/Speed layer, then back to Effort)
+  if (metrics.hasPaceVariation) {
+    let bestI = -1;
+    let bestV = -1;
+    for (let i = 1; i < n - 1; i++) {
+      if (metrics.paceNorm[i] > bestV && canPlace(i)) {
+        bestV = metrics.paceNorm[i];
+        bestI = i;
+      }
+    }
+    if (bestI !== -1) {
+      const s = segs[bestI];
+      const km = (s.cumDistM / 1000).toFixed(1);
+      highlights.push({
+        id: "fastest",
+        idx: bestI,
+        label: mode === "cycling" ? "Top Speed" : "Fastest Surge",
+        detail: `${fmtPace(s.v_seg_ms)}${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
+        mapTitle: `${mode === "cycling" ? "TOP SPEED" : "FASTEST"} · ${fmtPace(s.v_seg_ms)}`,
+        mapSub: `km ${km}${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
+        layer: "pace",
+        pauseMs: 2250,
+        accent: "#f97316",
+      });
+      usedIndices.push(bestI);
+    }
+  }
+
+  // 4. Peak Heart Rate (switches temporarily to HR layer, then back to Effort)
+  if (metrics.hasHr) {
+    let bestI = -1;
+    let bestHr = -1;
+    for (let i = 1; i < n - 1; i++) {
+      const h = segs[i].hr ?? -1;
+      if (h > bestHr && canPlace(i)) {
+        bestHr = h;
+        bestI = i;
+      }
+    }
+    if (bestI !== -1 && bestHr > 0) {
+      const km = (segs[bestI].cumDistM / 1000).toFixed(1);
+      highlights.push({
+        id: "peak-hr",
+        idx: bestI,
+        label: "Peak HR",
+        detail: `${Math.round(bestHr)} bpm · ${fmtPace(segs[bestI].v_seg_ms)}`,
+        mapTitle: `PEAK HR · ${Math.round(bestHr)} bpm`,
+        mapSub: `km ${km} · ${fmtPace(segs[bestI].v_seg_ms)}`,
+        layer: "hr",
+        pauseMs: 2250,
+        accent: "#fb7185",
+      });
+      usedIndices.push(bestI);
+    }
+  }
+
+  // 5. Turnaround apex (switches to Wind only if meaningful breeze)
+  if (analysis.isOutAndBack && analysis.turnaroundIdx !== null && canPlace(analysis.turnaroundIdx)) {
+    const tIdx = analysis.turnaroundIdx;
+    const outW = analysis.outboundStats?.dominantWind;
+    const retW = analysis.returnStats?.dominantWind;
+    const km = (segs[tIdx].cumDistM / 1000).toFixed(2);
+    const windHint =
+      outW && retW
+        ? `${outW === "HEADWIND" ? "Headwind" : outW === "TAILWIND" ? "Tailwind" : "Crosswind"} → ${
+            retW === "HEADWIND" ? "Headwind" : retW === "TAILWIND" ? "Tailwind" : "Crosswind"
+          }`
+        : `180° turn at ${km} km`;
+    const useWind = Boolean(summary && summary.wind_10m_mean_ms >= 1.8);
+    highlights.push({
+      id: "turnaround",
+      idx: tIdx,
+      label: "Turnaround",
+      detail: windHint,
+      mapTitle: `180° TURN · km ${km}`,
+      mapSub: windHint,
+      layer: useWind ? "wind" : "effort",
+      pauseMs: 2250,
+      accent: useWind ? "#38bdf8" : "#f8521e",
+    });
+    usedIndices.push(tIdx);
+  }
+
+  highlights.sort((a, b) => a.idx - b.idx);
+
+  highlights.push({
+    id: "finish",
+    idx: n - 1,
+    label: "Finish",
+    detail: `${totalKm} km complete${
+      summary && summary.ele_gain_m > 0 ? ` · +${Math.round(summary.ele_gain_m)} m gain` : ""
+    }`,
+    mapTitle: `FINISH · ${totalKm} km`,
+    mapSub: summary && summary.ele_gain_m > 0 ? `+${Math.round(summary.ele_gain_m)} m elevation` : "Run complete",
+    layer: "effort",
+    pauseMs: 1900,
+    accent: "#f8521e",
+  });
+
+  return highlights;
+}
+
+function drawReplayProgressOverlay(
+  ctx: CanvasRenderingContext2D,
+  project: (lon: number, lat: number) => { x: number; y: number },
+  analysis: RouteGeometryAnalysis,
+  progressFloatIdx: number,
+  nowMs: number
+) {
+  const segs = analysis.segments;
+  if (segs.length < 2) return;
+  const maxIdx = segs.length - 1;
+  const clamped = Math.max(0, Math.min(maxIdx, progressFloatIdx));
+  const i0 = Math.floor(clamped);
+  const i1 = Math.min(maxIdx, i0 + 1);
+  const frac = clamped - i0;
+
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.lineJoin = "round";
+
+  const curLon = lerp(segs[i0].visLon, segs[i1].visLon, frac);
+  const curLat = lerp(segs[i0].visLat, segs[i1].visLat, frac);
+  const curPt = project(curLon, curLat);
+
+  // Pulsing runner beacon only (no white trail painted over the ribbon, so color key stays exact)
+  const pulseR = 12 + Math.sin(nowMs * 0.0085) * 4;
+  ctx.beginPath();
+  ctx.arc(curPt.x, curPt.y, pulseR, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(248, 82, 30, 0.28)";
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(curPt.x, curPt.y, 6.2, 0, Math.PI * 2);
+  ctx.fillStyle = "#ffffff";
+  ctx.fill();
+  ctx.lineWidth = 2.8;
+  ctx.strokeStyle = "#f8521e";
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawReplayPoiCallout(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  project: (lon: number, lat: number) => { x: number; y: number },
+  analysis: RouteGeometryAnalysis,
+  hl: ReplayHighlight,
+  progress: number,
+  nowMs: number
+) {
+  const seg = analysis.segments[hl.idx];
+  if (!seg) return;
+  const pt = project(seg.visLon, seg.visLat);
+  if (pt.x < -80 || pt.x > width + 80 || pt.y < -80 || pt.y > height + 80) return;
+
+  // Crisp enter / hold / gentle exit envelope
+  const enterT = easeOutCubic(Math.min(1, progress / 0.18));
+  const exitT = progress > 0.86 ? Math.max(0, 1 - (progress - 0.86) / 0.14) : 1;
+  const alpha = enterT * exitT;
+  if (alpha <= 0.02) return;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+
+  // Dual expanding radar rings emanating from exact POI coordinate
+  const ringCycle1 = (nowMs * 0.0014) % 1;
+  const ringCycle2 = (nowMs * 0.0014 + 0.5) % 1;
+  for (const c of [ringCycle1, ringCycle2]) {
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 7 + c * 32, 0, Math.PI * 2);
+    ctx.strokeStyle = hl.accent;
+    ctx.lineWidth = Math.max(0.8, 2.6 * (1 - c));
+    ctx.globalAlpha = alpha * (1 - c) * 0.72;
+    ctx.stroke();
+  }
+  ctx.globalAlpha = alpha;
+
+  // Measure concise callout card
+  ctx.font = '700 11px "JetBrains Mono", ui-monospace, monospace';
+  const titleW = ctx.measureText(hl.mapTitle).width;
+  ctx.font = '500 10px "JetBrains Mono", ui-monospace, monospace';
+  const subW = ctx.measureText(hl.mapSub).width;
+  const padX = 10;
+  const cardW = Math.ceil(Math.max(titleW, subW) + padX * 2);
+  const cardH = 38;
+
+  // Animated vertical stem drawing upward from the ribbon
+  const stemFullLen = 46;
+  const stemLen = stemFullLen * enterT;
+  const rawAnchorX = pt.x;
+  const rawAnchorY = pt.y - stemLen;
+
+  // Clamp card strictly inside map bounds so it never clips
+  let cardX = rawAnchorX - cardW * 0.5;
+  let cardY = rawAnchorY - cardH;
+  cardX = Math.max(10, Math.min(width - cardW - 10, cardX));
+  cardY = Math.max(46, Math.min(height - cardH - 12, cardY));
+
+  const stemEndX = Math.max(cardX + 10, Math.min(cardX + cardW - 10, pt.x));
+  const stemEndY = cardY + cardH;
+
+  // Anchor line
+  ctx.beginPath();
+  ctx.moveTo(pt.x, pt.y);
+  ctx.lineTo(stemEndX, stemEndY);
+  ctx.strokeStyle = hl.accent;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  // Anchor dot on track
+  ctx.beginPath();
+  ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+  ctx.fillStyle = hl.accent;
+  ctx.fill();
+  ctx.lineWidth = 1.8;
+  ctx.strokeStyle = "#ffffff";
+  ctx.stroke();
+
+  // Callout drop shadow + sharp dark card
+  ctx.fillStyle = "rgba(4, 3, 1, 0.72)";
+  ctx.fillRect(cardX + 3, cardY + 3, cardW, cardH);
+
+  ctx.fillStyle = "rgba(8, 8, 9, 0.94)";
+  ctx.fillRect(cardX, cardY, cardW, cardH);
+  ctx.strokeStyle = hl.accent;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(cardX + 0.5, cardY + 0.5, cardW - 1, cardH - 1);
+
+  // Thin top accent bar
+  ctx.fillStyle = hl.accent;
+  ctx.fillRect(cardX, cardY, cardW, 2.5);
+
+  ctx.textBaseline = "top";
+  ctx.font = '700 11px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = "#ffffff";
+  ctx.fillText(hl.mapTitle, cardX + padX, cardY + 7);
+
+  ctx.font = '500 10px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = "#c9cac8";
+  ctx.fillText(hl.mapSub, cardX + padX, cardY + 21);
+
+  ctx.restore();
 }
 
 function drawChevronArrow(
@@ -861,7 +1303,8 @@ function drawRouteAnnotations(
   project: (lon: number, lat: number) => { x: number; y: number },
   analysis: RouteGeometryAnalysis,
   hovered: DisplaySegment | null,
-  drawCanvasArrows: boolean
+  drawCanvasArrows: boolean,
+  suppressStaticCallouts = false
 ) {
   const segs = analysis.segments;
   if (segs.length < 2) return;
@@ -901,9 +1344,12 @@ function drawRouteAnnotations(
   };
 
   drawDot(pStart, "#ffffff", "#040301");
-  drawDot(pEnd, "#040301", "#ffffff");
+  if (!suppressStaticCallouts) {
+    drawDot(pEnd, "#040301", "#ffffff");
+  }
 
-  const showCalloutBoxes = typeof window === "undefined" || window.innerWidth >= 768;
+  const showCalloutBoxes =
+    !suppressStaticCallouts && (typeof window === "undefined" || window.innerWidth >= 768);
   const startFinishClose = Math.hypot(pEnd.x - pStart.x, pEnd.y - pStart.y) < 58;
   if (showCalloutBoxes) {
     drawCanvasTag(
@@ -951,50 +1397,6 @@ function drawRouteAnnotations(
           width,
           height
         );
-      }
-    }
-
-    if (showCalloutBoxes) {
-      const outMidIdx = Math.max(1, Math.min(tIdx - 1, Math.floor(tIdx * 0.45)));
-      const retMidIdx = Math.max(
-        tIdx + 1,
-        Math.min(segs.length - 2, tIdx + Math.floor((segs.length - 1 - tIdx) * 0.55))
-      );
-
-      const drawLegCallout = (idx: number, prefix: string, windLabel: string) => {
-        const a = projected[Math.max(0, idx - 1)];
-        const b = projected[Math.min(projected.length - 1, idx + 1)];
-        const p = projected[idx];
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const len = Math.hypot(dx, dy) || 1;
-        // Screen-space right-hand perpendicular shifts outward away from opposing lane
-        const nx = -dy / len;
-        const ny = dx / len;
-        const lx = p.x + nx * 24;
-        const ly = p.y + ny * 24;
-        const isHotWind = windLabel === "TAILWIND";
-        const accent = isHotWind ? "#f8521e" : windLabel === "HEADWIND" ? "#22d3ee" : "#e4daad";
-        const displayWind =
-          windLabel === "TAILWIND" ? "Tailwind" : windLabel === "HEADWIND" ? "Headwind" : "Crosswind";
-        drawCanvasTag(
-          ctx,
-          lx,
-          ly,
-          `${prefix} · ${displayWind}`,
-          accent,
-          "rgba(4,3,1,0.9)",
-          accent,
-          width,
-          height
-        );
-      };
-
-      if (analysis.outboundStats) {
-        drawLegCallout(outMidIdx, "▶ Going", analysis.outboundStats.dominantWind);
-      }
-      if (analysis.returnStats) {
-        drawLegCallout(retMidIdx, "▶ Back", analysis.returnStats.dominantWind);
       }
     }
   }
@@ -1132,13 +1534,63 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   } | null>(null);
   const transitionPulseRef = useRef<RoutePulseState | null>(null);
 
+  // Guided 3D Run Replay state & refs
+  const [replayState, setReplayState] = useState<{
+    active: boolean;
+    paused: boolean;
+    freeLook: boolean;
+    progressIdx: number;
+    highlight: ReplayHighlight | null;
+    highlightProgress: number;
+  }>({
+    active: false,
+    paused: false,
+    freeLook: false,
+    progressIdx: 0,
+    highlight: null,
+    highlightProgress: 0,
+  });
+  const replayRef = useRef({
+    active: false,
+    paused: false,
+    progressIdx: 0,
+    activeHighlightIdx: -1,
+    pauseElapsedMs: 0,
+    triggeredIds: new Set<string>(),
+    camLon: 0,
+    camLat: 0,
+    camBearing: -15,
+    camInitialized: false,
+    prevColorMode: "effort" as MapColorMode,
+    prevWindFlow: false,
+    lastGeoPushTs: 0,
+    orbitStartBearing: -15,
+    userFreeLook: false,
+    userInteracting: false,
+    userFreeLookUntilMs: 0,
+    userZoomOffset: 0,
+    userZoomingUntilMs: 0,
+    isProgrammaticMove: false,
+  });
+  const pendingReplayStartRef = useRef(false);
+
+  // Smooth animated layer transition state (morphs 3D heights + colors between layers)
+  const layerMorphRef = useRef<{
+    fromMode: MapColorMode;
+    toMode: MapColorMode;
+    startTs: number;
+    durationMs: number;
+    rafId: number;
+  } | null>(null);
+  const prevColorModeForMorphRef = useRef<MapColorMode>("effort");
+
   const applyMapHaloPulse = (map: MapLibreMap | null, pulse: RoutePulseState | null) => {
     if (!map || !map.getLayer("thermal-outline-halo")) return;
     const isSplit = splitLanesRef.current && analysisRef.current.hasOverlap;
-    const baseW = isSplit ? 6.2 : 7.5;
+    const baseW = isSplit ? 4.8 : 7.5;
     if (!pulse || pulse.intensity <= 0.01) {
       map.setPaintProperty("thermal-outline-halo", "line-width", baseW);
-      map.setPaintProperty("thermal-outline-halo", "line-opacity", 0.45);
+      map.setPaintProperty("thermal-outline-halo", "line-opacity", isSplit ? 0.5 : 0.45);
       map.setPaintProperty("thermal-outline-halo", "line-color", "#ffffff");
       return;
     }
@@ -1334,9 +1786,23 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const hoveredSegRef = useRef<DisplaySegment | null>(hoveredSeg?.seg ?? null);
   hoveredSegRef.current = hoveredSeg?.seg ?? null;
 
-  const pushSegmentsToSources = (map: MapLibreMap) => {
+  const getActiveLayerMorph = (): LayerMorphState | null => {
+    const m = layerMorphRef.current;
+    if (!m) return null;
+    const raw = (performance.now() - m.startTs) / m.durationMs;
+    if (raw >= 1) return null;
+    return {
+      fromMode: m.fromMode,
+      toMode: m.toMode,
+      t: easeInOutCubic(Math.max(0, raw)),
+    };
+  };
+
+  const pushSegmentsToSources = (map: MapLibreMap, morphOverride?: LayerMorphState | null) => {
     const curAnalysis = analysisRef.current;
     if (curAnalysis.segments.length < 2) return;
+    const replayIdx = replayRef.current.active ? replayRef.current.progressIdx : null;
+    const activeMorph = morphOverride !== undefined ? morphOverride : getActiveLayerMorph();
     const {
       centerlineCollection,
       ribbonCollection,
@@ -1347,7 +1813,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       curAnalysis,
       colorModeRef.current,
       splitLanesRef.current,
-      mapMetricsRef.current
+      mapMetricsRef.current,
+      {
+        replayProgressIdx: replayIdx,
+        layerMorph: activeMorph,
+      }
     );
 
     (map.getSource("thermal-centerline-src") as GeoJSONSource | undefined)?.setData(
@@ -1399,7 +1869,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       map.hasImage("route-arrow") &&
       hasNativeLines;
 
-    if (!hasNativeLines) {
+    if (!hasNativeLines && !replayRef.current.active) {
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
 
@@ -1421,7 +1891,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
       // Ground dark casing
       ctx.strokeStyle = "rgba(4, 3, 1, 0.85)";
-      ctx.lineWidth = curAnalysis.hasOverlap && splitLanesRef.current ? 7.5 : 9.5;
+      ctx.lineWidth = curAnalysis.hasOverlap && splitLanesRef.current ? 5.5 : 9.5;
       ctx.beginPath();
       for (let i = 0; i < segs.length; i++) {
         const pt = map.project([segs[i].visLon, segs[i].visLat]);
@@ -1431,7 +1901,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       ctx.stroke();
 
       // Color-graded route core
-      ctx.lineWidth = curAnalysis.hasOverlap && splitLanesRef.current ? 3.8 : 4.6;
+      ctx.lineWidth = curAnalysis.hasOverlap && splitLanesRef.current ? 3.0 : 4.6;
       for (let i = 0; i < segs.length - 1; i++) {
         const a = map.project([segs[i].visLon, segs[i].visLat]);
         const b = map.project([segs[i + 1].visLon, segs[i + 1].visLat]);
@@ -1450,14 +1920,43 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       transitionPulseRef.current
     );
 
+    const nowMs = performance.now();
+    if (replayRef.current.active) {
+      drawReplayProgressOverlay(
+        ctx,
+        (lon, lat) => map.project([lon, lat]),
+        curAnalysis,
+        replayRef.current.progressIdx,
+        nowMs
+      );
+      const activeHl =
+        replayRef.current.activeHighlightIdx >= 0
+          ? replayHighlightsRef.current[replayRef.current.activeHighlightIdx] ?? null
+          : null;
+      if (activeHl) {
+        const hlProgress = Math.min(1, replayRef.current.pauseElapsedMs / Math.max(1, activeHl.pauseMs));
+        drawReplayPoiCallout(
+          ctx,
+          rect.width,
+          rect.height,
+          (lon, lat) => map.project([lon, lat]),
+          curAnalysis,
+          activeHl,
+          hlProgress,
+          nowMs
+        );
+      }
+    }
+
     drawRouteAnnotations(
       ctx,
       rect.width,
       rect.height,
       (lon, lat) => map.project([lon, lat]),
       curAnalysis,
-      hoveredSegRef.current,
-      !hasNativeArrows
+      replayRef.current.active ? null : hoveredSegRef.current,
+      !hasNativeArrows && !replayRef.current.active,
+      replayRef.current.active
     );
   };
 
@@ -1496,7 +1995,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         style: inlineStyle,
         center: [58.472, 23.614],
         zoom: 12.6,
-        pitch: 46,
+        pitch: 54,
+        maxPitch: 68,
         bearing: -15,
         attributionControl: false,
       });
@@ -1605,6 +2105,57 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
   }, []);
 
+  // Smooth animated layer morph whenever colorMode changes (colors + 3D heights morph together)
+  const triggerLayerMorph = useCallback(
+    (fromMode: MapColorMode, toMode: MapColorMode) => {
+      if (fromMode === toMode) return;
+      if (layerMorphRef.current) {
+        cancelAnimationFrame(layerMorphRef.current.rafId);
+        layerMorphRef.current = null;
+      }
+
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const map = mapRef.current;
+      if (reducedMotion || basemapRef.current === "schematic" || !map) {
+        if (map) pushSegmentsToSources(map, null);
+        return;
+      }
+
+      const startTs = performance.now();
+      const durationMs = 520;
+      let lastPush = 0;
+
+      const step = (now: number) => {
+        const raw = Math.min(1, Math.max(0, (now - startTs) / durationMs));
+        const eased = easeInOutCubic(raw);
+        if (raw >= 1) {
+          layerMorphRef.current = null;
+          if (mapRef.current) pushSegmentsToSources(mapRef.current, null);
+          return;
+        }
+        if (mapRef.current && now - lastPush >= 26) {
+          lastPush = now;
+          pushSegmentsToSources(mapRef.current, { fromMode, toMode, t: eased });
+        }
+        const nextRaf = requestAnimationFrame(step);
+        if (layerMorphRef.current) {
+          layerMorphRef.current.rafId = nextRaf;
+        }
+      };
+
+      layerMorphRef.current = {
+        fromMode,
+        toMode,
+        startTs,
+        durationMs,
+        rafId: requestAnimationFrame(step),
+      };
+    },
+    []
+  );
+
   // Re-push MapLibre GeoJSON geometry/colors when segments, colorMode, or splitLanes change
   const lastRouteKeyRef = useRef<string>("");
   useEffect(() => {
@@ -1620,16 +2171,29 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const routeKey = `${segs.length}:${segs[0].lat.toFixed(4)}:${segs[segs.length - 1].lat.toFixed(4)}`;
 
     const map = mapRef.current;
-    pushSegmentsToSources(map);
 
-    // Adjust line width subtly when toggling split mode (preserve active pulse highlight if morphing)
+    // Animate color + 3D height transition when switching layers
+    const prevMode = prevColorModeForMorphRef.current;
+    prevColorModeForMorphRef.current = colorMode;
+    if (prevMode !== colorMode) {
+      triggerLayerMorph(prevMode, colorMode);
+    } else {
+      pushSegmentsToSources(map);
+    }
+
+    // Keep twin split lanes punchy and distinct without flattening the 3D effect
     const isSplit = splitLanes && analysis.hasOverlap;
     if (map.getLayer("thermal-line-core")) {
-      map.setPaintProperty("thermal-line-core", "line-width", isSplit ? 4.2 : 5.0);
+      map.setPaintProperty("thermal-line-core", "line-width", isSplit ? 3.8 : 5.0);
       if (!transitionPulseRef.current) {
-        map.setPaintProperty("thermal-outline-halo", "line-width", isSplit ? 6.2 : 7.5);
+        map.setPaintProperty("thermal-outline-halo", "line-width", isSplit ? 5.6 : 7.5);
+        map.setPaintProperty("thermal-outline-halo", "line-opacity", 0.45);
       }
-      map.setPaintProperty("thermal-ground-shadow", "line-width", isSplit ? 8.5 : 11.5);
+      map.setPaintProperty("thermal-ground-shadow", "line-width", isSplit ? 8 : 13);
+      map.setPaintProperty("thermal-ground-shadow", "line-opacity", isSplit ? 0.72 : 0.9);
+    }
+    if (map.getLayer("thermal-ribbon-3d")) {
+      map.setPaintProperty("thermal-ribbon-3d", "fill-extrusion-opacity", isSplit ? 0.9 : 0.94);
     }
 
     if (lastRouteKeyRef.current !== routeKey) {
@@ -1639,11 +2203,550 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           [minLon, minLat],
           [maxLon, maxLat],
         ],
-        { padding: 60, pitch: 46, bearing: -15, duration: 500, maxZoom: 15.5 }
+        { padding: 56, pitch: 54, bearing: -15, duration: 500, maxZoom: 15.5 }
       );
     }
     drawProjectedOverlay(map);
-  }, [analysis, basemap, colorMode, splitLanes]);
+  }, [analysis, basemap, colorMode, splitLanes, triggerLayerMorph]);
+
+  useEffect(() => {
+    return () => {
+      if (layerMorphRef.current) {
+        cancelAnimationFrame(layerMorphRef.current.rafId);
+        layerMorphRef.current = null;
+      }
+    };
+  }, []);
+
+  const replayHighlights = useMemo(
+    () => buildReplayHighlights(analysis, mapMetrics, mode, effectiveSimData?.summary),
+    [analysis, mapMetrics, mode, effectiveSimData?.summary]
+  );
+  const replayHighlightsRef = useRef<ReplayHighlight[]>(replayHighlights);
+  replayHighlightsRef.current = replayHighlights;
+
+  const fitFullRoute3D = useCallback((duration = 900) => {
+    const map = mapRef.current;
+    const segs = analysisRef.current.segments;
+    if (!map || segs.length < 2) return;
+    const lats = segs.map((s) => s.visLat);
+    const lons = segs.map((s) => s.visLon);
+    map.fitBounds(
+      [
+        [Math.min(...lons), Math.min(...lats)],
+        [Math.max(...lons), Math.max(...lats)],
+      ],
+      { padding: 56, pitch: 54, bearing: -15, duration, maxZoom: 15.5 }
+    );
+  }, []);
+
+  const stopReplay = useCallback(
+    (restoreOverview = true) => {
+      const r = replayRef.current;
+      if (!r.active) return;
+      r.active = false;
+      r.paused = false;
+      r.activeHighlightIdx = -1;
+      r.pauseElapsedMs = 0;
+      r.triggeredIds.clear();
+      r.camInitialized = false;
+      r.lastGeoPushTs = 0;
+      r.userFreeLook = false;
+      r.userInteracting = false;
+      r.userFreeLookUntilMs = 0;
+      r.userZoomOffset = 0;
+      r.userZoomingUntilMs = 0;
+      setReplayState({
+        active: false,
+        paused: false,
+        freeLook: false,
+        progressIdx: 0,
+        highlight: null,
+        highlightProgress: 0,
+      });
+      setColorMode(r.prevColorMode);
+      setShowWindFlow(r.prevWindFlow);
+      if (mapRef.current) {
+        pushSegmentsToSources(mapRef.current);
+        drawProjectedOverlay(mapRef.current);
+      }
+      if (restoreOverview) {
+        fitFullRoute3D(850);
+      }
+    },
+    [fitFullRoute3D]
+  );
+
+  const startReplay = useCallback(() => {
+    if (analysisRef.current.segments.length < 4) return;
+    if (basemapRef.current === "schematic") {
+      pendingReplayStartRef.current = true;
+      setBasemap("esri-dark");
+      return;
+    }
+    const r = replayRef.current;
+    r.prevColorMode = colorModeRef.current;
+    r.prevWindFlow = showWindFlowRef.current;
+    r.active = true;
+    r.paused = false;
+    r.progressIdx = 0;
+    r.activeHighlightIdx = -1;
+    r.pauseElapsedMs = 0;
+    r.triggeredIds.clear();
+    r.camInitialized = false;
+    r.lastGeoPushTs = 0;
+    r.userFreeLook = false;
+    r.userInteracting = false;
+    r.userFreeLookUntilMs = 0;
+    r.userZoomOffset = 0;
+    r.userZoomingUntilMs = 0;
+    setHoveredSeg(null);
+
+    // Always lock directly to Effort base layer when starting 3D Run (no spurious morph flash)
+    if (layerMorphRef.current) {
+      cancelAnimationFrame(layerMorphRef.current.rafId);
+      layerMorphRef.current = null;
+    }
+    prevColorModeForMorphRef.current = "effort";
+    colorModeRef.current = "effort";
+    setColorMode("effort");
+    setShowWindFlow(false);
+
+    const firstHl = replayHighlightsRef.current[0] ?? null;
+    if (firstHl && firstHl.idx === 0) {
+      r.triggeredIds.add(firstHl.id);
+      r.activeHighlightIdx = 0;
+    }
+
+    if (mapRef.current) {
+      pushSegmentsToSources(mapRef.current);
+      drawProjectedOverlay(mapRef.current);
+    }
+
+    setReplayState({
+      active: true,
+      paused: false,
+      freeLook: false,
+      progressIdx: 0,
+      highlight: firstHl && firstHl.idx === 0 ? firstHl : null,
+      highlightProgress: 0,
+    });
+  }, []);
+
+  // Auto-start replay if user clicked 3D Run while in 2D Grid
+  useEffect(() => {
+    if (basemap !== "schematic" && pendingReplayStartRef.current) {
+      pendingReplayStartRef.current = false;
+      const t = window.setTimeout(() => startReplay(), 300);
+      return () => window.clearTimeout(t);
+    }
+  }, [basemap, startReplay]);
+
+  // Stop replay cleanly when switching to a different route or 2D Grid
+  useEffect(() => {
+    if (replayRef.current.active && (basemap === "schematic" || analysis.segments.length < 4)) {
+      stopReplay(false);
+    }
+  }, [basemap, analysis.segments.length, stopReplay]);
+
+  // Let users freely drag, orbit, pitch, and zoom during 3D Run without pausing or breaking playback.
+  // Strictly ignore programmatic camera moves (easeTo/jumpTo) so follow cam never locks itself out.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const enterFreeLook = (ev?: { originalEvent?: Event }) => {
+      const r = replayRef.current;
+      if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
+      r.userInteracting = true;
+      r.userFreeLook = true;
+      r.userFreeLookUntilMs = performance.now() + 4000;
+      setReplayState((prev) => (prev.freeLook ? prev : { ...prev, freeLook: true }));
+    };
+
+    const endFreeLookGesture = (ev?: { originalEvent?: Event }) => {
+      const r = replayRef.current;
+      if (!r.active) return;
+      if (ev && !ev.originalEvent) return;
+      r.userInteracting = false;
+      r.userFreeLookUntilMs = performance.now() + 4000;
+    };
+
+    const releasePointerSafety = () => {
+      const r = replayRef.current;
+      if (!r.active || !r.userInteracting) return;
+      r.userInteracting = false;
+      r.userFreeLookUntilMs = performance.now() + 4000;
+    };
+
+    const onWheel = () => {
+      const r = replayRef.current;
+      if (!r.active) return;
+      // Preserve the animation AND keep side-following while honoring the user's chosen zoom
+      r.userZoomingUntilMs = performance.now() + 300;
+    };
+
+    const onZoomStart = (ev?: { originalEvent?: Event }) => {
+      const r = replayRef.current;
+      if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
+      r.userZoomingUntilMs = performance.now() + 450;
+    };
+
+    const onZoomEnd = (ev?: { originalEvent?: Event }) => {
+      const r = replayRef.current;
+      if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
+      r.userInteracting = false;
+      r.userZoomingUntilMs = performance.now() + 180;
+      const distM = analysisRef.current.totalDistM;
+      const baseZ = distM <= 5500 ? 15.9 : distM <= 12500 ? 15.4 : distM <= 25000 ? 14.9 : 14.3;
+      r.userZoomOffset = Math.max(-3.5, Math.min(2.2, map.getZoom() - baseZ));
+    };
+
+    map.on("dragstart", enterFreeLook);
+    map.on("rotatestart", enterFreeLook);
+    map.on("pitchstart", enterFreeLook);
+    map.on("dragend", endFreeLookGesture);
+    map.on("rotateend", endFreeLookGesture);
+    map.on("pitchend", endFreeLookGesture);
+    map.on("wheel", onWheel);
+    map.on("zoomstart", onZoomStart);
+    map.on("zoomend", onZoomEnd);
+    window.addEventListener("pointerup", releasePointerSafety);
+    window.addEventListener("touchend", releasePointerSafety);
+    window.addEventListener("touchcancel", releasePointerSafety);
+
+    return () => {
+      map.off("dragstart", enterFreeLook);
+      map.off("rotatestart", enterFreeLook);
+      map.off("pitchstart", enterFreeLook);
+      map.off("dragend", endFreeLookGesture);
+      map.off("rotateend", endFreeLookGesture);
+      map.off("pitchend", endFreeLookGesture);
+      map.off("wheel", onWheel);
+      map.off("zoomstart", onZoomStart);
+      map.off("zoomend", onZoomEnd);
+      window.removeEventListener("pointerup", releasePointerSafety);
+      window.removeEventListener("touchend", releasePointerSafety);
+      window.removeEventListener("touchcancel", releasePointerSafety);
+    };
+  }, [basemap]);
+
+  // Guided 3D Run replay loop: progressive 3D track lay-down, smart curvature/split-aware panning,
+  // effort-base layer switching with morph transitions, and animated on-map POI callouts.
+  useEffect(() => {
+    if (!replayState.active || basemap === "schematic") return;
+    let rafId = 0;
+    let prevTs = performance.now();
+    let lastEmitTs = prevTs;
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const TRAVEL_DURATION_SEC = 18.0;
+
+    const computeBaseChaseZoom = (distM: number) => {
+      if (distM <= 5500) return 15.9;
+      if (distM <= 12500) return 15.4;
+      if (distM <= 25000) return 14.9;
+      return 14.3;
+    };
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
+      prevTs = now;
+
+      const r = replayRef.current;
+      const map = mapRef.current;
+      const curAnalysis = analysisRef.current;
+      const segs = curAnalysis.segments;
+      const highlights = replayHighlightsRef.current;
+
+      if (!r.active || !map || segs.length < 4) return;
+
+      const maxIdx = segs.length - 1;
+      let activeHl: ReplayHighlight | null =
+        r.activeHighlightIdx >= 0 ? highlights[r.activeHighlightIdx] ?? null : null;
+      let hlProgress = 0;
+      let trackAdvanced = false;
+
+      if (!r.paused) {
+        if (activeHl) {
+          r.pauseElapsedMs += dt * 1000;
+          hlProgress = Math.min(1, r.pauseElapsedMs / activeHl.pauseMs);
+          if (r.pauseElapsedMs >= activeHl.pauseMs) {
+            const finishedId = activeHl.id;
+            r.activeHighlightIdx = -1;
+            r.pauseElapsedMs = 0;
+            activeHl = null;
+            hlProgress = 0;
+            if (finishedId === "finish") {
+              stopReplay(true);
+              return;
+            }
+            // Return smoothly to Effort base layer after showcasing a stat highlight
+            if (colorModeRef.current !== "effort") {
+              setColorMode("effort");
+            }
+            setShowWindFlow(false);
+          }
+        } else {
+          const prevIdx = r.progressIdx;
+          const speedIdxPerSec = maxIdx / TRAVEL_DURATION_SEC;
+          const nextIdx = Math.min(maxIdx, prevIdx + speedIdxPerSec * dt);
+
+          // Check if crossing a key moment highlight
+          let hitHlIdx = -1;
+          for (let h = 0; h < highlights.length; h++) {
+            const hl = highlights[h];
+            if (r.triggeredIds.has(hl.id)) continue;
+            if (hl.idx >= prevIdx && hl.idx <= nextIdx) {
+              hitHlIdx = h;
+              break;
+            }
+          }
+
+          if (hitHlIdx !== -1) {
+            const hl = highlights[hitHlIdx];
+            r.progressIdx = hl.idx;
+            r.triggeredIds.add(hl.id);
+            r.activeHighlightIdx = hitHlIdx;
+            r.pauseElapsedMs = 0;
+            r.orbitStartBearing = r.camBearing;
+            activeHl = hl;
+            hlProgress = 0;
+            trackAdvanced = true;
+
+            if (colorModeRef.current !== hl.layer) {
+              setColorMode(hl.layer);
+            }
+            setShowWindFlow(hl.layer === "wind");
+
+            if (hl.id === "finish") {
+              fitFullRoute3D(1100);
+            }
+          } else {
+            r.progressIdx = nextIdx;
+            trackAdvanced = nextIdx !== prevIdx;
+          }
+        }
+      } else if (activeHl) {
+        hlProgress = Math.min(1, r.pauseElapsedMs / activeHl.pauseMs);
+      }
+
+      // Lay down 3D ribbon geometry progressively behind the runner (~28fps throttle for buttery WebGL)
+      if (trackAdvanced && (now - r.lastGeoPushTs >= 34 || activeHl !== null)) {
+        r.lastGeoPushTs = now;
+        pushSegmentsToSources(map);
+      }
+
+      // Auto-release free-look back to smooth side-profile follow after user has been idle
+      if (r.userFreeLook && !r.userInteracting && now >= r.userFreeLookUntilMs) {
+        r.userFreeLook = false;
+        const c = map.getCenter();
+        r.camLon = c.lng;
+        r.camLat = c.lat;
+        r.camBearing = map.getBearing();
+      }
+
+      // Side-profile 3D tracking camera: yields cleanly when user drags/zooms without pausing playback
+      const cameraFree = r.userFreeLook || r.userInteracting;
+      if (!r.paused && !cameraFree && (!activeHl || activeHl.id !== "finish") && !reducedMotion) {
+        const i0 = Math.floor(r.progressIdx);
+        const i1 = Math.min(maxIdx, i0 + 1);
+        const frac = r.progressIdx - i0;
+        const runnerLon = lerp(segs[i0].visLon, segs[i1].visLon, frac);
+        const runnerLat = lerp(segs[i0].visLat, segs[i1].visLat, frac);
+        const cosLat = Math.max(0.2, Math.cos((runnerLat * Math.PI) / 180));
+
+        // Heading behind vs ahead to measure upcoming curvature
+        const backLo = Math.max(0, i0 - 5);
+        const aheadHi = Math.min(maxIdx, i0 + 8);
+        const dxBack = (segs[i0].visLon - segs[backLo].visLon) * cosLat;
+        const dyBack = segs[i0].visLat - segs[backLo].visLat;
+        const dxAhead = (segs[aheadHi].visLon - segs[i0].visLon) * cosLat;
+        const dyAhead = segs[aheadHi].visLat - segs[i0].visLat;
+        const magB = Math.hypot(dxBack, dyBack);
+        const magA = Math.hypot(dxAhead, dyAhead);
+        let turnFactor = 0; // 0 = straight, 1 = sharp bend
+        if (magB > 1e-6 && magA > 1e-6) {
+          const dot = (dxBack * dxAhead + dyBack * dyAhead) / (magB * magA);
+          turnFactor = Math.max(0, Math.min(1, (1 - dot) * 0.85));
+        }
+
+        // Three-quarter side profile (~68 deg off travel heading) showcases the full vertical column height
+        const SIDE_OFFSET_DEG = 68;
+        const headingDeg =
+          magA > 1e-6
+            ? ((Math.atan2(dxAhead, dyAhead) * 180) / Math.PI + 360) % 360
+            : (r.camBearing - SIDE_OFFSET_DEG + 360) % 360;
+        const sideBearing = (headingDeg + SIDE_OFFSET_DEG) % 360;
+
+        // Keep target tightly anchored near the runner so the tall column frames the center
+        const leadIdx = Math.min(maxIdx, i0 + (activeHl ? 0 : 2));
+        const targetLon = activeHl ? runnerLon : lerp(runnerLon, segs[leadIdx].visLon, 0.25);
+        const targetLat = activeHl ? runnerLat : lerp(runnerLat, segs[leadIdx].visLat, 0.25);
+
+        const overlapW =
+          splitLanesRef.current && curAnalysis.hasOverlap
+            ? segs[i0].overlapWeight ?? 0
+            : 0;
+        const baseZoom = computeBaseChaseZoom(curAnalysis.totalDistM) + r.userZoomOffset;
+        const targetZoom = activeHl
+          ? Math.max(11.5, Math.min(17.5, baseZoom + 0.45 - overlapW * 0.1))
+          : Math.max(11.5, Math.min(17.5, baseZoom - turnFactor * 0.35));
+        const targetPitch = activeHl
+          ? lerp(64, 60, overlapW)
+          : lerp(65, 60, overlapW) - turnFactor * 2.5;
+
+        // Gentle parallax sweep around the side angle while paused at a key moment POI
+        const desiredBearing =
+          activeHl && activeHl.id !== "start"
+            ? r.orbitStartBearing + Math.sin(hlProgress * Math.PI) * 16
+            : sideBearing;
+
+        if (!r.camInitialized) {
+          r.camLon = targetLon;
+          r.camLat = targetLat;
+          r.camBearing = desiredBearing;
+          r.camInitialized = true;
+          r.isProgrammaticMove = true;
+          try {
+            map.easeTo({
+              center: [targetLon, targetLat],
+              zoom: targetZoom,
+              pitch: targetPitch,
+              bearing: desiredBearing,
+              duration: 680,
+            });
+          } finally {
+            r.isProgrammaticMove = false;
+          }
+        } else if (activeHl?.id === "start" && r.pauseElapsedMs < 680) {
+          // Allow initial easeTo to settle cleanly
+        } else {
+          const posAlpha = 1 - Math.exp(-dt * (activeHl ? 3.8 : 4.6));
+          const rotAlpha = 1 - Math.exp(-dt * (activeHl ? 2.6 : 1.15));
+          r.camLon = lerp(r.camLon, targetLon, posAlpha);
+          r.camLat = lerp(r.camLat, targetLat, posAlpha);
+          r.camBearing = lerpAngleDeg(r.camBearing, desiredBearing, rotAlpha);
+          const preserveActiveZoom = now < r.userZoomingUntilMs;
+          r.isProgrammaticMove = true;
+          try {
+            map.jumpTo({
+              center: [r.camLon, r.camLat],
+              zoom: preserveActiveZoom
+                ? map.getZoom()
+                : lerp(map.getZoom(), targetZoom, 1 - Math.exp(-dt * 2.1)),
+              pitch: lerp(map.getPitch(), targetPitch, 1 - Math.exp(-dt * 2.1)),
+              bearing: r.camBearing,
+            });
+          } finally {
+            r.isProgrammaticMove = false;
+          }
+        }
+      }
+
+      drawProjectedOverlay(map);
+
+      if (now - lastEmitTs >= 45 || activeHl !== null) {
+        lastEmitTs = now;
+        setReplayState({
+          active: true,
+          paused: r.paused,
+          freeLook: r.userFreeLook,
+          progressIdx: r.progressIdx,
+          highlight: activeHl,
+          highlightProgress: hlProgress,
+        });
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [replayState.active, basemap, fitFullRoute3D, stopReplay]);
+
+  const handleRecenterReplay = () => {
+    const r = replayRef.current;
+    if (!r.active) return;
+    r.userFreeLook = false;
+    r.userInteracting = false;
+    r.userFreeLookUntilMs = 0;
+    r.userZoomOffset = 0;
+    r.userZoomingUntilMs = 0;
+    const map = mapRef.current;
+    if (map) {
+      const c = map.getCenter();
+      r.camLon = c.lng;
+      r.camLat = c.lat;
+      r.camBearing = map.getBearing();
+    }
+    setReplayState((prev) => ({ ...prev, freeLook: false }));
+  };
+
+  const handleToggleReplayPause = () => {
+    const r = replayRef.current;
+    if (!r.active) return;
+    r.paused = !r.paused;
+    if (!r.paused && mapRef.current) {
+      // Seed camera cleanly from wherever the user left it so resume never snaps
+      const c = mapRef.current.getCenter();
+      r.camLon = c.lng;
+      r.camLat = c.lat;
+      r.camBearing = mapRef.current.getBearing();
+      r.userFreeLook = false;
+      r.userInteracting = false;
+    }
+    setReplayState((prev) => ({ ...prev, paused: r.paused, freeLook: r.userFreeLook }));
+  };
+
+  const handleSkipHighlight = () => {
+    const r = replayRef.current;
+    if (!r.active || r.activeHighlightIdx < 0) return;
+    const hl = replayHighlightsRef.current[r.activeHighlightIdx];
+    r.activeHighlightIdx = -1;
+    r.pauseElapsedMs = 0;
+    if (hl?.id === "finish") {
+      stopReplay(true);
+      return;
+    }
+    // Always return to Effort base layer when skipping a highlight
+    if (colorModeRef.current !== "effort") {
+      setColorMode("effort");
+    }
+    setShowWindFlow(false);
+    setReplayState((prev) => ({ ...prev, highlight: null, highlightProgress: 0 }));
+  };
+
+  const handleScrubReplay = (frac: number) => {
+    const maxIdx = Math.max(1, analysisRef.current.segments.length - 1);
+    const clamped = Math.max(0, Math.min(1, frac));
+    const r = replayRef.current;
+    r.progressIdx = clamped * maxIdx;
+    r.activeHighlightIdx = -1;
+    r.pauseElapsedMs = 0;
+    r.triggeredIds.clear();
+    for (const hl of replayHighlightsRef.current) {
+      if (hl.idx < r.progressIdx) r.triggeredIds.add(hl.id);
+    }
+    r.camInitialized = false;
+    if (colorModeRef.current !== "effort") {
+      setColorMode("effort");
+    }
+    setShowWindFlow(false);
+    if (mapRef.current) {
+      pushSegmentsToSources(mapRef.current);
+      drawProjectedOverlay(mapRef.current);
+    }
+    setReplayState((prev) => ({
+      ...prev,
+      progressIdx: r.progressIdx,
+      highlight: null,
+      highlightProgress: 0,
+    }));
+  };
 
   // Draw 2D Grid schematic canvas (re-renders smoothly on hover too)
   useEffect(() => {
@@ -1907,9 +3010,9 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             }
           }
 
-          // Animated route progression pulse (START -> FINISH)
+          // Animated route progression pulse (hidden during guided 3D Run Replay)
           const segs = analysisRef.current.segments;
-          if (segs.length >= 2) {
+          if (!replayRef.current.active && segs.length >= 2) {
             let projectPt: ((lon: number, lat: number) => { x: number; y: number }) | null = null;
             if (basemapRef.current !== "schematic" && map) {
               projectPt = (lon, lat) => map.project([lon, lat]);
@@ -2022,10 +3125,30 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     >
       <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-0 sm:min-h-[540px]">
       <div className="px-3 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--grey-dark)] flex items-center justify-between gap-2 font-mono-tech text-xs">
-        <span className="font-bold whitespace-nowrap shrink-0">
-          <span className="sm:hidden">Map</span>
-          <span className="hidden sm:inline">Route Map</span>
-        </span>
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="font-bold whitespace-nowrap shrink-0">
+            <span className="sm:hidden">Map</span>
+            <span className="hidden sm:inline">Route Map</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => (replayState.active ? stopReplay(true) : startReplay())}
+            disabled={analysis.segments.length < 4}
+            className={`inline-flex items-center gap-1.5 border px-2 py-1 text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 transition-colors ${
+              replayState.active
+                ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)]"
+                : "border-[var(--orange-safety)] text-[var(--orange-vivid)] hover:bg-[var(--orange-safety)] hover:text-[var(--black-ink)]"
+            }`}
+          >
+            {replayState.active ? (
+              <X className="w-3 h-3 shrink-0" strokeWidth={2.5} />
+            ) : (
+              <Play className="w-3 h-3 shrink-0 fill-current" />
+            )}
+            <span className="sm:hidden">{replayState.active ? "Stop" : "Run"}</span>
+            <span className="hidden sm:inline">{replayState.active ? "Stop Run" : "3D Run"}</span>
+          </button>
+        </div>
         <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
           {(
             [
@@ -2540,6 +3663,143 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           ) : null}
         </div>
       )}
+
+      {/* Guided 3D Run Replay Controls & Highlight Callout */}
+      {replayState.active && (() => {
+        const segs = analysis.segments;
+        const maxIdx = Math.max(1, segs.length - 1);
+        const curIdx = Math.max(0, Math.min(maxIdx, Math.round(replayState.progressIdx)));
+        const curSeg = segs[curIdx];
+        const fracPct = Math.max(0, Math.min(100, (replayState.progressIdx / maxIdx) * 100));
+        const hl = replayState.highlight;
+        const livePace = curSeg
+          ? mode === "cycling"
+            ? `${(curSeg.v_seg_ms * 3.6).toFixed(1)} km/h`
+            : `${formatPaceSec(1000 / Math.max(0.5, curSeg.v_seg_ms))}/km`
+          : "--";
+        const curKm = curSeg ? (curSeg.cumDistM / 1000).toFixed(2) : "0.00";
+        const layerBadge =
+          colorMode === "effort"
+            ? "Effort"
+            : colorMode === "pace"
+              ? mode === "cycling"
+                ? "Speed"
+                : "Pace"
+              : colorMode === "hr"
+                ? "HR"
+                : "Wind";
+
+        return (
+          <div className="border-t border-[var(--orange-safety)]/80 bg-[#0b0b0b] px-3.5 sm:px-5 py-2.5 font-mono-tech text-[11px] sm:text-xs text-[var(--white)] tabular-nums space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
+                {hl ? (
+                  <>
+                    <span
+                      className="px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#040301] shrink-0"
+                      style={{ backgroundColor: hl.accent }}
+                    >
+                      {hl.label}
+                    </span>
+                    <span className="font-bold text-[var(--white)]">{curKm} km</span>
+                    <span className="text-[#c9cac8]">{hl.detail}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="border border-[var(--grey-mid)] px-1.5 py-0.5 text-[10px] font-bold text-[#c9cac8] uppercase shrink-0">
+                      {layerBadge}
+                    </span>
+                    <span className="font-bold text-[var(--orange-vivid)]">{curKm} km</span>
+                    <span className="text-[var(--white)] font-semibold">{livePace}</span>
+                    {curSeg?.hr != null && (
+                      <span className="text-[#c9cac8]">{Math.round(curSeg.hr)} bpm</span>
+                    )}
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {replayState.freeLook && !replayState.paused && (
+                  <button
+                    type="button"
+                    onClick={handleRecenterReplay}
+                    className="inline-flex items-center gap-1 border border-[var(--orange-safety)] px-2 py-1 text-[10px] font-bold text-[var(--orange-vivid)] hover:bg-[var(--orange-safety)] hover:text-[var(--black-ink)] cursor-pointer"
+                  >
+                    Follow
+                  </button>
+                )}
+                {hl && hl.id !== "finish" && (
+                  <button
+                    type="button"
+                    onClick={handleSkipHighlight}
+                    className="inline-flex items-center gap-1 border border-[var(--grey-mid)] px-2 py-1 text-[10px] font-bold text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer"
+                  >
+                    <SkipForward className="w-3 h-3" />
+                    <span>Next</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleToggleReplayPause}
+                  className="inline-flex items-center gap-1 border border-[var(--grey-mid)] px-2 py-1 text-[10px] font-bold text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer"
+                >
+                  {replayState.paused ? (
+                    <Play className="w-3 h-3 fill-current" />
+                  ) : (
+                    <Pause className="w-3 h-3" />
+                  )}
+                  <span>{replayState.paused ? "Resume" : "Pause"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopReplay(true)}
+                  aria-label="Exit 3D Run replay"
+                  className="border border-[var(--grey-dark)] px-2 py-1 text-[10px] text-[var(--grey-mid)] hover:text-[var(--white)] cursor-pointer"
+                >
+                  Exit
+                </button>
+              </div>
+            </div>
+
+            {/* Interactive scrub progress bar */}
+            <div
+              role="slider"
+              aria-label="3D Run replay progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(fracPct)}
+              tabIndex={0}
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                if (rect.width > 0) {
+                  handleScrubReplay((e.clientX - rect.left) / rect.width);
+                }
+              }}
+              className="relative h-2 w-full bg-[var(--grey-dark)] cursor-pointer overflow-hidden"
+            >
+              <div
+                className="h-full transition-[width] duration-75"
+                style={{
+                  width: `${fracPct}%`,
+                  backgroundColor: hl ? hl.accent : "#f8521e",
+                }}
+              />
+              {replayHighlights.map((m) => {
+                const leftPct = (m.idx / maxIdx) * 100;
+                if (m.id === "start" || m.id === "finish") return null;
+                return (
+                  <span
+                    key={m.id}
+                    className="absolute top-0 bottom-0 w-[2px] bg-white/80 pointer-events-none"
+                    style={{ left: `${leftPct}%` }}
+                    title={`${m.label} (${(segs[m.idx]?.cumDistM / 1000).toFixed(1)} km)`}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       <div className="flex flex-wrap justify-between items-center gap-2 sm:gap-3 border-t border-[var(--grey-dark)] px-3.5 sm:px-5 py-2 sm:py-2.5 bg-[#0a0a0a] font-mono-tech text-[10px] sm:text-[11px]">
         {colorMode === "effort" && (
