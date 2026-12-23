@@ -165,13 +165,15 @@ export function analyzeRouteGeometry(
   // 3. Detect overlapping passes (both opposing out-and-back and same-direction multi-lap)
   const rawOverlap = new Float64Array(n);
   const sameDirSecondPass = new Uint8Array(n);
+  const opposingPartner = new Int32Array(n).fill(-1);
   let opposingCount = 0;
   let sameDirCount = 0;
   const overlapRadiusM = Math.min(85, Math.max(55, laneOffsetM * 2.2));
 
   for (let i = 0; i < n; i++) {
     const si = rawSegments[i];
-    let hasOpp = false;
+    let bestOppIdx = -1;
+    let bestOppDist = Infinity;
     let hasSameLater = false;
     let hasSameEarlier = false;
     for (let j = 0; j < n; j++) {
@@ -180,17 +182,20 @@ export function analyzeRouteGeometry(
       const dM = haversineM(si.lat, si.lon, rawSegments[j].lat, rawSegments[j].lon);
       if (dM <= overlapRadiusM) {
         const dot = fx[i] * fx[j] + fy[i] * fy[j];
-        if (dot < -0.2) {
-          hasOpp = true;
-          break;
-        } else if (dot > 0.35) {
+        if (dot < -0.25) {
+          if (dM < bestOppDist) {
+            bestOppDist = dM;
+            bestOppIdx = j;
+          }
+        } else if (dot > 0.35 && bestOppIdx === -1) {
           if (j < i) hasSameEarlier = true;
           else hasSameLater = true;
         }
       }
     }
-    if (hasOpp) {
+    if (bestOppIdx !== -1) {
       rawOverlap[i] = 1;
+      opposingPartner[i] = bestOppIdx;
       opposingCount++;
     } else if (hasSameEarlier || hasSameLater) {
       rawOverlap[i] = 1;
@@ -202,35 +207,101 @@ export function analyzeRouteGeometry(
   const overlapFraction = (opposingCount + sameDirCount) / Math.max(1, n);
   const hasOverlap = overlapFraction >= 0.12 || opposingCount >= 6 || sameDirCount >= 8;
 
-  // 4. Detect 180-degree Turnaround apex if out-and-back behavior exists
+  // 4. Detect true 180-degree turnaround apex using mirrored opposing-track symmetry + ~150m heading reversal
+  //    (prevents 90-degree bends or mid-route roundabouts from ever triggering a false turnaround).
   let turnaroundIdx: number | null = null;
   let turnaroundKm: number | null = null;
   const isOutAndBack = opposingCount >= Math.max(6, Math.floor(n * 0.15));
 
+  const meanHeadingVec = (fromIdx: number, toIdx: number): [number, number] | null => {
+    const lo = Math.max(0, fromIdx);
+    const hi = Math.min(n - 1, toIdx);
+    if (lo > hi) return null;
+    let sx = 0;
+    let sy = 0;
+    for (let k = lo; k <= hi; k++) {
+      sx += fx[k];
+      sy += fy[k];
+    }
+    const len = Math.hypot(sx, sy);
+    if (len < 1e-6) return null;
+    return [sx / len, sy / len];
+  };
+
+  const countBehindDist = (idx: number, targetM: number): number => {
+    let k = idx - 1;
+    while (k > 0 && cumDistM[idx] - cumDistM[k] < targetM) k--;
+    return Math.max(2, idx - k);
+  };
+
+  const countAheadDist = (idx: number, targetM: number): number => {
+    let k = idx + 1;
+    while (k < n - 1 && cumDistM[k] - cumDistM[idx] < targetM) k++;
+    return Math.max(2, k - idx);
+  };
+
   if (isOutAndBack && n >= 8) {
-    // Score candidate turnaround vertices near the farthest point from Start where opposing overlap pivots
     const startLat = rawSegments[0].lat;
     const startLon = rawSegments[0].lon;
-    let bestIdx = Math.floor(n * 0.5);
+    let bestIdx = -1;
     let bestScore = -Infinity;
 
-    const minSearch = Math.max(2, Math.floor(n * 0.15));
-    const maxSearch = Math.min(n - 3, Math.ceil(n * 0.85));
+    const minSearch = Math.max(2, Math.floor(n * 0.08));
+    const maxSearch = Math.min(n - 3, Math.ceil(n * 0.92));
+
     for (let i = minSearch; i <= maxSearch; i++) {
+      // Mirrored inbound/outbound symmetry: segments just before `i` should pair with
+      // opposing-direction segments just after `i` at matching distances from `i`.
+      const maxProbe = Math.min(20, i, n - 1 - i);
+      let symMatches = 0;
+      let weightedSym = 0;
+      for (let k = 1; k <= maxProbe; k++) {
+        const preIdx = i - k;
+        const oppIdx = opposingPartner[preIdx];
+        if (oppIdx <= i) continue;
+        const dPre = cumDistM[i] - cumDistM[preIdx];
+        const dPost = cumDistM[oppIdx] - cumDistM[i];
+        const idxGap = oppIdx - i;
+        if (
+          idxGap <= Math.max(10, k * 1.65 + 6) &&
+          dPost <= Math.max(220, dPre * 1.5 + 160)
+        ) {
+          symMatches++;
+          // Closer pairs to the apex carry slightly higher weight so the pin lands dead-center
+          weightedSym += 1 + Math.max(0, (maxProbe - k) / Math.max(1, maxProbe)) * 0.5;
+        }
+      }
+
+      if (symMatches < 2) continue;
+
+      // Average heading over ~150m before vs ~150m after `i` to distinguish true 180° turns
+      // from mid-route 90° corners or roundabouts.
+      const preSpan = countBehindDist(i, 150);
+      const postSpan = countAheadDist(i, 150);
+      const preVec = meanHeadingVec(i - preSpan, i - 1);
+      const postVec = meanHeadingVec(i + 1, i + postSpan);
+      let reversalDot = 0;
+      if (preVec && postVec) {
+        reversalDot = preVec[0] * postVec[0] + preVec[1] * postVec[1];
+      }
+
+      // Require clear directional reversal (~105°+) unless symmetry is overwhelming
+      if (reversalDot > -0.25 && symMatches < 6) continue;
+
       const distFromStart = haversineM(startLat, startLon, rawSegments[i].lat, rawSegments[i].lon);
-      // Local heading reversal across +/- 3 segments
-      const iPre = Math.max(0, i - 3);
-      const iPost = Math.min(n - 1, i + 3);
-      const reversalDot = fx[iPre] * fx[iPost] + fy[iPre] * fy[iPost];
-      const reversalBonus = reversalDot < -0.2 ? (-reversalDot) * 280 : 0;
-      const score = distFromStart + reversalBonus;
+      const reversalScore = Math.max(0, -reversalDot) * 420;
+      const score = weightedSym * 160 + reversalScore + distFromStart * 0.12;
+
       if (score > bestScore) {
         bestScore = score;
         bestIdx = i;
       }
     }
-    turnaroundIdx = bestIdx;
-    turnaroundKm = Number((cumDistM[bestIdx] / 1000).toFixed(2));
+
+    if (bestIdx !== -1) {
+      turnaroundIdx = bestIdx;
+      turnaroundKm = Number((cumDistM[bestIdx] / 1000).toFixed(2));
+    }
   }
 
   // 5. Smooth overlap weights over +/- 2 segments for seamless transition
@@ -254,8 +325,25 @@ export function analyzeRouteGeometry(
   const segments: DisplaySegment[] = rawSegments.map((s, i) => {
     const { relation, align } = classifyRelativeWind(s.bearing, s.wind_from_deg);
     let leg: LegDirection = "loop";
+    const oppIdx = opposingPartner[i];
     if (isOutAndBack && turnaroundIdx !== null) {
-      leg = i <= turnaroundIdx ? "outbound" : "return";
+      // If a spur/secondary out-and-back places both opposing lanes on the same side of the
+      // primary turnaround, label the earlier pass "outbound" and the later pass "return"
+      // so parallel opposing lanes never both read "Returning".
+      if (oppIdx !== -1) {
+        const sameSideOfTurn =
+          (i <= turnaroundIdx && oppIdx <= turnaroundIdx) ||
+          (i > turnaroundIdx && oppIdx > turnaroundIdx);
+        if (sameSideOfTurn) {
+          leg = i < oppIdx ? "outbound" : "return";
+        } else {
+          leg = i <= turnaroundIdx ? "outbound" : "return";
+        }
+      } else {
+        leg = i <= turnaroundIdx ? "outbound" : "return";
+      }
+    } else if (oppIdx !== -1) {
+      leg = i < oppIdx ? "outbound" : "return";
     }
 
     let visLat = s.lat;

@@ -944,7 +944,7 @@ export default function App() {
             )}
           </section>
 
-          {/* 3D THERMAL RIBBON VIEWPORT + WHAT-IF CONTROLS */}
+          {/* ROUTE MAP VIEWPORT + WHAT-IF CONTROLS */}
           <ThermalMapViewport
           simData={simData}
           enrichData={enrichData}

@@ -14,12 +14,23 @@ import type {
 } from "../types/telemetry";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { getTodayLocalIso } from "../utils/timezone";
+import { formatSignedForm, getReadinessMeta } from "../utils/readiness";
+
+export interface FitnessSummarySnapshot {
+  ctl: number;
+  atl: number;
+  tsb: number;
+  restStreakDays: number;
+  source: "strava" | "sample";
+}
 
 interface HeatAcclimatizationSectionProps {
   stravaStatusChecked: boolean;
   stravaConnected: boolean;
   stravaConnecting: boolean;
   onConnectStrava: () => void;
+  requestedViewMode?: { mode: "heat" | "fitness"; seq: number } | null;
+  onFitnessSummary?: (summary: FitnessSummarySnapshot | null) => void;
 }
 
 type RangeWindow = "730" | "365" | "180" | "90" | "30";
@@ -180,6 +191,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   stravaConnected,
   stravaConnecting,
   onConnectStrava,
+  requestedViewMode = null,
+  onFitnessSummary,
 }) => {
   const [report, setReport] = useState<HeatAcclimatizationReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -222,6 +235,28 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [showScoreInfo]);
+
+  useEffect(() => {
+    if (!requestedViewMode) return;
+    setViewMode(requestedViewMode.mode);
+    setHoverIdx(null);
+  }, [requestedViewMode]);
+
+  useEffect(() => {
+    if (!onFitnessSummary) return;
+    if (!report?.fitness || (report.source === "strava" && report.totals.weatherMatchedSessions === 0)) {
+      onFitnessSummary(null);
+      return;
+    }
+    const cur = report.fitness.current;
+    onFitnessSummary({
+      ctl: cur.ctl,
+      atl: cur.atl,
+      tsb: cur.tsb,
+      restStreakDays: cur.restStreakDays,
+      source: report.source,
+    });
+  }, [report, onFitnessSummary]);
 
   const clearPollTimer = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -1646,10 +1681,38 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         fitnessReport &&
         (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
           <div className="mt-3 space-y-3">
-            {/* 3-Column KPI Strip */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-              {/* KPI 1: Current Fitness (CTL) */}
-              <div className="col-span-2 sm:col-span-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
+            {/* 4-Column KPI Strip: Current Fitness, Form/Readiness, Runs, Peak */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+              {/* KPI 1: Current Form / Readiness */}
+              {(() => {
+                const readiness = getReadinessMeta(
+                  fitnessReport.current.tsb,
+                  fitnessReport.current.restStreakDays
+                );
+                return (
+                  <div className="col-span-2 sm:col-span-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
+                        {isDemo ? "Demo form" : "Form / readiness"}
+                      </span>
+                      <span className={`text-[11px] sm:text-xs font-bold ${readiness.toneClass}`}>
+                        {readiness.label}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+                        {formatSignedForm(fitnessReport.current.tsb)}
+                      </span>
+                      <span className="text-[11px] text-[var(--grey-dark)] leading-snug">
+                        {readiness.shortHint}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* KPI 2: Current Fitness (CTL) */}
+              <div className="col-span-2 sm:col-span-1 border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
                     {isDemo ? "Demo fitness" : "Current fitness"}
@@ -1676,7 +1739,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </div>
               </div>
 
-              {/* KPI 2: Runs Count (Window-scoped) */}
+              {/* KPI 3: Runs Count (Window-scoped) */}
               <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
                 <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                   <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
@@ -1696,7 +1759,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </div>
               </div>
 
-              {/* KPI 3: Peak Fitness (Window-scoped) */}
+              {/* KPI 4: Peak Fitness (Window-scoped) */}
               <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
                 <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
                   <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">

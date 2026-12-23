@@ -101,7 +101,7 @@ function interpolateSimData(
 }
 
 type BasemapChoice = "esri-dark" | "esri-satellite" | "osm-street" | "schematic";
-type MapColorMode = "wind" | "wbgt";
+type MapColorMode = "effort" | "pace" | "hr" | "wind";
 
 interface GeoFeature<G> {
   type: "Feature";
@@ -147,7 +147,257 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
   return last[1];
 }
 
-function segmentColorHex(seg: DisplaySegment, colorMode: MapColorMode): string {
+// Distinct color ramps per map layer so Effort, Pace, HR, and Wind never look alike
+const EFFORT_STOPS: Array<[number, string]> = [
+  [0.0, "#1d4ed8"],
+  [0.24, "#60a5fa"],
+  [0.46, "#f8fafc"],
+  [0.68, "#fb923c"],
+  [0.85, "#ef4444"],
+  [1.0, "#991b1b"],
+];
+
+const PACE_STOPS: Array<[number, string]> = [
+  [0.0, "#0e7490"],
+  [0.24, "#22d3ee"],
+  [0.46, "#fef9c3"],
+  [0.68, "#facc15"],
+  [0.86, "#f97316"],
+  [1.0, "#c2410c"],
+];
+
+const HR_STOPS: Array<[number, string]> = [
+  [0.0, "#64748b"],
+  [0.25, "#fecdd3"],
+  [0.48, "#fda4af"],
+  [0.68, "#fb7185"],
+  [0.85, "#e11d48"],
+  [1.0, "#881337"],
+];
+
+function stopsToCssGradient(stops: Array<[number, string]>): string {
+  return `linear-gradient(90deg, ${stops
+    .map(([v, c]) => `${c} ${Math.round(v * 100)}%`)
+    .join(", ")})`;
+}
+
+interface MapSegmentMetrics {
+  hasHr: boolean;
+  hasEffortVariation: boolean;
+  hasPaceVariation: boolean;
+  effortNorm: number[];
+  effortScore: number[];
+  paceNorm: number[];
+  hrNorm: number[];
+  gradePct: number[];
+  paceLowSecKm: number;
+  paceHighSecKm: number;
+  speedLowKmh: number;
+  speedHighKmh: number;
+  hrLowBpm: number;
+  hrHighBpm: number;
+  meanHrBpm: number | null;
+  meanSpeedMs: number;
+}
+
+function quantile(sorted: number[], q: number): number {
+  if (sorted.length === 0) return 0;
+  const pos = (sorted.length - 1) * q;
+  const base = Math.floor(pos);
+  const rest = pos - base;
+  const next = sorted[Math.min(sorted.length - 1, base + 1)];
+  return sorted[base] + (next - sorted[base]) * rest;
+}
+
+function smoothSeries(vals: number[], radius = 1): number[] {
+  const n = vals.length;
+  if (n <= 2) return vals.slice();
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    let cnt = 0;
+    const lo = Math.max(0, i - radius);
+    const hi = Math.min(n - 1, i + radius);
+    for (let j = lo; j <= hi; j++) {
+      if (Number.isFinite(vals[j])) {
+        sum += vals[j];
+        cnt++;
+      }
+    }
+    out[i] = cnt > 0 ? sum / cnt : vals[i];
+  }
+  return out;
+}
+
+function normalizePercentile(
+  vals: number[],
+  lowQ = 0.06,
+  highQ = 0.94,
+  minSpread = 1e-4
+): { norm: number[]; low: number; high: number; hasVariation: boolean } {
+  const finite = vals.filter((v) => Number.isFinite(v)).slice().sort((a, b) => a - b);
+  if (finite.length < 2) {
+    return { norm: vals.map(() => 0.45), low: finite[0] ?? 0, high: finite[0] ?? 0, hasVariation: false };
+  }
+  const low = quantile(finite, lowQ);
+  const high = quantile(finite, highQ);
+  const spread = high - low;
+  if (spread < minSpread) {
+    return { norm: vals.map(() => 0.45), low, high, hasVariation: false };
+  }
+  return {
+    norm: vals.map((v) =>
+      Number.isFinite(v) ? Math.max(0, Math.min(1, (v - low) / spread)) : 0.45
+    ),
+    low,
+    high,
+    hasVariation: true,
+  };
+}
+
+function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
+  const n = segs.length;
+  if (n === 0) {
+    return {
+      hasHr: false,
+      hasEffortVariation: false,
+      hasPaceVariation: false,
+      effortNorm: [],
+      effortScore: [],
+      paceNorm: [],
+      hrNorm: [],
+      gradePct: [],
+      paceLowSecKm: 300,
+      paceHighSecKm: 240,
+      speedLowKmh: 10,
+      speedHighKmh: 30,
+      hrLowBpm: 130,
+      hrHighBpm: 175,
+      meanHrBpm: null,
+      meanSpeedMs: 0,
+    };
+  }
+
+  // Segment-to-segment grade from elevation delta and cumulative distance
+  const rawGrade = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    const prev = segs[Math.max(0, i - 1)];
+    const next = segs[Math.min(n - 1, i + 1)];
+    const dDist = Math.max(10, next.cumDistM - prev.cumDistM);
+    const dEle = next.ele - prev.ele;
+    rawGrade[i] = Math.max(-0.22, Math.min(0.22, dEle / dDist));
+  }
+  const grade = smoothSeries(rawGrade, 1);
+  const gradePct = grade.map((g) => Number((g * 100).toFixed(1)));
+
+  // Speed & grade-adjusted metabolic cost (uphill adds significant effort even as speed drops)
+  const rawSpeed = segs.map((s) => Math.max(0.6, Math.min(18, s.v_seg_ms)));
+  const speed = smoothSeries(rawSpeed, 1);
+  const meanSpeedMs = speed.reduce((a, b) => a + b, 0) / n;
+
+  const paceStats = normalizePercentile(speed, 0.08, 0.92, 0.08);
+  const speedLowKmh = Number((paceStats.low * 3.6).toFixed(1));
+  const speedHighKmh = Number((paceStats.high * 3.6).toFixed(1));
+  const paceLowSecKm = Math.round(1000 / Math.max(0.6, paceStats.low));
+  const paceHighSecKm = Math.round(1000 / Math.max(0.6, paceStats.high));
+
+  // Grade-adjusted speed factor (Minetti-inspired linear slope for visual clarity)
+  const gapRaw = speed.map((v, i) => {
+    const g = grade[i];
+    const slopeFactor = g >= 0 ? 1 + g * 4.5 : Math.max(0.75, 1 + g * 1.8);
+    return v * slopeFactor;
+  });
+  const gapStats = normalizePercentile(gapRaw, 0.06, 0.94, 0.06);
+
+  // Aero / headwind power proxy
+  const aeroRaw = segs.map((s) => Math.max(0, s.p_aero_w));
+  const aeroStats = normalizePercentile(smoothSeries(aeroRaw, 1), 0.08, 0.92, 3.0);
+
+  // Heart rate channel (requires >=30% valid coverage)
+  const validHrCount = segs.filter((s) => s.hr != null && s.hr >= 45 && s.hr <= 220).length;
+  const hasHr = n >= 2 && validHrCount >= Math.max(2, Math.floor(n * 0.3));
+  let hrNorm = new Array<number>(n).fill(0.45);
+  let hrLowBpm = 130;
+  let hrHighBpm = 175;
+  let meanHrBpm: number | null = null;
+
+  if (hasHr) {
+    const filledHr = new Array<number>(n).fill(NaN);
+    let sumHr = 0;
+    let cntHr = 0;
+    let lastValid = NaN;
+    for (let i = 0; i < n; i++) {
+      const h = segs[i].hr;
+      if (h != null && h >= 45 && h <= 220) {
+        filledHr[i] = h;
+        lastValid = h;
+        sumHr += h;
+        cntHr++;
+      } else if (Number.isFinite(lastValid)) {
+        filledHr[i] = lastValid;
+      }
+    }
+    const firstValid = filledHr.find((h) => Number.isFinite(h)) ?? 140;
+    for (let i = 0; i < n; i++) {
+      if (!Number.isFinite(filledHr[i])) filledHr[i] = firstValid;
+    }
+    const hrSmooth = smoothSeries(filledHr, 1);
+    const hrStats = normalizePercentile(hrSmooth, 0.06, 0.94, 3.0);
+    hrNorm = hrStats.norm;
+    hrLowBpm = Math.round(hrStats.low);
+    hrHighBpm = Math.round(hrStats.high);
+    meanHrBpm = cntHr > 0 ? Math.round(sumHr / cntHr) : null;
+  }
+
+  // Combined Effort signal: HR (50%) + Grade-adjusted pace (35%) + Aero load (15%), or GAP (80%) + Aero (20%)
+  const effortBlended = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    if (hasHr) {
+      effortBlended[i] =
+        0.5 * hrNorm[i] +
+        0.35 * gapStats.norm[i] +
+        0.15 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
+    } else {
+      effortBlended[i] =
+        0.8 * gapStats.norm[i] +
+        0.2 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
+    }
+  }
+  const effortStats = normalizePercentile(smoothSeries(effortBlended, 1), 0.05, 0.95, 0.05);
+  const effortNorm = effortStats.norm;
+  const effortScore = effortNorm.map((v) => Math.round(10 + v * 88));
+
+  return {
+    hasHr,
+    hasEffortVariation: effortStats.hasVariation,
+    hasPaceVariation: paceStats.hasVariation,
+    effortNorm,
+    effortScore,
+    paceNorm: paceStats.norm,
+    hrNorm,
+    gradePct,
+    paceLowSecKm,
+    paceHighSecKm,
+    speedLowKmh,
+    speedHighKmh,
+    hrLowBpm,
+    hrHighBpm,
+    meanHrBpm,
+    meanSpeedMs,
+  };
+}
+
+function formatPaceSec(secKm: number): string {
+  const s = Math.round(secKm);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function segmentColorHex(
+  seg: DisplaySegment,
+  colorMode: MapColorMode,
+  metrics?: MapSegmentMetrics,
+  posIdx?: number
+): string {
   if (colorMode === "wind") {
     let reliefNorm = 0;
     if (!seg.deadzone && seg.v_app_ms > 0.65) {
@@ -177,14 +427,21 @@ function segmentColorHex(seg: DisplaySegment, colorMode: MapColorMode): string {
       [1.0, "#143bb8"],
     ]);
   }
-  // Continuous WBGT ramp so even 1-2C tailwind vs headwind differences stand out cleanly
-  return interpolateStops(seg.wbgt_eff, [
-    [17.5, "#9ca3af"],
-    [21.5, "#e4daad"],
-    [25.5, "#f59e0b"],
-    [29.0, "#f15007"],
-    [33.0, "#8e1b00"],
-  ]);
+
+  const i = posIdx ?? seg.idx;
+  let norm = 0.45;
+  let stops = EFFORT_STOPS;
+  if (colorMode === "effort") {
+    norm = metrics?.effortNorm[i] ?? 0.45;
+    stops = EFFORT_STOPS;
+  } else if (colorMode === "pace") {
+    norm = metrics?.paceNorm[i] ?? 0.45;
+    stops = PACE_STOPS;
+  } else if (colorMode === "hr") {
+    norm = metrics?.hrNorm[i] ?? 0.45;
+    stops = HR_STOPS;
+  }
+  return interpolateStops(norm, stops);
 }
 
 function createArrowImageData(): { width: number; height: number; data: Uint8Array } {
@@ -226,7 +483,8 @@ function ensureArrowImage(map: MapLibreMap) {
 function buildRouteGeoJson(
   analysis: RouteGeometryAnalysis,
   colorMode: MapColorMode,
-  splitActive: boolean
+  splitActive: boolean,
+  metrics: MapSegmentMetrics
 ) {
   const segs = analysis.segments;
   if (segs.length < 2) {
@@ -261,15 +519,23 @@ function buildRouteGeoJson(
     const ny = (dx / len) * halfWidthDeg;
 
     const baseM = Math.max(2, (a.ele - minEle) * 2.4 + 3);
+    const normVal =
+      colorMode === "effort"
+        ? metrics.effortNorm[i] ?? 0.45
+        : colorMode === "pace"
+          ? metrics.paceNorm[i] ?? 0.45
+          : colorMode === "hr"
+            ? metrics.hrNorm[i] ?? 0.45
+            : 0;
     const metricHeight =
       colorMode === "wind"
         ? Math.max(4, (6.5 - Math.min(6.0, a.v_app_ms)) * 9)
-        : Math.max(4, (a.wbgt_eff - 16) * 3.8);
+        : 4 + normVal * 38;
     const heightM = baseM + 10 + metricHeight;
-    const color = segmentColorHex(a, colorMode);
+    const color = segmentColorHex(a, colorMode, metrics, i);
 
     const props = {
-      idx: a.idx,
+      idx: i,
       color,
       baseM,
       heightM,
@@ -304,10 +570,10 @@ function buildRouteGeoJson(
       },
     });
 
-    if (a.deadzone) {
+    if (colorMode === "wind" && a.deadzone) {
       deadzoneFeatures.push({
         type: "Feature",
-        properties: { idx: a.idx },
+        properties: { idx: i },
         geometry: {
           type: "Point",
           coordinates: [a.visLon, a.visLat],
@@ -839,9 +1105,9 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const mapRef = useRef<MapLibreMap | null>(null);
 
   const [basemap, setBasemap] = useState<BasemapChoice>("esri-dark");
-  const [colorMode, setColorMode] = useState<MapColorMode>("wind");
+  const [colorMode, setColorMode] = useState<MapColorMode>("effort");
   const [splitLanes, setSplitLanes] = useState<boolean>(true);
-  const [showWindFlow, setShowWindFlow] = useState<boolean>(true);
+  const [showWindFlow, setShowWindFlow] = useState<boolean>(false);
   const [mapBearing, setMapBearing] = useState<number>(-15);
   const [hoveredSeg, setHoveredSeg] = useState<{
     seg: DisplaySegment;
@@ -1036,9 +1302,19 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     () => analyzeRouteGeometry(rawSegments, splitLanes),
     [rawSegments, splitLanes]
   );
+  const mapMetrics = useMemo(() => computeMapMetrics(analysis.segments), [analysis.segments]);
+
+  // Fall back gracefully if a newly loaded route lacks HR data while viewing the HR layer
+  useEffect(() => {
+    if (colorMode === "hr" && !mapMetrics.hasHr) {
+      setColorMode("effort");
+    }
+  }, [colorMode, mapMetrics.hasHr]);
 
   const analysisRef = useRef<RouteGeometryAnalysis>(analysis);
   analysisRef.current = analysis;
+  const mapMetricsRef = useRef<MapSegmentMetrics>(mapMetrics);
+  mapMetricsRef.current = mapMetrics;
   const colorModeRef = useRef<MapColorMode>(colorMode);
   colorModeRef.current = colorMode;
   const splitLanesRef = useRef<boolean>(splitLanes);
@@ -1067,7 +1343,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       lineCollection,
       arrowCollection,
       deadzoneCollection,
-    } = buildRouteGeoJson(curAnalysis, colorModeRef.current, splitLanesRef.current);
+    } = buildRouteGeoJson(
+      curAnalysis,
+      colorModeRef.current,
+      splitLanesRef.current,
+      mapMetricsRef.current
+    );
 
     (map.getSource("thermal-centerline-src") as GeoJSONSource | undefined)?.setData(
       centerlineCollection as GeoDataArg
@@ -1154,7 +1435,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       for (let i = 0; i < segs.length - 1; i++) {
         const a = map.project([segs[i].visLon, segs[i].visLat]);
         const b = map.project([segs[i + 1].visLon, segs[i + 1].visLat]);
-        ctx.strokeStyle = segmentColorHex(segs[i], colorModeRef.current);
+        ctx.strokeStyle = segmentColorHex(segs[i], colorModeRef.current, mapMetricsRef.current, i);
         ctx.beginPath();
         ctx.moveTo(a.x, a.y);
         ctx.lineTo(b.x, b.y);
@@ -1198,7 +1479,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const initialGeo = buildRouteGeoJson(
       analysisRef.current,
       colorModeRef.current,
-      splitLanesRef.current
+      splitLanesRef.current,
+      mapMetricsRef.current
     );
     const isSplit = splitLanesRef.current && analysisRef.current.hasOverlap;
     const inlineStyle = buildInlineStyle(basemap, initialGeo, isSplit);
@@ -1439,7 +1721,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       const b = segs[i + 1];
       const p1 = project2D(a.visLon, a.visLat);
       const p2 = project2D(b.visLon, b.visLat);
-      ctx.strokeStyle = segmentColorHex(a, colorMode);
+      ctx.strokeStyle = segmentColorHex(a, colorMode, mapMetrics, i);
       ctx.lineWidth = splitLanes && analysis.hasOverlap ? 5.5 : 7;
       ctx.beginPath();
       ctx.moveTo(p1.x, p1.y);
@@ -1449,7 +1731,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     drawRouteHighlightPulse(ctx, project2D, analysis, transitionPulseRef.current);
     drawRouteAnnotations(ctx, rect.width, rect.height, project2D, analysis, hoveredSeg?.seg ?? null, true);
-  }, [analysis, basemap, colorMode, splitLanes, hoveredSeg]);
+  }, [analysis, basemap, colorMode, splitLanes, hoveredSeg, mapMetrics]);
 
   // Trigger map overlay repaint when hover changes in MapLibre mode
   useEffect(() => {
@@ -1742,7 +2024,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       <div className="px-3 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--grey-dark)] flex items-center justify-between gap-2 font-mono-tech text-xs">
         <span className="font-bold whitespace-nowrap shrink-0">
           <span className="sm:hidden">Map</span>
-          <span className="hidden sm:inline">Thermal Map</span>
+          <span className="hidden sm:inline">Route Map</span>
         </span>
         <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
           {(
@@ -1775,14 +2057,21 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           <span className="hidden sm:inline text-[var(--grey-mid)] mr-1">Layer:</span>
           {(
             [
+              ["effort", "Effort", "Effort"],
+              ["pace", mode === "cycling" ? "Speed" : "Pace", mode === "cycling" ? "Speed (km/h)" : "Pace (/km)"],
+              ...(mapMetrics.hasHr ? ([["hr", "HR", "Heart Rate (bpm)"]] as Array<[MapColorMode, string, string]>) : []),
               ["wind", "Wind", "Wind Relief (m/s)"],
-              ["wbgt", "Temp °C", "Perceived Temperature (°C)"],
             ] as Array<[MapColorMode, string, string]>
           ).map(([modeId, shortLabel, fullLabel]) => (
             <button
               key={modeId}
               type="button"
-              onClick={() => setColorMode(modeId)}
+              onClick={() => {
+                setColorMode(modeId);
+                if (modeId === "wind") {
+                  setShowWindFlow(true);
+                }
+              }}
               className={`border px-2 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
                 colorMode === modeId
                   ? "border-[var(--white)] bg-[var(--white)] text-[var(--black-ink)] font-bold"
@@ -1859,43 +2148,65 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               Dew <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
             </span>
           </div>
-          <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 flex items-center gap-1.5 sm:gap-2 tabular-nums">
-            {summary && (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                className="shrink-0 sm:w-4 sm:h-4"
-                style={{
-                  transform: `rotate(${
-                    ((summary.wind_from_mean_deg + 180 - (basemap === "schematic" ? 0 : mapBearing)) % 360 +
-                      360) %
-                    360
-                  }deg)`,
-                }}
-                aria-label={`Wind blowing toward ${Math.round((summary.wind_from_mean_deg + 180) % 360)} degrees`}
-              >
-                <path
-                  d="M12 2L17 11H13.5V22H10.5V11H7L12 2Z"
-                  fill="#f8521e"
-                />
-              </svg>
-            )}
-            <span>
-              <span className="hidden sm:inline">Wind from </span>
-              <strong className="text-[var(--orange-safety)]">
-                {summary ? `${summary.wind_from_mean_deg}°` : "--"}
-              </strong>{" "}
-              →{" "}
-              <strong className="text-[var(--white)]">
-                {summary ? `${Math.round((summary.wind_from_mean_deg + 180) % 360)}°` : "--"}
-              </strong>
-              <span className="hidden sm:inline">
-                {" · "}
-                Dead-zones: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} segs</strong>
+          {colorMode === "wind" ? (
+            <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 flex items-center gap-1.5 sm:gap-2 tabular-nums">
+              {summary && (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  className="shrink-0 sm:w-4 sm:h-4"
+                  style={{
+                    transform: `rotate(${
+                      ((summary.wind_from_mean_deg + 180 - (basemap === "schematic" ? 0 : mapBearing)) % 360 +
+                        360) %
+                      360
+                    }deg)`,
+                  }}
+                  aria-label={`Wind blowing toward ${Math.round((summary.wind_from_mean_deg + 180) % 360)} degrees`}
+                >
+                  <path d="M12 2L17 11H13.5V22H10.5V11H7L12 2Z" fill="#f8521e" />
+                </svg>
+              )}
+              <span>
+                <span className="hidden sm:inline">Wind from </span>
+                <strong className="text-[var(--orange-safety)]">
+                  {summary ? `${summary.wind_from_mean_deg}°` : "--"}
+                </strong>{" "}
+                →{" "}
+                <strong className="text-[var(--white)]">
+                  {summary ? `${Math.round((summary.wind_from_mean_deg + 180) % 360)}°` : "--"}
+                </strong>
+                <span className="hidden sm:inline">
+                  {" · "}
+                  Dead-zones: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} segs</strong>
+                </span>
               </span>
-            </span>
-          </div>
+            </div>
+          ) : (
+            <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 tabular-nums">
+              {mode === "cycling" ? "Avg " : "Pace "}
+              <strong className="text-[var(--orange-safety)]">
+                {mapMetrics.meanSpeedMs > 0
+                  ? mode === "cycling"
+                    ? `${(mapMetrics.meanSpeedMs * 3.6).toFixed(1)} km/h`
+                    : `${formatPaceSec(1000 / mapMetrics.meanSpeedMs)}/km`
+                  : "--"}
+              </strong>
+              {mapMetrics.meanHrBpm != null && (
+                <>
+                  {" · "}
+                  HR <strong className="text-[var(--white)]">{mapMetrics.meanHrBpm} bpm</strong>
+                </>
+              )}
+              {summary && summary.ele_gain_m > 0 && (
+                <span className="hidden sm:inline">
+                  {" · "}
+                  Gain <strong className="text-[var(--white)]">+{Math.round(summary.ele_gain_m)} m</strong>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
         {hoveredSeg && (() => {
@@ -1917,11 +2228,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               : seg.windRelation === "TAILWIND"
                 ? "Tailwind"
                 : "Crosswind";
-          const legLabel = analysis.isOutAndBack
-            ? seg.leg === "outbound"
+          const legLabel =
+            seg.leg === "outbound"
               ? "Going"
-              : "Returning"
-            : null;
+              : seg.leg === "return"
+                ? "Returning"
+                : null;
           const paceOrSpeedLabel = mode === "cycling" ? "Speed" : "Pace";
           const paceOrSpeedVal =
             mode === "cycling"
@@ -1930,7 +2242,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   const spk = Math.round(1000 / Math.max(0.5, seg.v_seg_ms));
                   return `${Math.floor(spk / 60)}:${String(spk % 60).padStart(2, "0")} /km`;
                 })();
-          const exactSegColor = segmentColorHex(seg, colorMode);
+          const segPos = Math.max(0, Math.min(analysis.segments.length - 1, seg.idx));
+          const exactSegColor = segmentColorHex(seg, colorMode, mapMetrics, segPos);
+          const effortVal = mapMetrics.effortScore[segPos] ?? 50;
+          const gradeVal = mapMetrics.gradePct[segPos] ?? 0;
 
           return (
             <div
@@ -1948,7 +2263,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                     ? legLabel
                       ? `${legLabel} · ${windLabel}`
                       : windLabel
-                    : legLabel ?? "Route"}
+                    : legLabel
+                      ? `${legLabel}${Math.abs(gradeVal) >= 0.5 ? ` · ${gradeVal > 0 ? "+" : ""}${gradeVal.toFixed(1)}%` : ""}`
+                      : Math.abs(gradeVal) >= 0.5
+                        ? `${gradeVal > 0 ? "+" : ""}${gradeVal.toFixed(1)}% grade`
+                        : colorMode === "effort"
+                          ? "Effort"
+                          : colorMode === "pace"
+                            ? paceOrSpeedLabel
+                            : "Heart Rate"}
                 </span>
               </div>
 
@@ -1962,16 +2285,22 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   </div>
                 ) : (
                   <div className="flex items-baseline justify-between gap-6">
-                    <span className="text-[#b4b6b8] font-medium">Perceived Temp</span>
-                    <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
-                      {seg.wbgt_eff.toFixed(1)} °C
+                    <span className="text-[#b4b6b8] font-medium">Effort</span>
+                    <strong
+                      className="text-[15px] font-bold"
+                      style={{ color: colorMode === "effort" ? exactSegColor : "#f5f5f3" }}
+                    >
+                      {effortVal} / 100
                     </strong>
                   </div>
                 )}
 
                 <div className="flex items-baseline justify-between gap-6">
                   <span className="text-[#b4b6b8] font-medium">{paceOrSpeedLabel}</span>
-                  <strong className="text-[15px] font-bold text-[var(--white)]">
+                  <strong
+                    className="text-[15px] font-bold"
+                    style={{ color: colorMode === "pace" ? exactSegColor : "#f5f5f3" }}
+                  >
                     {paceOrSpeedVal}
                   </strong>
                 </div>
@@ -1979,7 +2308,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 {seg.hr != null && (
                   <div className="flex items-baseline justify-between gap-6">
                     <span className="text-[#b4b6b8] font-medium">Heart Rate</span>
-                    <strong className="text-[15px] font-bold text-[var(--white)]">
+                    <strong
+                      className="text-[15px] font-bold"
+                      style={{ color: colorMode === "hr" ? exactSegColor : "#f5f5f3" }}
+                    >
                       {Math.round(seg.hr)} bpm
                     </strong>
                   </div>
@@ -2093,7 +2425,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
         {isLoading && !previewPending && (
           <div className="absolute inset-0 bg-[#040301]/65 z-20 flex items-center justify-center font-mono-tech text-xs text-[var(--orange-vivid)]">
-            Calculating heat strain...
+            Analyzing route...
           </div>
         )}
       </div>
@@ -2210,17 +2542,60 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       )}
 
       <div className="flex flex-wrap justify-between items-center gap-2 sm:gap-3 border-t border-[var(--grey-dark)] px-3.5 sm:px-5 py-2 sm:py-2.5 bg-[#0a0a0a] font-mono-tech text-[10px] sm:text-[11px]">
-        {colorMode === "wbgt" && (
-          <div className="flex items-center gap-2">
-            <span className="hidden sm:inline">Perceived Temperature:</span>
-            <span>18°C</span>
-            <div
-              className="w-[100px] sm:w-[140px] h-2.5 border border-[var(--grey-mid)]"
-              style={{
-                background: "linear-gradient(90deg, #9ca3af 0%, #e4daad 30%, #f59e0b 58%, #f15007 80%, #8e1b00 100%)",
-              }}
-            />
-            <span>33°C+</span>
+        {colorMode === "effort" && (
+          <div className="flex items-center justify-between w-full gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span className="hidden sm:inline">Effort:</span>
+              <span>Easy</span>
+              <div
+                className="w-[110px] sm:w-[170px] h-2.5 border border-[var(--grey-mid)]"
+                style={{ background: stopsToCssGradient(EFFORT_STOPS) }}
+              />
+              <span>Peak</span>
+            </div>
+            <span className="hidden sm:inline text-[var(--grey-mid)]">
+              {mapMetrics.hasHr ? "HR + grade-adjusted pace + wind" : "Grade-adjusted pace + wind"}
+            </span>
+          </div>
+        )}
+        {colorMode === "pace" && (
+          <div className="flex items-center justify-between w-full gap-2 tabular-nums">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span className="hidden sm:inline">{mode === "cycling" ? "Speed:" : "Pace:"}</span>
+              <span>
+                {mode === "cycling"
+                  ? `${mapMetrics.speedLowKmh} km/h`
+                  : `${formatPaceSec(mapMetrics.paceLowSecKm)}/km`}
+              </span>
+              <div
+                className="w-[110px] sm:w-[170px] h-2.5 border border-[var(--grey-mid)]"
+                style={{ background: stopsToCssGradient(PACE_STOPS) }}
+              />
+              <span>
+                {mode === "cycling"
+                  ? `${mapMetrics.speedHighKmh} km/h`
+                  : `${formatPaceSec(mapMetrics.paceHighSecKm)}/km`}
+              </span>
+            </div>
+            <span className="hidden sm:inline text-[var(--grey-mid)]">
+              {mode === "cycling" ? "Slower → Faster" : "Slower → Faster (relative to run)"}
+            </span>
+          </div>
+        )}
+        {colorMode === "hr" && (
+          <div className="flex items-center justify-between w-full gap-2 tabular-nums">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span className="hidden sm:inline">Heart Rate:</span>
+              <span>{mapMetrics.hrLowBpm} bpm</span>
+              <div
+                className="w-[110px] sm:w-[170px] h-2.5 border border-[var(--grey-mid)]"
+                style={{ background: stopsToCssGradient(HR_STOPS) }}
+              />
+              <span>{mapMetrics.hrHighBpm} bpm</span>
+            </div>
+            <span className="hidden sm:inline text-[var(--grey-mid)]">
+              Low → Peak HR on this route
+            </span>
           </div>
         )}
         {colorMode === "wind" && (
