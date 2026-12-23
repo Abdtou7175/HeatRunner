@@ -1,69 +1,75 @@
 # HeatRunner
 
-HeatRunner is a web application designed for runners and cyclists to optimize their outdoor training schedules by analyzing route-specific heat stress, temperature, and wind relief. 
+See how heat, humidity, direct sun, and wind actually hit every stretch of your route — built for runners and cyclists who train outdoors in tough conditions.
 
-When training outdoors, ambient weather reports fail to capture how wind direction, direct solar radiation, and route geometry interact with your pace. HeatRunner processes your GPX routes or Strava activities to show you exactly how wind and heat impact your effort across every segment of your workout.
+**[Try it live at heatrunner.cloud.run](https://heatrunner.cloud.run/)**
 
----
+![HeatRunner 3D route map showing split lanes and effort coloring over a 10 km loop](docs/screenshots/route-map.png)
 
-## Why HeatRunner Matters
+## Why I built it
 
-Outdoor training performance and safety are heavily dictated by microclimate conditions that standard weather apps miss. Headwinds increase resistance, direct sun spikes thermal strain, and returning along the same path means facing entirely different wind conditions than your outbound leg. HeatRunner helps athletes:
-- **Avoid Overheating:** Identify high-strain segments before heading out.
-- **Find Optimal Start Times:** Compare different departure hours to find the coolest conditions for your schedule.
-- **Leverage Wind Relief:** See precisely where tailwinds push you forward and where headwinds slow you down.
+A regular weather app tells you it's 34°C. It doesn't tell you that you're running into a headwind on the way back, baking in direct sun on the exposed stretch, or that leaving two hours earlier would drop the perceived temperature by 7°C.
 
----
+HeatRunner takes a `.gpx` file or a Strava activity and pairs your actual GPS track and pace with hourly weather data, so you can see where heat and wind help you, where they slow you down, and when a run would have felt much better.
 
-## Core Features
+## What it does
 
-### 1. Route Ingestion & Integration
-- **GPX File Upload:** Drag and drop or upload any standard `.gpx` activity file to instantly parse GPS coordinates, elevation, heart rate, and cadence.
-- **Strava OAuth Integration:** Connect your Strava account with one click to securely browse and import your recent running and cycling activities.
-- **Preloaded Demo Route:** Instantly test all features using a built-in 10 km sample route.
+- **Route input:** Upload any `.gpx` file, connect Strava via OAuth to pull recent runs/rides, or jump straight into the built-in 10 km demo route.
+- **3D & 2D thermal maps:** Built with MapLibre GL and deck.gl, with Dark, Satellite, Street, and 2D Grid basemaps. Out-and-back segments automatically split into parallel lanes so outbound and return legs stay readable.
+- **Layers & wind flow:** Flip between Effort, Pace, Heart Rate, and Wind Relief views, and toggle animated wind streamlines across the map.
+- **Heat acclimatization & fitness tracking:** Connect Strava to track heat exposure, estimated blood plasma changes, and training load over up to two years (using a Banister fitness model), or preview it with simulated demo data.
+- **Better start times & telemetry:** Compares the rest of the day to suggest cooler morning/evening alternatives, estimates true-effort pace, and lines up pace, heart rate, cadence, perceived temp, and wind relief in one chart.
+- **Shareable summary cards:** Export a clean PNG summary card or copy it to your clipboard.
+- **Optional AI insights:** Uses Gemini (when `GEMINI_API_KEY` is set) to summarize how heat, wind, and acclimatization affected the session.
 
-### 2. Interactive 3D & 2D Thermal Maps
-- **Multiple Basemaps:** Switch between Dark Mode, Satellite, Street Map, and a 2D Schematic Grid.
-- **Lane Separation:** Automatically splits out-and-back route overlaps into parallel lanes so you can clearly compare outbound and inbound conditions.
-- **Live Wind Flow Streamlines:** Animate directional wind flow vectors across the map in real time.
-- **Interactive Tooltips:** Hover over any 50-meter segment of your route to inspect exact distance, wind relation (headwind, tailwind, crosswind), temperature, pace, and heart rate.
+### Heat acclimatization tracker
 
-### 3. Wind Relief & Perceived Temperature Layers
-- **Wind Relief Mode:** Visualizes aerodynamic assistance and headwind resistance across your entire track.
-- **Perceived Temperature Mode:** Colors your route by adjusted heat stress so you can spot exposed sun traps versus shaded or sheltered stretches.
+![HeatRunner heat acclimatization chart with blood plasma curve and heat session bars](docs/screenshots/heat-acclimatization.png)
 
-### 4. Practical Start-Time Alternatives
-- Evaluates your route across the 24-hour cycle to recommend practical, cooler start times (such as early morning and evening alternatives) while avoiding awkward scheduling gaps.
-- Clicking any alternative instantly previews the route under those weather conditions with a smooth map animation and comparison banner.
+### Better start times & activity telemetry
 
-### 5. Detailed Telemetry & Pacing Analysis
-- **Telemetry Charts:** Synchronized multi-channel charts for pace, heart rate, wind relief, and elevation profile.
-- **Dynamic Pacing:** Adjust your target speed or discipline mode (running vs. cycling) to recalculate thermal load instantly.
+![HeatRunner better start times comparison and dark activity telemetry chart](docs/screenshots/insights-telemetry.png)
 
----
+## Stack
 
-## Getting Started
+- **Frontend:** React 19, Vite 8, TypeScript, Tailwind CSS v4, MapLibre GL, deck.gl
+- **Backend:** Express, `tsx` (dev), `esbuild` bundle (Docker/prod), Web Worker offloading for heavy route math
+- **APIs:** Open-Meteo ERA5 weather, Strava OAuth, Google Gemini (`@google/genai`, optional)
+- **Deploy:** Multi-stage Docker image built for Cloud Run
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/your-username/heatrunner.git
-   cd heatrunner
-   ```
+## Run it locally
 
-2. **Install dependencies:**
-   ```bash
-   npm install
-   ```
+```bash
+git clone https://github.com/Abdtou7175/HeatRunner.git
+cd HeatRunner
+npm install
+```
 
-3. **Configure Strava OAuth (Optional):**
-   Create a `.env` file in the root directory and add your Strava API credentials:
-   ```env
-   STRAVA_CLIENT_ID="your_client_id"
-   STRAVA_CLIENT_SECRET="your_client_secret"
-   ```
+Create a `.env` file in the root directory if you want Strava OAuth or AI insights (the demo route and `.gpx` upload work without them):
 
-4. **Run the development server:**
-   ```bash
-   npm run dev
-   ```
-   Open `http://localhost:3000` in your browser.
+```env
+# Optional — Strava OAuth
+STRAVA_CLIENT_ID="your_client_id"
+STRAVA_CLIENT_SECRET="your_client_secret"
+APP_URL="http://localhost:3000"
+
+# Optional — Gemini-powered activity insights
+GEMINI_API_KEY="your_gemini_api_key"
+```
+
+Start the dev server:
+
+```bash
+npm run dev
+```
+
+Open `http://localhost:3000`.
+
+### Docker / production build
+
+```bash
+docker build -t heatrunner .
+docker run -p 8080:8080 --env-file .env heatrunner
+```
+
+Open `http://localhost:8080`.
