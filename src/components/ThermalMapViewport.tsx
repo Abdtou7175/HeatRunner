@@ -101,7 +101,7 @@ function interpolateSimData(
   };
 }
 
-type BasemapChoice = "esri-dark" | "esri-satellite" | "osm-street" | "schematic";
+type BasemapChoice = "esri-dark" | "esri-satellite" | "schematic";
 type MapColorMode = "effort" | "pace" | "hr" | "wind";
 
 interface GeoFeature<G> {
@@ -244,6 +244,40 @@ function smoothSeries(vals: number[], radius = 1): number[] {
   return out;
 }
 
+function smoothSeriesMulti(vals: number[], radius: number, passes = 2): number[] {
+  let out = vals.slice();
+  for (let p = 0; p < passes; p++) {
+    out = smoothSeries(out, radius);
+  }
+  return out;
+}
+
+/**
+ * Only enable 3D DEM terrain & hillshading when the route actually climbs significant hills or
+ * mountains; flat/rolling runs stay crisp and flat with zero DEM noise.
+ */
+function hasSignificantElevation(segs: DisplaySegment[]): boolean {
+  if (segs.length < 4) return false;
+  const eles = smoothSeriesMulti(
+    segs.map((s) => s.ele),
+    3,
+    2
+  );
+  let minEle = Infinity;
+  let maxEle = -Infinity;
+  let cumGain = 0;
+  for (let i = 0; i < eles.length; i++) {
+    if (eles[i] < minEle) minEle = eles[i];
+    if (eles[i] > maxEle) maxEle = eles[i];
+    if (i > 0) {
+      const d = eles[i] - eles[i - 1];
+      if (d > 0) cumGain += d;
+    }
+  }
+  const eleSpan = maxEle - minEle;
+  return eleSpan >= 45 || cumGain >= 85;
+}
+
 function normalizePercentile(
   vals: number[],
   lowQ = 0.06,
@@ -302,12 +336,12 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
     const dEle = next.ele - prev.ele;
     rawGrade[i] = Math.max(-0.22, Math.min(0.22, dEle / dDist));
   }
-  const grade = smoothSeries(rawGrade, 1);
+  const grade = smoothSeriesMulti(rawGrade, 3, 2);
   const gradePct = grade.map((g) => Number((g * 100).toFixed(1)));
 
   // Speed & grade-adjusted metabolic cost (uphill adds significant effort even as speed drops)
   const rawSpeed = segs.map((s) => Math.max(0.6, Math.min(18, s.v_seg_ms)));
-  const speed = smoothSeries(rawSpeed, 1);
+  const speed = smoothSeriesMulti(rawSpeed, 2, 2);
   const meanSpeedMs = speed.reduce((a, b) => a + b, 0) / n;
 
   const paceStats = normalizePercentile(speed, 0.08, 0.92, 0.08);
@@ -326,7 +360,7 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
 
   // Aero / headwind power proxy
   const aeroRaw = segs.map((s) => Math.max(0, s.p_aero_w));
-  const aeroStats = normalizePercentile(smoothSeries(aeroRaw, 1), 0.08, 0.92, 3.0);
+  const aeroStats = normalizePercentile(smoothSeriesMulti(aeroRaw, 2, 2), 0.08, 0.92, 3.0);
 
   // Heart rate channel (requires >=30% valid coverage)
   const validHrCount = segs.filter((s) => s.hr != null && s.hr >= 45 && s.hr <= 220).length;
@@ -356,7 +390,7 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
     for (let i = 0; i < n; i++) {
       if (!Number.isFinite(filledHr[i])) filledHr[i] = firstValid;
     }
-    const hrSmooth = smoothSeries(filledHr, 1);
+    const hrSmooth = smoothSeriesMulti(filledHr, 2, 2);
     const hrStats = normalizePercentile(hrSmooth, 0.06, 0.94, 3.0);
     hrNorm = hrStats.norm;
     hrLowBpm = Math.round(hrStats.low);
@@ -378,7 +412,7 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
         0.2 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
     }
   }
-  const effortStats = normalizePercentile(smoothSeries(effortBlended, 1), 0.05, 0.95, 0.05);
+  const effortStats = normalizePercentile(smoothSeriesMulti(effortBlended, 2, 2), 0.05, 0.95, 0.05);
   const effortNorm = effortStats.norm;
   const effortScore = effortNorm.map((v) => Math.round(10 + v * 88));
 
@@ -542,15 +576,6 @@ function buildRouteGeoJson(
     };
   }
 
-  let minEle = Infinity;
-  let maxEle = -Infinity;
-  for (const s of segs) {
-    if (s.ele < minEle) minEle = s.ele;
-    if (s.ele > maxEle) maxEle = s.ele;
-  }
-  const eleSpan = Math.max(1, maxEle - minEle);
-  const eleScale = eleSpan > 80 ? 1.9 : 3.4;
-
   const ribbonFeatures: Array<GeoFeature<{ type: "Polygon"; coordinates: number[][][] }>> = [];
   const lineFeatures: Array<GeoFeature<{ type: "LineString"; coordinates: number[][] }>> = [];
   const deadzoneFeatures: Array<GeoFeature<{ type: "Point"; coordinates: number[] }>> = [];
@@ -588,6 +613,19 @@ function buildRouteGeoJson(
     for (const s of segs) arrowCoords.push([s.visLon, s.visLat]);
   }
 
+  // Strongly smooth the 3D ribbon wall heights so small segment-to-segment bumps disappear
+  // while keeping each segment's exact color key untouched.
+  const heightSmoothRadius = Math.min(9, Math.max(5, Math.floor(segs.length / 16)));
+  const rawMetricHeights = segs.map((s, idx) => {
+    if (layerMorph && layerMorph.fromMode !== layerMorph.toMode) {
+      const hFrom = computeMetricHeightForMode(s, layerMorph.fromMode, metrics, idx);
+      const hTo = computeMetricHeightForMode(s, layerMorph.toMode, metrics, idx);
+      return lerp(hFrom, hTo, layerMorph.t);
+    }
+    return computeMetricHeightForMode(s, colorMode, metrics, idx);
+  });
+  const smoothedMetricHeights = smoothSeriesMulti(rawMetricHeights, heightSmoothRadius, 2);
+
   // Smooth neighborhood overlap weight so split-lane height reduction has no jarring cliffs
   const emitCount = replayIdx != null ? Math.min(segs.length - 2, Math.floor(replayIdx)) : segs.length - 2;
   const includePartialTip = replayIdx != null && emitCount < segs.length - 1 && tipFrac > 0.02;
@@ -603,30 +641,26 @@ function buildRouteGeoJson(
 
     // Keep split lanes bold and sculptural while gently curbing extreme peaks for corridor readability
     const overlapW = isSplit ? Math.max(0, Math.min(1, a.overlapWeight)) : 0;
-    const splitEleMul = 1 - 0.14 * overlapW;
     const splitHeightMul = 1 - 0.18 * overlapW;
-    const baseCap = lerp(185, 145, overlapW);
-    const basePad = lerp(16, 12, overlapW);
+    const basePad = lerp(18, 13, overlapW);
 
-    const baseM = Math.max(3, Math.min(baseCap, (a.ele - minEle) * eleScale * splitEleMul) + 4);
+    // Anchor the extrusion base directly onto the map/terrain surface (baseM = 0) so climbing
+    // hills never detaches the wall from the road or produces floating stair-steps.
+    const baseM = 0;
 
-    let metricHeight: number;
-    let color: string;
-    if (layerMorph && layerMorph.fromMode !== layerMorph.toMode) {
-      const hFrom = computeMetricHeightForMode(a, layerMorph.fromMode, metrics, i);
-      const hTo = computeMetricHeightForMode(a, layerMorph.toMode, metrics, i);
-      metricHeight = lerp(hFrom, hTo, layerMorph.t);
-      const cFrom = segmentColorHex(a, layerMorph.fromMode, metrics, i);
-      const cTo = segmentColorHex(a, layerMorph.toMode, metrics, i);
-      color = lerpHexColor(cFrom, cTo, layerMorph.t);
-    } else {
-      metricHeight = computeMetricHeightForMode(a, colorMode, metrics, i);
-      color = segmentColorHex(a, colorMode, metrics, i);
-    }
+    const metricHeight = smoothedMetricHeights[i] ?? computeMetricHeightForMode(a, colorMode, metrics, i);
+    const color =
+      layerMorph && layerMorph.fromMode !== layerMorph.toMode
+        ? lerpHexColor(
+            segmentColorHex(a, layerMorph.fromMode, metrics, i),
+            segmentColorHex(a, layerMorph.toMode, metrics, i),
+            layerMorph.t
+          )
+        : segmentColorHex(a, colorMode, metrics, i);
 
     // Always emit full height immediately during track lay-down so vertical-gradient shading
     // never darkens or alters the segment's exact key color.
-    const heightM = baseM + (basePad + metricHeight) * splitHeightMul;
+    const heightM = (basePad + metricHeight) * splitHeightMul;
 
     const props = {
       idx: i,
@@ -724,7 +758,8 @@ function buildRouteGeoJson(
 function buildInlineStyle(
   choice: Exclude<BasemapChoice, "schematic">,
   initialData: ReturnType<typeof buildRouteGeoJson>,
-  isSplit: boolean
+  isSplit: boolean,
+  enableTerrain: boolean
 ): StyleSpecification {
   const sources: StyleSpecification["sources"] = {
     "thermal-centerline-src": {
@@ -753,7 +788,7 @@ function buildInlineStyle(
     {
       id: "canvas-bg",
       type: "background",
-      paint: { "background-color": choice === "osm-street" ? "#e8e8e4" : "#181b20" },
+      paint: { "background-color": "#181b20" },
     },
   ];
 
@@ -778,7 +813,7 @@ function buildInlineStyle(
       { id: "esri-dark-base", type: "raster", source: "esriDarkBase" },
       { id: "esri-dark-ref", type: "raster", source: "esriDarkRef", paint: { "raster-opacity": 0.9 } }
     );
-  } else if (choice === "esri-satellite") {
+  } else {
     sources.esriWorldImagery = {
       type: "raster",
       tiles: [
@@ -799,31 +834,40 @@ function buildInlineStyle(
       { id: "esri-imagery", type: "raster", source: "esriWorldImagery" },
       { id: "esri-labels", type: "raster", source: "esriLabels", paint: { "raster-opacity": 0.85 } }
     );
-  } else {
-    sources.osmRaster = {
-      type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-      tileSize: 256,
-      maxzoom: 19,
-    };
-    baseLayers.push({
-      id: "osm-raster-layer",
-      type: "raster",
-      source: "osmRaster",
-      paint: {
-        "raster-saturation": -0.35,
-        "raster-contrast": 0.1,
-      },
-    });
   }
 
+  sources.terrainDem = {
+    type: "raster-dem",
+    tiles: [
+      "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+    ],
+    tileSize: 256,
+    encoding: "terrarium",
+    // Cap at z12 so MapLibre interpolates broad mountain/hill contours instead of noisy small bumps
+    maxzoom: 12,
+  };
+
   baseLayers.push(
+    {
+      id: "terrain-hillshade",
+      type: "hillshade",
+      source: "terrainDem",
+      layout: {
+        visibility: enableTerrain ? "visible" : "none",
+      },
+      paint: {
+        "hillshade-exaggeration": choice === "esri-dark" ? 0.26 : 0.15,
+        "hillshade-shadow-color": choice === "esri-dark" ? "#05070a" : "#111318",
+        "hillshade-highlight-color": choice === "esri-dark" ? "#606c7d" : "#ffffff",
+        "hillshade-accent-color": choice === "esri-dark" ? "#1e2430" : "#1a1f28",
+      },
+    },
     {
       id: "thermal-centerline",
       type: "line",
       source: "thermal-centerline-src",
       paint: {
-        "line-color": choice === "osm-street" ? "rgba(15, 15, 15, 0.45)" : "rgba(255, 255, 255, 0.35)",
+        "line-color": "rgba(255, 255, 255, 0.35)",
         "line-width": 1.6,
         "line-dasharray": [2.5, 2.5],
       },
@@ -902,6 +946,14 @@ function buildInlineStyle(
 
   return {
     version: 8,
+    ...(enableTerrain
+      ? {
+          terrain: {
+            source: "terrainDem",
+            exaggeration: 1.0,
+          },
+        }
+      : {}),
     light: {
       anchor: "viewport",
       color: "#ffffff",
@@ -1510,7 +1562,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const [colorMode, setColorMode] = useState<MapColorMode>("effort");
   const [splitLanes, setSplitLanes] = useState<boolean>(true);
   const [showWindFlow, setShowWindFlow] = useState<boolean>(false);
-  const [mapBearing, setMapBearing] = useState<number>(-15);
   const [hoveredSeg, setHoveredSeg] = useState<{
     seg: DisplaySegment;
     x: number;
@@ -1573,6 +1624,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     isProgrammaticMove: false,
   });
   const pendingReplayStartRef = useRef(false);
+  const idlePanPausedUntilRef = useRef(0);
+  const idlePanInteractingRef = useRef(false);
+  const autoStartCancelledRef = useRef(false);
+  const autoStartedRouteKeyRef = useRef("");
+  const autoStartTimerRef = useRef<number | null>(null);
 
   // Smooth animated layer transition state (morphs 3D heights + colors between layers)
   const layerMorphRef = useRef<{
@@ -1982,7 +2038,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       mapMetricsRef.current
     );
     const isSplit = splitLanesRef.current && analysisRef.current.hasOverlap;
-    const inlineStyle = buildInlineStyle(basemap, initialGeo, isSplit);
+    const enableTerrain = hasSignificantElevation(analysisRef.current.segments);
+    const inlineStyle = buildInlineStyle(basemap, initialGeo, isSplit, enableTerrain);
 
     if (mapRef.current) {
       mapRef.current.setStyle(inlineStyle);
@@ -2018,10 +2075,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
       map.on("render", () => {
         drawProjectedOverlay(map);
-      });
-
-      map.on("rotate", () => {
-        setMapBearing(map.getBearing());
       });
 
       const pickSegmentAtPoint = (pt: { x: number; y: number }): DisplaySegment | null => {
@@ -2198,6 +2251,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     if (lastRouteKeyRef.current !== routeKey) {
       lastRouteKeyRef.current = routeKey;
+      const enableTerrain = hasSignificantElevation(segs);
+      if (map.getSource("terrainDem")) {
+        map.setTerrain(enableTerrain ? { source: "terrainDem", exaggeration: 1.0 } : null);
+      }
+      if (map.getLayer("terrain-hillshade")) {
+        map.setLayoutProperty("terrain-hillshade", "visibility", enableTerrain ? "visible" : "none");
+      }
+      idlePanPausedUntilRef.current = performance.now() + 900;
+      autoStartCancelledRef.current = false;
       map.fitBounds(
         [
           [minLon, minLat],
@@ -2229,6 +2291,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const map = mapRef.current;
     const segs = analysisRef.current.segments;
     if (!map || segs.length < 2) return;
+    idlePanPausedUntilRef.current = performance.now() + duration + 350;
     const lats = segs.map((s) => s.visLat);
     const lons = segs.map((s) => s.visLon);
     map.fitBounds(
@@ -2279,6 +2342,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
   const startReplay = useCallback(() => {
     if (analysisRef.current.segments.length < 4) return;
+    if (autoStartTimerRef.current != null) {
+      window.clearTimeout(autoStartTimerRef.current);
+      autoStartTimerRef.current = null;
+    }
+    autoStartCancelledRef.current = true;
+    autoStartedRouteKeyRef.current = lastRouteKeyRef.current;
     if (basemapRef.current === "schematic") {
       pendingReplayStartRef.current = true;
       setBasemap("esri-dark");
@@ -2356,6 +2425,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     if (!map) return;
 
     const enterFreeLook = (ev?: { originalEvent?: Event }) => {
+      if (ev?.originalEvent) {
+        idlePanInteractingRef.current = true;
+        idlePanPausedUntilRef.current = performance.now() + 6500;
+        autoStartCancelledRef.current = true;
+        if (autoStartTimerRef.current != null) {
+          window.clearTimeout(autoStartTimerRef.current);
+          autoStartTimerRef.current = null;
+        }
+      }
       const r = replayRef.current;
       if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
       r.userInteracting = true;
@@ -2365,6 +2443,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
 
     const endFreeLookGesture = (ev?: { originalEvent?: Event }) => {
+      if (!ev || ev.originalEvent) {
+        idlePanInteractingRef.current = false;
+        idlePanPausedUntilRef.current = performance.now() + 6500;
+      }
       const r = replayRef.current;
       if (!r.active) return;
       if (ev && !ev.originalEvent) return;
@@ -2373,6 +2455,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
 
     const releasePointerSafety = () => {
+      idlePanInteractingRef.current = false;
       const r = replayRef.current;
       if (!r.active || !r.userInteracting) return;
       r.userInteracting = false;
@@ -2380,6 +2463,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
 
     const onWheel = () => {
+      idlePanPausedUntilRef.current = performance.now() + 5000;
+      autoStartCancelledRef.current = true;
+      if (autoStartTimerRef.current != null) {
+        window.clearTimeout(autoStartTimerRef.current);
+        autoStartTimerRef.current = null;
+      }
       const r = replayRef.current;
       if (!r.active) return;
       // Preserve the animation AND keep side-following while honoring the user's chosen zoom
@@ -2387,6 +2476,9 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
 
     const onZoomStart = (ev?: { originalEvent?: Event }) => {
+      if (ev?.originalEvent) {
+        idlePanPausedUntilRef.current = performance.now() + 5000;
+      }
       const r = replayRef.current;
       if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
       r.userZoomingUntilMs = performance.now() + 450;
@@ -2430,6 +2522,72 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       window.removeEventListener("touchcancel", releasePointerSafety);
     };
   }, [basemap]);
+
+  // Gentle ambient 3D bearing orbit while viewing the overview so terrain & wall depth pop
+  useEffect(() => {
+    if (replayState.active || basemap === "schematic") return;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    let rafId = 0;
+    let prevTs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.08, Math.max(0.001, (now - prevTs) / 1000));
+      prevTs = now;
+      const map = mapRef.current;
+      if (
+        map &&
+        !replayRef.current.active &&
+        !idlePanInteractingRef.current &&
+        now >= idlePanPausedUntilRef.current &&
+        !document.hidden &&
+        analysisRef.current.segments.length >= 2
+      ) {
+        map.setBearing((map.getBearing() + dt * 3.2) % 360);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [replayState.active, basemap]);
+
+  // Auto-start the guided 3D Run a few seconds after a route loads unless the user interacts first
+  useEffect(() => {
+    if (basemap === "schematic" || analysis.segments.length < 4) return;
+    if (
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ) {
+      return;
+    }
+    const routeKey = `${analysis.segments.length}:${analysis.segments[0].lat.toFixed(4)}:${analysis.segments[analysis.segments.length - 1].lat.toFixed(4)}`;
+    if (
+      replayRef.current.active ||
+      autoStartCancelledRef.current ||
+      autoStartedRouteKeyRef.current === routeKey
+    ) {
+      return;
+    }
+    if (autoStartTimerRef.current != null) {
+      window.clearTimeout(autoStartTimerRef.current);
+    }
+    autoStartTimerRef.current = window.setTimeout(() => {
+      autoStartTimerRef.current = null;
+      if (!replayRef.current.active && !autoStartCancelledRef.current && mapRef.current) {
+        autoStartedRouteKeyRef.current = routeKey;
+        startReplay();
+      }
+    }, 7500);
+    return () => {
+      if (autoStartTimerRef.current != null) {
+        window.clearTimeout(autoStartTimerRef.current);
+        autoStartTimerRef.current = null;
+      }
+    };
+  }, [analysis, basemap, startReplay]);
 
   // Guided 3D Run replay loop: progressive 3D track lay-down, smart curvature/split-aware panning,
   // effort-base layer switching with morph transitions, and animated on-map POI callouts.
@@ -2945,7 +3103,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
           const basePxPerSec = 44 + Math.min(11, Math.max(0.5, speedMs)) * 13.5;
           const baseLen = (18 + Math.min(10, speedMs) * 3.0);
-          const isLightMap = basemapRef.current === "osm-street";
+          const isLightMap = false;
 
           ctx.lineCap = "round";
           ctx.lineJoin = "round";
@@ -3124,8 +3282,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       aria-label="3D Thermal Ribbon Visualization"
     >
       <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-0 sm:min-h-[540px]">
-      <div className="px-3 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--grey-dark)] flex items-center justify-between gap-2 font-mono-tech text-xs">
-        <div className="flex items-center gap-2 shrink-0">
+      <div className="px-3 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--grey-dark)] flex items-center justify-between gap-2.5 font-mono-tech text-xs">
+        <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
           <span className="font-bold whitespace-nowrap shrink-0">
             <span className="sm:hidden">Map</span>
             <span className="hidden sm:inline">Route Map</span>
@@ -3134,19 +3292,18 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             type="button"
             onClick={() => (replayState.active ? stopReplay(true) : startReplay())}
             disabled={analysis.segments.length < 4}
-            className={`inline-flex items-center gap-1.5 border px-2 py-1 text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 transition-colors ${
+            className={`inline-flex items-center gap-2 border-2 px-3.5 py-2 sm:px-5 sm:py-2 text-xs sm:text-[13px] font-black uppercase tracking-[0.06em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 transition-all ${
               replayState.active
-                ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)]"
-                : "border-[var(--orange-safety)] text-[var(--orange-vivid)] hover:bg-[var(--orange-safety)] hover:text-[var(--black-ink)]"
+                ? "border-[var(--white)] bg-[var(--orange-vivid)] text-[var(--black-ink)] shadow-[0_0_20px_rgba(248,82,30,0.45)]"
+                : "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] shadow-[0_0_16px_rgba(248,82,30,0.32)] hover:bg-[#ff6a38] hover:border-[#ff6a38] hover:shadow-[0_0_22px_rgba(248,82,30,0.5)] active:translate-y-[1px]"
             }`}
           >
             {replayState.active ? (
-              <X className="w-3 h-3 shrink-0" strokeWidth={2.5} />
+              <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" strokeWidth={3} />
             ) : (
-              <Play className="w-3 h-3 shrink-0 fill-current" />
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 fill-current" />
             )}
-            <span className="sm:hidden">{replayState.active ? "Stop" : "Run"}</span>
-            <span className="hidden sm:inline">{replayState.active ? "Stop Run" : "3D Run"}</span>
+            <span>{replayState.active ? "Stop Run" : "3D Run"}</span>
           </button>
         </div>
         <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
@@ -3154,15 +3311,13 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             [
               ["esri-dark", "Dark"],
               ["esri-satellite", "Satellite"],
-              ["osm-street", "Street"],
-              ["schematic", "2D Grid"],
             ] as Array<[BasemapChoice, string]>
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
               onClick={() => setBasemap(id)}
-              className={`border px-2 py-1 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`border px-2.5 py-1.5 sm:py-1 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
                 basemap === id
                   ? "border-[var(--orange-safety)] bg-[var(--orange-safety)] text-[var(--black-ink)] font-bold"
                   : "border-[var(--grey-mid)] text-[var(--grey-paper)] hover:bg-[var(--grey-dark)]"
@@ -3265,71 +3420,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 tabular-nums">
             Air <strong className="text-[var(--orange-safety)]">{summary ? `${summary.ta_mean_c}°C` : "--"}</strong>
             {" · "}
-            RH <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
+            Humidity <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
             <span className="hidden sm:inline">
               {" · "}
               Dew <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
             </span>
           </div>
-          {colorMode === "wind" ? (
-            <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 flex items-center gap-1.5 sm:gap-2 tabular-nums">
-              {summary && (
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  className="shrink-0 sm:w-4 sm:h-4"
-                  style={{
-                    transform: `rotate(${
-                      ((summary.wind_from_mean_deg + 180 - (basemap === "schematic" ? 0 : mapBearing)) % 360 +
-                        360) %
-                      360
-                    }deg)`,
-                  }}
-                  aria-label={`Wind blowing toward ${Math.round((summary.wind_from_mean_deg + 180) % 360)} degrees`}
-                >
-                  <path d="M12 2L17 11H13.5V22H10.5V11H7L12 2Z" fill="#f8521e" />
-                </svg>
-              )}
-              <span>
-                <span className="hidden sm:inline">Wind from </span>
-                <strong className="text-[var(--orange-safety)]">
-                  {summary ? `${summary.wind_from_mean_deg}°` : "--"}
-                </strong>{" "}
-                →{" "}
-                <strong className="text-[var(--white)]">
-                  {summary ? `${Math.round((summary.wind_from_mean_deg + 180) % 360)}°` : "--"}
-                </strong>
-                <span className="hidden sm:inline">
-                  {" · "}
-                  Dead-zones: <strong className="text-[var(--orange-safety)]">{summary?.deadzone_count ?? 0} segs</strong>
-                </span>
-              </span>
-            </div>
-          ) : (
-            <div className="bg-[#0f0f0f]/90 border border-[var(--grey-mid)] px-2 py-1 sm:px-2.5 tabular-nums">
-              {mode === "cycling" ? "Avg " : "Pace "}
-              <strong className="text-[var(--orange-safety)]">
-                {mapMetrics.meanSpeedMs > 0
-                  ? mode === "cycling"
-                    ? `${(mapMetrics.meanSpeedMs * 3.6).toFixed(1)} km/h`
-                    : `${formatPaceSec(1000 / mapMetrics.meanSpeedMs)}/km`
-                  : "--"}
-              </strong>
-              {mapMetrics.meanHrBpm != null && (
-                <>
-                  {" · "}
-                  HR <strong className="text-[var(--white)]">{mapMetrics.meanHrBpm} bpm</strong>
-                </>
-              )}
-              {summary && summary.ele_gain_m > 0 && (
-                <span className="hidden sm:inline">
-                  {" · "}
-                  Gain <strong className="text-[var(--white)]">+{Math.round(summary.ele_gain_m)} m</strong>
-                </span>
-              )}
-            </div>
-          )}
         </div>
 
         {hoveredSeg && (() => {
@@ -3813,9 +3909,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               />
               <span>Peak</span>
             </div>
-            <span className="hidden sm:inline text-[var(--grey-mid)]">
-              {mapMetrics.hasHr ? "HR + grade-adjusted pace + wind" : "Grade-adjusted pace + wind"}
-            </span>
           </div>
         )}
         {colorMode === "pace" && (
