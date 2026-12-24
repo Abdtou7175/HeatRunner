@@ -201,6 +201,8 @@ interface MapSegmentMetrics {
   hasEffortVariation: boolean;
   hasPaceVariation: boolean;
   effortNorm: number[];
+  effortRaw: number[];
+  effortPeakTie: number[];
   effortScore: number[];
   paceNorm: number[];
   hrNorm: number[];
@@ -312,6 +314,8 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
       hasEffortVariation: false,
       hasPaceVariation: false,
       effortNorm: [],
+      effortRaw: [],
+      effortPeakTie: [],
       effortScore: [],
       paceNorm: [],
       hrNorm: [],
@@ -360,14 +364,18 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
 
   // Aero / headwind power proxy
   const aeroRaw = segs.map((s) => Math.max(0, s.p_aero_w));
-  const aeroStats = normalizePercentile(smoothSeriesMulti(aeroRaw, 2, 2), 0.08, 0.92, 3.0);
+  const aeroSmooth = smoothSeriesMulti(aeroRaw, 2, 2);
+  const aeroStats = normalizePercentile(aeroSmooth, 0.08, 0.92, 3.0);
 
   // Heart rate channel (requires >=30% valid coverage)
   const validHrCount = segs.filter((s) => s.hr != null && s.hr >= 45 && s.hr <= 220).length;
   const hasHr = n >= 2 && validHrCount >= Math.max(2, Math.floor(n * 0.3));
   let hrNorm = new Array<number>(n).fill(0.45);
+  let hrSmooth: number[] | null = null;
   let hrLowBpm = 130;
   let hrHighBpm = 175;
+  let hrRawLow = 130;
+  let hrRawHigh = 175;
   let meanHrBpm: number | null = null;
 
   if (hasHr) {
@@ -390,9 +398,11 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
     for (let i = 0; i < n; i++) {
       if (!Number.isFinite(filledHr[i])) filledHr[i] = firstValid;
     }
-    const hrSmooth = smoothSeriesMulti(filledHr, 2, 2);
+    hrSmooth = smoothSeriesMulti(filledHr, 2, 2);
     const hrStats = normalizePercentile(hrSmooth, 0.06, 0.94, 3.0);
     hrNorm = hrStats.norm;
+    hrRawLow = hrStats.low;
+    hrRawHigh = hrStats.high;
     hrLowBpm = Math.round(hrStats.low);
     hrHighBpm = Math.round(hrStats.high);
     meanHrBpm = cntHr > 0 ? Math.round(sumHr / cntHr) : null;
@@ -400,19 +410,32 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
 
   // Combined Effort signal: HR (50%) + Grade-adjusted pace (35%) + Aero load (15%), or GAP (80%) + Aero (20%)
   const effortBlended = new Array<number>(n);
+  const effortTieBlended = new Array<number>(n);
+  const unclippedScale = (val: number, low: number, high: number, minSpan: number) =>
+    Math.max(0, (val - low) / Math.max(minSpan, high - low));
+
   for (let i = 0; i < n; i++) {
-    if (hasHr) {
+    const gapU = unclippedScale(gapRaw[i], gapStats.low, gapStats.high, 0.06);
+    const aeroU = aeroStats.hasVariation
+      ? unclippedScale(aeroSmooth[i], aeroStats.low, aeroStats.high, 3.0)
+      : 0.45;
+    if (hasHr && hrSmooth) {
+      const hrU = unclippedScale(hrSmooth[i], hrRawLow, hrRawHigh, 3.0);
       effortBlended[i] =
         0.5 * hrNorm[i] +
         0.35 * gapStats.norm[i] +
         0.15 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
+      effortTieBlended[i] = 0.5 * hrU + 0.35 * gapU + 0.15 * aeroU;
     } else {
       effortBlended[i] =
         0.8 * gapStats.norm[i] +
         0.2 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
+      effortTieBlended[i] = 0.8 * gapU + 0.2 * aeroU;
     }
   }
-  const effortStats = normalizePercentile(smoothSeriesMulti(effortBlended, 2, 2), 0.05, 0.95, 0.05);
+  const effortRaw = smoothSeriesMulti(effortBlended, 2, 2);
+  const effortPeakTie = smoothSeriesMulti(effortTieBlended, 2, 2);
+  const effortStats = normalizePercentile(effortRaw, 0.05, 0.95, 0.05);
   const effortNorm = effortStats.norm;
   const effortScore = effortNorm.map((v) => Math.round(10 + v * 88));
 
@@ -421,6 +444,8 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
     hasEffortVariation: effortStats.hasVariation,
     hasPaceVariation: paceStats.hasVariation,
     effortNorm,
+    effortRaw,
+    effortPeakTie,
     effortScore,
     paceNorm: paceStats.norm,
     hrNorm,
@@ -1016,8 +1041,6 @@ function buildReplayHighlights(
   });
   usedIndices.push(0);
 
-  const nearAny = (idx: number, minDist: number) =>
-    usedIndices.some((u) => Math.abs(u - idx) < minDist);
   const tightGap = Math.max(2, Math.floor(n * 0.04));
 
   // 2. Peak Heart Rate (ALWAYS locate the true max valid HR on the route; never silently move it)
@@ -1089,17 +1112,66 @@ function buildReplayHighlights(
     }
   }
 
-  // 4. Peak Effort (Effort base layer; skips only if right on top of Peak HR or Summit)
+  // 3b. True Fastest Split / Peak Pace (search actual unclipped speeds across the route, never
+  // clipped to the 92nd-percentile paceNorm cap and never skipped behind canPlace)
+  if (metrics.hasPaceVariation) {
+    let bestSpeedI = -1;
+    let bestSpeedMs = -1;
+    let bestSmoothMs = -1;
+    const rawSpeeds = segs.map((s) => s.v_seg_ms);
+    const localSmooth = smoothSeries(rawSpeeds, 1);
+
+    for (let i = 1; i < n; i++) {
+      const v = rawSpeeds[i];
+      if (!Number.isFinite(v) || v < 0.8 || v > (mode === "cycling" ? 28 : 11.5)) continue;
+      // Reject isolated single-sample GPS jump spikes by comparing to immediate neighbors
+      const prevV = rawSpeeds[i - 1] ?? v;
+      const nextV = rawSpeeds[Math.min(n - 1, i + 1)] ?? v;
+      const neighborRef = Math.max(prevV, nextV);
+      if (neighborRef > 0.8 && v > neighborRef * 1.45) continue;
+
+      const sV = localSmooth[i] ?? v;
+      if (v > bestSpeedMs || (v === bestSpeedMs && sV > bestSmoothMs)) {
+        bestSpeedMs = v;
+        bestSmoothMs = sV;
+        bestSpeedI = i;
+      }
+    }
+
+    if (bestSpeedI !== -1 && bestSpeedMs > 0) {
+      const s = segs[bestSpeedI];
+      const km = (s.cumDistM / 1000).toFixed(1);
+      highlights.push({
+        id: "fastest",
+        idx: bestSpeedI,
+        label: mode === "cycling" ? "Top Speed" : "Peak Pace",
+        detail: `${fmtPace(s.v_seg_ms)}${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
+        mapTitle: `${mode === "cycling" ? "TOP SPEED" : "PEAK PACE"} · ${fmtPace(s.v_seg_ms)}`,
+        mapSub: `km ${km}${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
+        layer: "pace",
+        pauseMs: 2250,
+        accent: "#f97316",
+      });
+      usedIndices.push(bestSpeedI);
+    }
+  }
+
+  // 4. Peak Effort (ALWAYS locate the true max unclipped effort on the route, even if close to other highlights)
   if (metrics.hasEffortVariation) {
     let bestI = -1;
     let bestV = -1;
-    for (let i = 1; i < n - 1; i++) {
-      if (metrics.effortNorm[i] > bestV && canPlace(i)) {
-        bestV = metrics.effortNorm[i];
+    let bestTie = -1;
+    for (let i = 1; i < n; i++) {
+      const v = metrics.effortRaw[i];
+      if (!Number.isFinite(v)) continue;
+      const tie = metrics.effortPeakTie[i] ?? v;
+      if (v > bestV + 1e-6 || (Math.abs(v - bestV) <= 1e-6 && tie > bestTie)) {
+        bestV = v;
+        bestTie = tie;
         bestI = i;
       }
     }
-    if (bestI !== -1 && !nearAny(bestI, tightGap)) {
+    if (bestI !== -1) {
       const s = segs[bestI];
       const g = metrics.gradePct[bestI] ?? 0;
       const km = (s.cumDistM / 1000).toFixed(1);
@@ -1115,34 +1187,6 @@ function buildReplayHighlights(
         layer: "effort",
         pauseMs: 2450,
         accent: "#ef4444",
-      });
-      usedIndices.push(bestI);
-    }
-  }
-
-  // 5. Fastest Split (switches temporarily to Pace/Speed layer, then back to Effort)
-  if (metrics.hasPaceVariation) {
-    let bestI = -1;
-    let bestV = -1;
-    for (let i = 1; i < n - 1; i++) {
-      if (metrics.paceNorm[i] > bestV && canPlace(i)) {
-        bestV = metrics.paceNorm[i];
-        bestI = i;
-      }
-    }
-    if (bestI !== -1) {
-      const s = segs[bestI];
-      const km = (s.cumDistM / 1000).toFixed(1);
-      highlights.push({
-        id: "fastest",
-        idx: bestI,
-        label: mode === "cycling" ? "Top Speed" : "Fastest Surge",
-        detail: `${fmtPace(s.v_seg_ms)}${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
-        mapTitle: `${mode === "cycling" ? "TOP SPEED" : "FASTEST"} · ${fmtPace(s.v_seg_ms)}`,
-        mapSub: `km ${km}${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
-        layer: "pace",
-        pauseMs: 2250,
-        accent: "#f97316",
       });
       usedIndices.push(bestI);
     }
