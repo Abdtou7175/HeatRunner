@@ -1016,36 +1016,111 @@ function buildReplayHighlights(
   });
   usedIndices.push(0);
 
-  // 2. Peak Effort (Effort base layer)
+  const nearAny = (idx: number, minDist: number) =>
+    usedIndices.some((u) => Math.abs(u - idx) < minDist);
+  const tightGap = Math.max(2, Math.floor(n * 0.04));
+
+  // 2. Peak Heart Rate (ALWAYS locate the true max valid HR on the route; never silently move it)
+  if (metrics.hasHr) {
+    let bestHrI = -1;
+    let bestHr = -1;
+    let bestHrNorm = -1;
+    for (let i = 1; i < n; i++) {
+      const h = segs[i].hr;
+      if (h == null || !Number.isFinite(h) || h < 45 || h > 220) continue;
+      const hNorm = metrics.hrNorm[i] ?? 0;
+      if (h > bestHr || (h === bestHr && hNorm > bestHrNorm)) {
+        bestHr = h;
+        bestHrNorm = hNorm;
+        bestHrI = i;
+      }
+    }
+    if (bestHrI !== -1 && bestHr > 0) {
+      const s = segs[bestHrI];
+      const km = (s.cumDistM / 1000).toFixed(1);
+      highlights.push({
+        id: "peak-hr",
+        idx: bestHrI,
+        label: "Peak HR",
+        detail: `${Math.round(bestHr)} bpm · ${fmtPace(s.v_seg_ms)}`,
+        mapTitle: `PEAK HR · ${Math.round(bestHr)} bpm`,
+        mapSub: `km ${km} · ${fmtPace(s.v_seg_ms)}`,
+        layer: "hr",
+        pauseMs: 2250,
+        accent: "#fb7185",
+      });
+      usedIndices.push(bestHrI);
+    }
+  }
+
+  // 3. Highest Elevation (only added when route has significant hills/mountains)
+  if (hasSignificantElevation(segs)) {
+    const smoothEles = smoothSeriesMulti(
+      segs.map((s) => s.ele),
+      3,
+      2
+    );
+    let minEle = Infinity;
+    let bestEleI = -1;
+    let bestEleSmooth = -Infinity;
+    for (let i = 0; i < n; i++) {
+      if (smoothEles[i] < minEle) minEle = smoothEles[i];
+      if (i > 0 && i < n - 1 && smoothEles[i] > bestEleSmooth) {
+        bestEleSmooth = smoothEles[i];
+        bestEleI = i;
+      }
+    }
+    if (bestEleI !== -1 && Math.abs(bestEleI - (n - 1)) >= tightGap && Math.abs(bestEleI) >= tightGap) {
+      const s = segs[bestEleI];
+      const km = (s.cumDistM / 1000).toFixed(1);
+      const climbM = Math.max(0, Math.round(s.ele - minEle));
+      highlights.push({
+        id: "highest-elevation",
+        idx: bestEleI,
+        label: "Highest Point",
+        detail: `${Math.round(s.ele)} m${climbM > 0 ? ` · +${climbM} m climb` : ""} · ${fmtPace(s.v_seg_ms)}`,
+        mapTitle: `HIGHEST · ${Math.round(s.ele)} m`,
+        mapSub: `km ${km}${climbM > 0 ? ` · +${climbM} m climb` : ""}`,
+        layer: "effort",
+        pauseMs: 2300,
+        accent: "#eab308",
+      });
+      usedIndices.push(bestEleI);
+    }
+  }
+
+  // 4. Peak Effort (Effort base layer; skips only if right on top of Peak HR or Summit)
   if (metrics.hasEffortVariation) {
-    let bestI = 1;
+    let bestI = -1;
     let bestV = -1;
     for (let i = 1; i < n - 1; i++) {
-      if (metrics.effortNorm[i] > bestV) {
+      if (metrics.effortNorm[i] > bestV && canPlace(i)) {
         bestV = metrics.effortNorm[i];
         bestI = i;
       }
     }
-    const s = segs[bestI];
-    const g = metrics.gradePct[bestI] ?? 0;
-    const km = (s.cumDistM / 1000).toFixed(1);
-    highlights.push({
-      id: "peak-effort",
-      idx: bestI,
-      label: "Peak Effort",
-      detail: `${metrics.effortScore[bestI]}/100 · ${fmtPace(s.v_seg_ms)}${
-        Math.abs(g) >= 0.8 ? ` · ${g > 0 ? "+" : ""}${g.toFixed(1)}%` : ""
-      }${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
-      mapTitle: `PEAK EFFORT · ${metrics.effortScore[bestI]}/100`,
-      mapSub: `km ${km} · ${fmtPace(s.v_seg_ms)}${Math.abs(g) >= 0.8 ? ` · ${g > 0 ? "+" : ""}${g.toFixed(1)}%` : ""}`,
-      layer: "effort",
-      pauseMs: 2450,
-      accent: "#ef4444",
-    });
-    usedIndices.push(bestI);
+    if (bestI !== -1 && !nearAny(bestI, tightGap)) {
+      const s = segs[bestI];
+      const g = metrics.gradePct[bestI] ?? 0;
+      const km = (s.cumDistM / 1000).toFixed(1);
+      highlights.push({
+        id: "peak-effort",
+        idx: bestI,
+        label: "Peak Effort",
+        detail: `${metrics.effortScore[bestI]}/100 · ${fmtPace(s.v_seg_ms)}${
+          Math.abs(g) >= 0.8 ? ` · ${g > 0 ? "+" : ""}${g.toFixed(1)}%` : ""
+        }${s.hr != null ? ` · ${Math.round(s.hr)} bpm` : ""}`,
+        mapTitle: `PEAK EFFORT · ${metrics.effortScore[bestI]}/100`,
+        mapSub: `km ${km} · ${fmtPace(s.v_seg_ms)}${Math.abs(g) >= 0.8 ? ` · ${g > 0 ? "+" : ""}${g.toFixed(1)}%` : ""}`,
+        layer: "effort",
+        pauseMs: 2450,
+        accent: "#ef4444",
+      });
+      usedIndices.push(bestI);
+    }
   }
 
-  // 3. Fastest Split (switches temporarily to Pace/Speed layer, then back to Effort)
+  // 5. Fastest Split (switches temporarily to Pace/Speed layer, then back to Effort)
   if (metrics.hasPaceVariation) {
     let bestI = -1;
     let bestV = -1;
@@ -1073,35 +1148,7 @@ function buildReplayHighlights(
     }
   }
 
-  // 4. Peak Heart Rate (switches temporarily to HR layer, then back to Effort)
-  if (metrics.hasHr) {
-    let bestI = -1;
-    let bestHr = -1;
-    for (let i = 1; i < n - 1; i++) {
-      const h = segs[i].hr ?? -1;
-      if (h > bestHr && canPlace(i)) {
-        bestHr = h;
-        bestI = i;
-      }
-    }
-    if (bestI !== -1 && bestHr > 0) {
-      const km = (segs[bestI].cumDistM / 1000).toFixed(1);
-      highlights.push({
-        id: "peak-hr",
-        idx: bestI,
-        label: "Peak HR",
-        detail: `${Math.round(bestHr)} bpm · ${fmtPace(segs[bestI].v_seg_ms)}`,
-        mapTitle: `PEAK HR · ${Math.round(bestHr)} bpm`,
-        mapSub: `km ${km} · ${fmtPace(segs[bestI].v_seg_ms)}`,
-        layer: "hr",
-        pauseMs: 2250,
-        accent: "#fb7185",
-      });
-      usedIndices.push(bestI);
-    }
-  }
-
-  // 5. Turnaround apex (switches to Wind only if meaningful breeze)
+  // 6. Turnaround apex (switches to Wind only if meaningful breeze)
   if (analysis.isOutAndBack && analysis.turnaroundIdx !== null && canPlace(analysis.turnaroundIdx)) {
     const tIdx = analysis.turnaroundIdx;
     const outW = analysis.outboundStats?.dominantWind;
@@ -1626,9 +1673,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const pendingReplayStartRef = useRef(false);
   const idlePanPausedUntilRef = useRef(0);
   const idlePanInteractingRef = useRef(false);
-  const autoStartCancelledRef = useRef(false);
-  const autoStartedRouteKeyRef = useRef("");
-  const autoStartTimerRef = useRef<number | null>(null);
 
   // Smooth animated layer transition state (morphs 3D heights + colors between layers)
   const layerMorphRef = useRef<{
@@ -2259,7 +2303,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         map.setLayoutProperty("terrain-hillshade", "visibility", enableTerrain ? "visible" : "none");
       }
       idlePanPausedUntilRef.current = performance.now() + 900;
-      autoStartCancelledRef.current = false;
       map.fitBounds(
         [
           [minLon, minLat],
@@ -2342,12 +2385,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
   const startReplay = useCallback(() => {
     if (analysisRef.current.segments.length < 4) return;
-    if (autoStartTimerRef.current != null) {
-      window.clearTimeout(autoStartTimerRef.current);
-      autoStartTimerRef.current = null;
-    }
-    autoStartCancelledRef.current = true;
-    autoStartedRouteKeyRef.current = lastRouteKeyRef.current;
     if (basemapRef.current === "schematic") {
       pendingReplayStartRef.current = true;
       setBasemap("esri-dark");
@@ -2428,11 +2465,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       if (ev?.originalEvent) {
         idlePanInteractingRef.current = true;
         idlePanPausedUntilRef.current = performance.now() + 6500;
-        autoStartCancelledRef.current = true;
-        if (autoStartTimerRef.current != null) {
-          window.clearTimeout(autoStartTimerRef.current);
-          autoStartTimerRef.current = null;
-        }
       }
       const r = replayRef.current;
       if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
@@ -2464,11 +2496,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     const onWheel = () => {
       idlePanPausedUntilRef.current = performance.now() + 5000;
-      autoStartCancelledRef.current = true;
-      if (autoStartTimerRef.current != null) {
-        window.clearTimeout(autoStartTimerRef.current);
-        autoStartTimerRef.current = null;
-      }
       const r = replayRef.current;
       if (!r.active) return;
       // Preserve the animation AND keep side-following while honoring the user's chosen zoom
@@ -2553,41 +2580,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [replayState.active, basemap]);
-
-  // Auto-start the guided 3D Run a few seconds after a route loads unless the user interacts first
-  useEffect(() => {
-    if (basemap === "schematic" || analysis.segments.length < 4) return;
-    if (
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ) {
-      return;
-    }
-    const routeKey = `${analysis.segments.length}:${analysis.segments[0].lat.toFixed(4)}:${analysis.segments[analysis.segments.length - 1].lat.toFixed(4)}`;
-    if (
-      replayRef.current.active ||
-      autoStartCancelledRef.current ||
-      autoStartedRouteKeyRef.current === routeKey
-    ) {
-      return;
-    }
-    if (autoStartTimerRef.current != null) {
-      window.clearTimeout(autoStartTimerRef.current);
-    }
-    autoStartTimerRef.current = window.setTimeout(() => {
-      autoStartTimerRef.current = null;
-      if (!replayRef.current.active && !autoStartCancelledRef.current && mapRef.current) {
-        autoStartedRouteKeyRef.current = routeKey;
-        startReplay();
-      }
-    }, 7500);
-    return () => {
-      if (autoStartTimerRef.current != null) {
-        window.clearTimeout(autoStartTimerRef.current);
-        autoStartTimerRef.current = null;
-      }
-    };
-  }, [analysis, basemap, startReplay]);
 
   // Guided 3D Run replay loop: progressive 3D track lay-down, smart curvature/split-aware panning,
   // effort-base layer switching with morph transitions, and animated on-map POI callouts.
@@ -3292,16 +3284,16 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             type="button"
             onClick={() => (replayState.active ? stopReplay(true) : startReplay())}
             disabled={analysis.segments.length < 4}
-            className={`inline-flex items-center gap-2 border-2 px-3.5 py-2 sm:px-5 sm:py-2 text-xs sm:text-[13px] font-black uppercase tracking-[0.06em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 transition-all ${
+            className={`group inline-flex items-center gap-2.5 border-2 px-4 py-2.5 sm:px-6 sm:py-2.5 text-[13px] sm:text-sm font-black uppercase tracking-[0.06em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:animate-none transition-all duration-150 ${
               replayState.active
                 ? "border-[var(--white)] bg-[var(--orange-vivid)] text-[var(--black-ink)] shadow-[0_0_20px_rgba(248,82,30,0.45)]"
-                : "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] shadow-[0_0_16px_rgba(248,82,30,0.32)] hover:bg-[#ff6a38] hover:border-[#ff6a38] hover:shadow-[0_0_22px_rgba(248,82,30,0.5)] active:translate-y-[1px]"
+                : "btn-3d-run-idle border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] hover:bg-[#ff6a38] hover:border-[#ff6a38] hover:-translate-y-[1px] active:translate-y-[1px]"
             }`}
           >
             {replayState.active ? (
-              <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" strokeWidth={3} />
+              <X className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" strokeWidth={3} />
             ) : (
-              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 fill-current" />
+              <Play className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0 fill-current transition-transform duration-150 group-hover:translate-x-[2px] group-hover:scale-110" />
             )}
             <span>{replayState.active ? "Stop Run" : "3D Run"}</span>
           </button>
@@ -3930,9 +3922,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   : `${formatPaceSec(mapMetrics.paceHighSecKm)}/km`}
               </span>
             </div>
-            <span className="hidden sm:inline text-[var(--grey-mid)]">
-              {mode === "cycling" ? "Slower → Faster" : "Slower → Faster (relative to run)"}
-            </span>
           </div>
         )}
         {colorMode === "hr" && (
@@ -3946,9 +3935,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               />
               <span>{mapMetrics.hrHighBpm} bpm</span>
             </div>
-            <span className="hidden sm:inline text-[var(--grey-mid)]">
-              Low → Peak HR on this route
-            </span>
           </div>
         )}
         {colorMode === "wind" && (
