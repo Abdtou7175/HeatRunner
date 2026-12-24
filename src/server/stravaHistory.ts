@@ -26,6 +26,9 @@ export interface StravaModalActivityItem {
   start_date: string;
   has_gps: boolean;
   average_heartrate: number | null;
+  summary_polyline?: string | null;
+  total_elevation_gain_m?: number | null;
+  average_speed_ms?: number | null;
 }
 
 export interface AthleteHistoryContext {

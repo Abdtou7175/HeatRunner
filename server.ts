@@ -922,6 +922,11 @@ async function startServer() {
       const activities: StravaModalActivityItem[] = selectedRaw
         .map((a) => {
           const startLatLng = Array.isArray(a.start_latlng) ? a.start_latlng : [];
+          const mapObj = a.map && typeof a.map === "object" ? (a.map as Record<string, unknown>) : null;
+          const summaryPolyline =
+            mapObj && typeof mapObj.summary_polyline === "string" && mapObj.summary_polyline.trim()
+              ? mapObj.summary_polyline.trim()
+              : null;
           return {
             id: Number(a.id),
             name: String(a.name || "Untitled Activity"),
@@ -930,9 +935,16 @@ async function startServer() {
               typeof a.distance === "number" ? Number((a.distance / 1000).toFixed(2)) : 0,
             moving_time_s: typeof a.moving_time === "number" ? Math.round(a.moving_time) : 0,
             start_date: String(a.start_date_local || a.start_date || ""),
-            has_gps: startLatLng.length === 2,
+            has_gps: startLatLng.length === 2 || Boolean(summaryPolyline),
             average_heartrate:
               typeof a.average_heartrate === "number" ? Math.round(a.average_heartrate) : null,
+            summary_polyline: summaryPolyline,
+            total_elevation_gain_m:
+              typeof a.total_elevation_gain === "number" ? Math.round(a.total_elevation_gain) : null,
+            average_speed_ms:
+              typeof a.average_speed === "number" && a.average_speed > 0
+                ? Number(a.average_speed.toFixed(3))
+                : null,
           };
         })
         .sort((a, b) => (Date.parse(b.start_date) || 0) - (Date.parse(a.start_date) || 0));
