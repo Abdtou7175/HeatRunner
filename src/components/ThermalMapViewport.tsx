@@ -12,6 +12,7 @@ import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
 import type { DisciplineMode, EnrichResponse, SimulateResponse } from "../types/telemetry";
 import {
   analyzeRouteGeometry,
+  applyUnrollGeometry,
   type DisplaySegment,
   type RouteGeometryAnalysis,
 } from "../utils/routeGeometry";
@@ -50,6 +51,16 @@ function lerp(a: number, b: number, t: number): number {
 function lerpAngleDeg(a: number, b: number, t: number): number {
   const diff = ((((b - a) % 360) + 540) % 360) - 180;
   return (((a + diff * t) % 360) + 360) % 360;
+}
+
+function degToCardinal(deg: number): string {
+  const dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+  const idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
+  return dirs[idx];
+}
+
+function shortestAngleDiffDeg(fromDeg: number, toDeg: number): number {
+  return ((((toDeg - fromDeg) % 360) + 540) % 360) - 180;
 }
 
 function easeInOutCubic(t: number): number {
@@ -92,6 +103,26 @@ function interpolateSimData(
       rh_mean_pct: Number(lerp(sa.rh_mean_pct, sb.rh_mean_pct, t).toFixed(1)),
       wind_10m_mean_ms: Number(lerp(sa.wind_10m_mean_ms, sb.wind_10m_mean_ms, t).toFixed(1)),
       wind_from_mean_deg: Math.round(lerpAngleDeg(sa.wind_from_mean_deg, sb.wind_from_mean_deg, t)),
+      wind_from_start_deg:
+        sa.wind_from_start_deg != null && sb.wind_from_start_deg != null
+          ? Math.round(lerpAngleDeg(sa.wind_from_start_deg, sb.wind_from_start_deg, t))
+          : sb.wind_from_start_deg,
+      wind_from_end_deg:
+        sa.wind_from_end_deg != null && sb.wind_from_end_deg != null
+          ? Math.round(lerpAngleDeg(sa.wind_from_end_deg, sb.wind_from_end_deg, t))
+          : sb.wind_from_end_deg,
+      wind_shift_deg:
+        sa.wind_shift_deg != null && sb.wind_shift_deg != null
+          ? Math.round(lerp(sa.wind_shift_deg, sb.wind_shift_deg, t))
+          : sb.wind_shift_deg,
+      wind_speed_start_ms:
+        sa.wind_speed_start_ms != null && sb.wind_speed_start_ms != null
+          ? Number(lerp(sa.wind_speed_start_ms, sb.wind_speed_start_ms, t).toFixed(1))
+          : sb.wind_speed_start_ms,
+      wind_speed_end_ms:
+        sa.wind_speed_end_ms != null && sb.wind_speed_end_ms != null
+          ? Number(lerp(sa.wind_speed_end_ms, sb.wind_speed_end_ms, t).toFixed(1))
+          : sb.wind_speed_end_ms,
       v_app_mean_ms: Number(lerp(sa.v_app_mean_ms, sb.v_app_mean_ms, t).toFixed(2)),
       mean_wbgt_c: Number(lerp(sa.mean_wbgt_c, sb.mean_wbgt_c, t).toFixed(2)),
       peak_wbgt_c: Number(lerp(sa.peak_wbgt_c, sb.peak_wbgt_c, t).toFixed(2)),
@@ -605,9 +636,19 @@ function buildRouteGeoJson(
   const lineFeatures: Array<GeoFeature<{ type: "LineString"; coordinates: number[][] }>> = [];
   const deadzoneFeatures: Array<GeoFeature<{ type: "Point"; coordinates: number[] }>> = [];
 
-  const isSplit = splitActive && analysis.hasOverlap;
-  // Slightly slimmer walls in split mode keep a clean corridor between bold twin lanes
-  const halfWidthDeg = isSplit ? 0.000068 : 0.000148;
+  const isUnrolled = Boolean(analysis.isUnrolled);
+  const unrollRatio = analysis.unrollSpanRatio ?? 1;
+  const isSplit = !isUnrolled && splitActive && analysis.hasOverlap;
+  // Scale ribbon width cleanly for 3–4+ parallel loops, or boost proportionally when unrolled across the map
+  const halfWidthDeg = isUnrolled
+    ? 0.000148 * Math.min(2.6, Math.max(1.0, unrollRatio * 0.72))
+    : !isSplit
+      ? 0.000148
+      : analysis.maxPassCount >= 4
+        ? 0.000042
+        : analysis.maxPassCount >= 3
+          ? 0.000050
+          : 0.000066;
 
   const replayIdx =
     options?.replayProgressIdx != null
@@ -617,8 +658,9 @@ function buildRouteGeoJson(
   const tipFrac = replayIdx != null ? replayIdx - Math.floor(replayIdx) : 1;
   const layerMorph = options?.layerMorph ?? null;
 
-  const centerlineCoords =
-    replayIdx != null
+  const centerlineCoords = isUnrolled
+    ? []
+    : replayIdx != null
       ? segs.map((s) => [s.visLon, s.visLat])
       : segs.map((s) => [s.lon, s.lat]);
 
@@ -685,7 +727,9 @@ function buildRouteGeoJson(
 
     // Always emit full height immediately during track lay-down so vertical-gradient shading
     // never darkens or alters the segment's exact key color.
-    const heightM = (basePad + metricHeight) * splitHeightMul;
+    // Boost height gently when unrolled so tall 3D effort blocks remain dramatic at wider zoom.
+    const unrollHeightMul = isUnrolled ? Math.min(2.8, Math.max(1.0, unrollRatio * 0.68)) : 1.0;
+    const heightM = (basePad + metricHeight) * splitHeightMul * unrollHeightMul;
 
     const props = {
       idx: i,
@@ -1650,6 +1694,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const mapRef = useRef<MapLibreMap | null>(null);
 
   const [basemap, setBasemap] = useState<BasemapChoice>("esri-dark");
+  const [unrollLanes, setUnrollLanes] = useState<boolean>(false);
   const [colorMode, setColorMode] = useState<MapColorMode>("effort");
   const [splitLanes, setSplitLanes] = useState<boolean>(true);
   const [showWindFlow, setShowWindFlow] = useState<boolean>(false);
@@ -1894,10 +1939,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         : simData;
 
   const rawSegments = effectiveSimData?.segments ?? [];
-  const analysis = useMemo(
-    () => analyzeRouteGeometry(rawSegments, splitLanes),
-    [rawSegments, splitLanes]
-  );
+  const analysis = useMemo(() => {
+    const base = analyzeRouteGeometry(rawSegments, splitLanes && !unrollLanes);
+    return applyUnrollGeometry(base, unrollLanes);
+  }, [rawSegments, splitLanes, unrollLanes]);
   const mapMetrics = useMemo(() => computeMapMetrics(analysis.segments), [analysis.segments]);
 
   // Fall back gracefully if a newly loaded route lacks HR data while viewing the HR layer
@@ -2035,7 +2080,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
       // Ground dark casing
       ctx.strokeStyle = "rgba(4, 3, 1, 0.85)";
-      ctx.lineWidth = curAnalysis.hasOverlap && splitLanesRef.current ? 5.5 : 9.5;
+      const isMultiLoopSplit = curAnalysis.hasOverlap && splitLanesRef.current;
+      ctx.lineWidth = !isMultiLoopSplit ? 9.5 : curAnalysis.maxPassCount >= 3 ? 4.4 : 5.5;
       ctx.beginPath();
       for (let i = 0; i < segs.length; i++) {
         const pt = map.project([segs[i].visLon, segs[i].visLat]);
@@ -2045,7 +2091,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       ctx.stroke();
 
       // Color-graded route core
-      ctx.lineWidth = curAnalysis.hasOverlap && splitLanesRef.current ? 3.0 : 4.6;
+      ctx.lineWidth = !isMultiLoopSplit ? 4.6 : curAnalysis.maxPassCount >= 3 ? 2.4 : 3.0;
       for (let i = 0; i < segs.length - 1; i++) {
         const a = map.project([segs[i].visLon, segs[i].visLat]);
         const b = map.project([segs[i + 1].visLon, segs[i + 1].visLat]);
@@ -2108,6 +2154,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   useEffect(() => {
     if (basemap === "schematic") {
       if (mapRef.current) {
+        const ro = (mapRef.current as unknown as { __ro?: ResizeObserver }).__ro;
+        ro?.disconnect();
         mapRef.current.remove();
         mapRef.current = null;
       }
@@ -2309,7 +2357,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const maxLat = Math.max(...lats);
     const minLon = Math.min(...lons);
     const maxLon = Math.max(...lons);
-    const routeKey = `${segs.length}:${segs[0].lat.toFixed(4)}:${segs[segs.length - 1].lat.toFixed(4)}`;
+    const routeKey = `${segs.length}:${segs[0].lat.toFixed(4)}:${segs[segs.length - 1].lat.toFixed(4)}:u${unrollLanes ? 1 : 0}`;
 
     const map = mapRef.current;
 
@@ -2323,7 +2371,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     }
 
     // Keep twin split lanes punchy and distinct without flattening the 3D effect
-    const isSplit = splitLanes && analysis.hasOverlap;
+    const isSplit = !unrollLanes && splitLanes && analysis.hasOverlap;
     if (map.getLayer("thermal-line-core")) {
       map.setPaintProperty("thermal-line-core", "line-width", isSplit ? 3.8 : 5.0);
       if (!transitionPulseRef.current) {
@@ -2339,7 +2387,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     if (lastRouteKeyRef.current !== routeKey) {
       lastRouteKeyRef.current = routeKey;
-      const enableTerrain = hasSignificantElevation(segs);
+      const enableTerrain = !unrollLanes && hasSignificantElevation(segs);
       if (map.getSource("terrainDem")) {
         map.setTerrain(enableTerrain ? { source: "terrainDem", exaggeration: 1.0 } : null);
       }
@@ -2352,11 +2400,17 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           [minLon, minLat],
           [maxLon, maxLat],
         ],
-        { padding: 56, pitch: 54, bearing: -15, duration: 500, maxZoom: 15.5 }
+        {
+          padding: unrollLanes ? 64 : 56,
+          pitch: unrollLanes ? 58 : 54,
+          bearing: unrollLanes ? -6 : -15,
+          duration: 550,
+          maxZoom: 15.5,
+        }
       );
     }
     drawProjectedOverlay(map);
-  }, [analysis, basemap, colorMode, splitLanes, triggerLayerMorph]);
+  }, [analysis, basemap, colorMode, splitLanes, unrollLanes, triggerLayerMorph]);
 
   useEffect(() => {
     return () => {
@@ -3082,6 +3136,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     let rafId = 0;
     let prevTs = performance.now();
+    let curFromDeg = windMetaRef.current.fromDeg;
+    let curSpeedMs = windMetaRef.current.speedMs;
 
     const frame = (now: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (now - prevTs) / 1000));
@@ -3110,7 +3166,28 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.clearRect(0, 0, rect.width, rect.height);
 
-          const { fromDeg, speedMs } = windMetaRef.current;
+          // Dynamically track the hovered segment or active 3D replay segment's wind vector
+          // so shifting wind direction during a long run rotates streamlines in real time.
+          let targetFromDeg = windMetaRef.current.fromDeg;
+          let targetSpeedMs = windMetaRef.current.speedMs;
+          const hovered = hoveredSegRef.current;
+          if (hovered) {
+            targetFromDeg = hovered.wind_from_deg;
+            targetSpeedMs = hovered.wind_10m_ms;
+          } else if (replayRef.current.active) {
+            const segs = analysisRef.current.segments;
+            if (segs.length > 0) {
+              const rIdx = Math.max(0, Math.min(segs.length - 1, Math.round(replayRef.current.progressIdx)));
+              targetFromDeg = segs[rIdx].wind_from_deg;
+              targetSpeedMs = segs[rIdx].wind_10m_ms;
+            }
+          }
+          const smoothK = Math.min(1, dt * 6.5);
+          curFromDeg = (curFromDeg + shortestAngleDiffDeg(curFromDeg, targetFromDeg) * smoothK + 360) % 360;
+          curSpeedMs = lerp(curSpeedMs, targetSpeedMs, smoothK);
+
+          const fromDeg = curFromDeg;
+          const speedMs = curSpeedMs;
           const towardRad = (((fromDeg + 180) % 360) * Math.PI) / 180;
           let ux = Math.sin(towardRad);
           let uy = -Math.cos(towardRad);
@@ -3398,7 +3475,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setShowWindFlow((v) => !v)}
@@ -3414,16 +3491,35 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setSplitLanes((v) => !v)}
+            onClick={() => {
+              setUnrollLanes(false);
+              setSplitLanes((v) => !v);
+            }}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
             className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
-              splitLanes
+              !unrollLanes && splitLanes
                 ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] font-bold"
                 : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
             }`}
           >
-            <span className="sm:hidden">{splitLanes ? "Split On" : "Split Off"}</span>
-            <span className="hidden sm:inline">{splitLanes ? "Split Lanes: On" : "Split Lanes: Off"}</span>
+            <span className="sm:hidden">{!unrollLanes && splitLanes ? "Split On" : "Split Off"}</span>
+            <span className="hidden sm:inline">{!unrollLanes && splitLanes ? "Split Lanes: On" : "Split Lanes: Off"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setHoveredSeg(null);
+              setUnrollLanes((v) => !v);
+            }}
+            title="Stretch overlapping loops into one continuous non-overlapping 3D line on the map"
+            className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+              unrollLanes
+                ? "border-[var(--cream-tab)] bg-[var(--cream-tab)] text-[var(--black-ink)] font-bold"
+                : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
+            }`}
+          >
+            <span className="sm:hidden">{unrollLanes ? "Unrolled" : "Unroll"}</span>
+            <span className="hidden sm:inline">{unrollLanes ? "Unroll: On" : "Unroll Loops"}</span>
           </button>
         </div>
       </div>
@@ -3461,6 +3557,28 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               {" · "}
               Dew <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
             </span>
+            {summary && (() => {
+              const shift = summary.wind_shift_deg ?? 0;
+              const startDeg = summary.wind_from_start_deg ?? summary.wind_from_mean_deg;
+              const endDeg = summary.wind_from_end_deg ?? summary.wind_from_mean_deg;
+              const hasShift = Math.abs(shift) >= 15;
+              return (
+                <>
+                  {" · "}
+                  Wind{" "}
+                  <strong className="text-[#38bdf8]">
+                    {hasShift
+                      ? `${degToCardinal(startDeg)}→${degToCardinal(endDeg)}`
+                      : degToCardinal(summary.wind_from_mean_deg)}
+                  </strong>
+                  {hasShift && (
+                    <span className="hidden sm:inline text-[#b4b6b8]">
+                      {" "}({shift > 0 ? `+${shift}` : shift}°)
+                    </span>
+                  )}
+                </>
+              );
+            })()}
           </div>
         </div>
 
@@ -3483,12 +3601,18 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               : seg.windRelation === "TAILWIND"
                 ? "Tailwind"
                 : "Crosswind";
-          const legLabel =
+          const legBase =
             seg.leg === "outbound"
               ? "Going"
               : seg.leg === "return"
                 ? "Returning"
                 : null;
+          const lapText =
+            seg.passCount >= 2 ? `Lap ${seg.passIndex + 1}` : null;
+          const legLabel =
+            legBase && lapText
+              ? `${legBase} · ${lapText}`
+              : lapText ?? legBase;
           const paceOrSpeedLabel = mode === "cycling" ? "Speed" : "Pace";
           const paceOrSpeedVal =
             mode === "cycling"
@@ -3532,12 +3656,20 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
               <div className="space-y-1.5 text-[13px]">
                 {colorMode === "wind" ? (
-                  <div className="flex items-baseline justify-between gap-6">
-                    <span className="text-[#b4b6b8] font-medium">Wind Speed</span>
-                    <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
-                      {seg.v_app_ms.toFixed(1)} m/s
-                    </strong>
-                  </div>
+                  <>
+                    <div className="flex items-baseline justify-between gap-6">
+                      <span className="text-[#b4b6b8] font-medium">Wind Speed</span>
+                      <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
+                        {seg.v_app_ms.toFixed(1)} m/s
+                      </strong>
+                    </div>
+                    <div className="flex items-baseline justify-between gap-6">
+                      <span className="text-[#b4b6b8] font-medium">Wind From</span>
+                      <strong className="text-[13px] font-bold text-[#38bdf8]">
+                        {degToCardinal(seg.wind_from_deg)} {seg.wind_from_deg}° · {seg.wind_10m_ms.toFixed(1)} m/s
+                      </strong>
+                    </div>
+                  </>
                 ) : (
                   <div className="flex items-baseline justify-between gap-6">
                     <span className="text-[#b4b6b8] font-medium">Effort</span>
@@ -3843,6 +3975,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                     </span>
                     <span className="font-bold text-[var(--orange-vivid)]">{curKm} km</span>
                     <span className="text-[var(--white)] font-semibold">{livePace}</span>
+                    {curSeg && colorMode === "wind" && (
+                      <span className="text-[#38bdf8]">
+                        {degToCardinal(curSeg.wind_from_deg)} {curSeg.wind_from_deg}°
+                      </span>
+                    )}
                     {curSeg?.hr != null && (
                       <span className="text-[#c9cac8]">{Math.round(curSeg.hr)} bpm</span>
                     )}

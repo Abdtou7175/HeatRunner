@@ -570,35 +570,68 @@ export function computeFeasibilityMatrix(
   const albedo = new Float64Array(total);
   const vMove = new Float64Array(total);
 
+  // Compute total route distance so each subsampled segment advances the exact elapsed time
+  let totalRouteDistM = 0;
+  for (let i = 0; i < nSeg; i++) {
+    totalRouteDistM += segments[i].dist_m > 0 ? segments[i].dist_m : 50;
+  }
+  const segStepDistM = m > 0 ? totalRouteDistM / m : 50;
+  const maxHrIdx = Math.max(0, hourlyWeather.length - 1);
+
+  const interpLin = (hrFloat: number, pick: (pt: HourlyWeatherPoint) => number): number => {
+    const clamped = Math.max(0, Math.min(maxHrIdx, hrFloat));
+    const i0 = Math.floor(clamped);
+    const i1 = Math.min(maxHrIdx, i0 + 1);
+    const frac = clamped - i0;
+    const y0 = pick(hourlyWeather[i0] ?? hourlyWeather[0]);
+    const y1 = pick(hourlyWeather[i1] ?? hourlyWeather[i0] ?? hourlyWeather[0]);
+    return y0 + (y1 - y0) * frac;
+  };
+
+  const interpDeg = (hrFloat: number): number => {
+    const clamped = Math.max(0, Math.min(maxHrIdx, hrFloat));
+    const i0 = Math.floor(clamped);
+    const i1 = Math.min(maxHrIdx, i0 + 1);
+    const frac = clamped - i0;
+    const d0 = (hourlyWeather[i0] ?? hourlyWeather[0]).wind_dir_10m;
+    const d1 = (hourlyWeather[i1] ?? hourlyWeather[i0] ?? hourlyWeather[0]).wind_dir_10m;
+    const diff = ((((d1 - d0) % 360) + 540) % 360) - 180;
+    return (((d0 + diff * frac) % 360) + 360) % 360;
+  };
+
   let k = 0;
   for (let h = 0; h < nHrs; h++) {
-    const hw = hourlyWeather[h] ?? hourlyWeather[0];
-    const ts = dateBaseTs + h * 3600 + 1200;
     for (let p = 0; p < nPaces; p++) {
       const spd = paceConfigs[p].speedMs;
       const scale = dynamicActive && meanRecSpeed > 0 ? spd / meanRecSpeed : 1.0;
+      let elapsedSec = 0;
       for (let s = 0; s < m; s++) {
         const seg = sub[s];
         const segBaseVel =
           dynamicActive && seg.velocity_ms != null && seg.velocity_ms >= 0.8 && seg.velocity_ms <= 18.0
             ? seg.velocity_ms
             : meanRecSpeed;
+        const vSeg = dynamicActive
+          ? Math.max(0.8, Math.min(18.0, segBaseVel * scale))
+          : spd;
+        elapsedSec += segStepDistM / vSeg;
+        const hrFloat = h + elapsedSec / 3600;
+        const ts = dateBaseTs + hrFloat * 3600;
+
         lat[k] = seg.lat;
         lon[k] = seg.lon;
         bearingDeg[k] = seg.bearing;
         grade[k] = seg.grade;
         unixTs[k] = ts;
-        taC[k] = hw.ta_c;
-        tdC[k] = hw.td_c;
-        pMb[k] = hw.p_mb;
-        windSpeed10m[k] = hw.wind_speed_10m;
-        windFromDeg[k] = hw.wind_dir_10m;
-        dniWm2[k] = hw.dni;
-        diffuseWm2[k] = hw.dhi;
+        taC[k] = interpLin(hrFloat, (pt) => pt.ta_c);
+        tdC[k] = interpLin(hrFloat, (pt) => pt.td_c);
+        pMb[k] = interpLin(hrFloat, (pt) => pt.p_mb);
+        windSpeed10m[k] = interpLin(hrFloat, (pt) => pt.wind_speed_10m);
+        windFromDeg[k] = interpDeg(hrFloat);
+        dniWm2[k] = interpLin(hrFloat, (pt) => pt.dni);
+        diffuseWm2[k] = interpLin(hrFloat, (pt) => pt.dhi);
         albedo[k] = seg.albedo ?? 0.16;
-        vMove[k] = dynamicActive
-          ? Math.max(0.8, Math.min(18.0, segBaseVel * scale))
-          : spd;
+        vMove[k] = vSeg;
         k++;
       }
     }

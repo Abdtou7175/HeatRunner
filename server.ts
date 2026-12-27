@@ -66,11 +66,11 @@ function circularInterpDeg(x: number, xs: number[], degs: number[]): number {
   if (x >= xs[xs.length - 1]) return ((degs[degs.length - 1] % 360) + 360) % 360;
   const i = Math.floor(x);
   const frac = x - i;
-  const a0 = ((degs[i] ?? degs[0]) * Math.PI) / 180;
-  const a1 = ((degs[i + 1] ?? degs[i] ?? degs[0]) * Math.PI) / 180;
-  const sx = Math.sin(a0) * (1 - frac) + Math.sin(a1) * frac;
-  const cx = Math.cos(a0) * (1 - frac) + Math.cos(a1) * frac;
-  return ((Math.atan2(sx, cx) * 180) / Math.PI + 360) % 360;
+  const d0 = degs[i] ?? degs[0];
+  const d1 = degs[i + 1] ?? d0;
+  // Exact shortest-arc interpolation keeps angular rotation steady during large shifts
+  const diff = ((((d1 - d0) % 360) + 540) % 360) - 180;
+  return (((d0 + diff * frac) % 360) + 360) % 360;
 }
 
 interface DemoRouteBundle {
@@ -230,6 +230,7 @@ async function startServer() {
       const albedo = new Float64Array(n);
       const vMove = new Float64Array(n);
 
+      const maxHrIdx = Math.max(0, hourly.length - 1);
       let elapsedS = 0;
       for (let i = 0; i < n; i++) {
         const s = segments[i];
@@ -243,7 +244,7 @@ async function startServer() {
 
         elapsedS += s.dist_m / vSeg;
         const ts = dateBaseTs + startHour * 3600 + elapsedS;
-        const hrFloat = Math.max(0, Math.min(23.999, (ts - dateBaseTs) / 3600));
+        const hrFloat = Math.max(0, Math.min(maxHrIdx, (ts - dateBaseTs) / 3600));
 
         lat[i] = s.lat;
         lon[i] = s.lon;
@@ -430,6 +431,9 @@ async function startServer() {
       }
 
       const meanWindDeg = ((Math.atan2(sumWindSin, sumWindCos) * 180) / Math.PI + 360) % 360;
+      const windFromStartDeg = ((windFromDeg[0] % 360) + 360) % 360;
+      const windFromEndDeg = ((windFromDeg[n - 1] % 360) + 360) % 360;
+      const windShiftDeg = ((((windFromEndDeg - windFromStartDeg) % 360) + 540) % 360) - 180;
       const estDurationHr = elapsedS / 3600;
       const meanSweat = sumSweat / n;
 
@@ -446,6 +450,11 @@ async function startServer() {
           pressure_mean_mb: Number((sumPres / n).toFixed(1)),
           wind_10m_mean_ms: Number((sumWind10m / n).toFixed(1)),
           wind_from_mean_deg: Math.round(meanWindDeg),
+          wind_from_start_deg: Math.round(windFromStartDeg),
+          wind_from_end_deg: Math.round(windFromEndDeg),
+          wind_shift_deg: Math.round(windShiftDeg),
+          wind_speed_start_ms: Number(windSpeed10m[0].toFixed(1)),
+          wind_speed_end_ms: Number(windSpeed10m[n - 1].toFixed(1)),
           v_app_mean_ms: Number((sumVapp / n).toFixed(2)),
           v_app_min_ms: Number(minVapp.toFixed(2)),
           dni_mean_wm2: Math.round(sumDni / n),

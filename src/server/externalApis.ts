@@ -96,8 +96,9 @@ function parseOpenMeteoHourlyPayload(
   if (!temps || !winds || temps[0] === null || winds[0] === null) return null;
 
   const out: HourlyWeatherPoint[] = [];
+  const count = Math.min(48, h.time.length);
   let prevWd = Number(winds[0] ?? 180.0);
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < count; i++) {
     const wdRaw = winds?.[i];
     const wd = typeof wdRaw === "number" && Number.isFinite(wdRaw) ? wdRaw : prevWd;
     prevWd = wd;
@@ -144,13 +145,20 @@ async function fetchOpenMeteoHourly(
           },
         ];
 
+  // Fetch through the following day so late-evening or multi-hour runs crossing
+  // midnight keep transitioning across real wind direction/temperature shifts.
+  const nextDayMs = Number.isFinite(targetMs) ? targetMs + 86400000 : NaN;
+  const endDateIso = Number.isFinite(nextDayMs)
+    ? new Date(nextDayMs).toISOString().slice(0, 10)
+    : dateIso;
+
   const params = new URLSearchParams({
     latitude: lat.toFixed(4),
     longitude: lon.toFixed(4),
     hourly:
       "temperature_2m,dew_point_2m,vapour_pressure_deficit,wind_speed_10m,wind_direction_10m,direct_normal_irradiance,diffuse_radiation,surface_pressure",
     start_date: dateIso,
-    end_date: dateIso,
+    end_date: endDateIso,
     wind_speed_unit: "ms",
     timezone: tzName || "auto",
   });
@@ -274,7 +282,7 @@ export async function enrichRouteContext(
   const lon0 = mid.lon;
   const safeTz = tzName || "auto";
   const cacheKey = SpatialTTLCache.makeSpatialKey(
-    "enrich_v2",
+    "enrich_v3",
     lat0,
     lon0,
     `${dateIso}:tz=${safeTz}:m${useMetar ? 1 : 0}`
@@ -316,19 +324,29 @@ export async function enrichRouteContext(
     const dws =
       metar.wspd_ms !== null && refH ? Math.max(-4, Math.min(4, metar.wspd_ms - refH.wind_speed_10m)) : 0;
 
-    for (const h of hourly) {
-      if (metar.temp_c !== null) h.ta_c = Number((h.ta_c + dt * 0.5).toFixed(2));
-      if (metar.dewp_c !== null) h.td_c = Number((h.td_c + dtd * 0.5).toFixed(2));
+    // Apply METAR adjustment with a smooth time-decay centered on the current observation hour
+    // so live readings calibrate nearby hours without flattening wind-direction shifts earlier or later in the day.
+    const dayOffsetHours = Number.isFinite(targetMs)
+      ? Math.round((nowLocalMs - Date.parse(`${dateIso}T00:00:00Z`)) / 3600000)
+      : nowLocalHour;
+    for (let idx = 0; idx < hourly.length; idx++) {
+      const h = hourly[idx];
+      const distHrs = Math.abs(idx - dayOffsetHours);
+      const decay = distHrs <= 2 ? 1 : distHrs >= 7 ? 0 : 1 - (distHrs - 2) / 5;
+      const w = 0.5 * decay;
+      if (w <= 0.01) continue;
+      if (metar.temp_c !== null) h.ta_c = Number((h.ta_c + dt * w).toFixed(2));
+      if (metar.dewp_c !== null) h.td_c = Number((h.td_c + dtd * w).toFixed(2));
       if (metar.wspd_ms !== null) {
-        h.wind_speed_10m = Number(Math.max(0.2, h.wind_speed_10m + dws * 0.5).toFixed(2));
+        h.wind_speed_10m = Number(Math.max(0.2, h.wind_speed_10m + dws * w).toFixed(2));
       }
       if (metar.wdir !== null) {
         // Shortest-arc circular blend toward observed airport METAR wind direction
         const diff = ((((metar.wdir - h.wind_dir_10m) % 360) + 540) % 360) - 180;
-        h.wind_dir_10m = Number((((h.wind_dir_10m + diff * 0.5) + 360) % 360).toFixed(1));
+        h.wind_dir_10m = Number((((h.wind_dir_10m + diff * w) + 360) % 360).toFixed(1));
       }
       if (metar.altim_mb !== null) {
-        h.p_mb = metar.altim_mb;
+        h.p_mb = Number((h.p_mb + (metar.altim_mb - h.p_mb) * decay).toFixed(1));
       }
     }
   }

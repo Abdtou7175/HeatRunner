@@ -104,6 +104,11 @@ export interface SimulateResponse {
     pressure_mean_mb: number;
     wind_10m_mean_ms: number;
     wind_from_mean_deg: number;
+    wind_from_start_deg?: number;
+    wind_from_end_deg?: number;
+    wind_shift_deg?: number;
+    wind_speed_start_ms?: number;
+    wind_speed_end_ms?: number;
     v_app_mean_ms: number;
     v_app_min_ms: number;
     dni_mean_wm2: number;
