@@ -79,6 +79,7 @@ export interface SimulatedSegment {
   core_drift_c_hr: number;
   deadzone: boolean;
   v_seg_ms: number;
+  dist_m?: number;
   hr: number | null;
   cadence: number | null;
 }

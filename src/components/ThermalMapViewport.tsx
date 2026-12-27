@@ -337,7 +337,7 @@ function normalizePercentile(
   };
 }
 
-function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
+function computeMapMetrics(segs: DisplaySegment[], isTrack = false): MapSegmentMetrics {
   const n = segs.length;
   if (n === 0) {
     return {
@@ -371,12 +371,13 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
     const dEle = next.ele - prev.ele;
     rawGrade[i] = Math.max(-0.22, Math.min(0.22, dEle / dDist));
   }
-  const grade = smoothSeriesMulti(rawGrade, 3, 2);
+  const grade = isTrack ? smoothSeries(rawGrade, 1) : smoothSeriesMulti(rawGrade, 3, 2);
   const gradePct = grade.map((g) => Number((g * 100).toFixed(1)));
 
   // Speed & grade-adjusted metabolic cost (uphill adds significant effort even as speed drops)
+  // Track intervals keep raw high-resolution speed so short surges/recoveries never smear together.
   const rawSpeed = segs.map((s) => Math.max(0.6, Math.min(18, s.v_seg_ms)));
-  const speed = smoothSeriesMulti(rawSpeed, 2, 2);
+  const speed = isTrack ? rawSpeed : smoothSeriesMulti(rawSpeed, 2, 2);
   const meanSpeedMs = speed.reduce((a, b) => a + b, 0) / n;
 
   const paceStats = normalizePercentile(speed, 0.08, 0.92, 0.08);
@@ -395,7 +396,7 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
 
   // Aero / headwind power proxy
   const aeroRaw = segs.map((s) => Math.max(0, s.p_aero_w));
-  const aeroSmooth = smoothSeriesMulti(aeroRaw, 2, 2);
+  const aeroSmooth = isTrack ? aeroRaw : smoothSeriesMulti(aeroRaw, 2, 2);
   const aeroStats = normalizePercentile(aeroSmooth, 0.08, 0.92, 3.0);
 
   // Heart rate channel (requires >=30% valid coverage)
@@ -429,7 +430,7 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
     for (let i = 0; i < n; i++) {
       if (!Number.isFinite(filledHr[i])) filledHr[i] = firstValid;
     }
-    hrSmooth = smoothSeriesMulti(filledHr, 2, 2);
+    hrSmooth = isTrack ? filledHr : smoothSeriesMulti(filledHr, 2, 2);
     const hrStats = normalizePercentile(hrSmooth, 0.06, 0.94, 3.0);
     hrNorm = hrStats.norm;
     hrRawLow = hrStats.low;
@@ -464,8 +465,8 @@ function computeMapMetrics(segs: DisplaySegment[]): MapSegmentMetrics {
       effortTieBlended[i] = 0.8 * gapU + 0.2 * aeroU;
     }
   }
-  const effortRaw = smoothSeriesMulti(effortBlended, 2, 2);
-  const effortPeakTie = smoothSeriesMulti(effortTieBlended, 2, 2);
+  const effortRaw = isTrack ? effortBlended : smoothSeriesMulti(effortBlended, 2, 2);
+  const effortPeakTie = isTrack ? effortTieBlended : smoothSeriesMulti(effortTieBlended, 2, 2);
   const effortStats = normalizePercentile(effortRaw, 0.05, 0.95, 0.05);
   const effortNorm = effortStats.norm;
   const effortScore = effortNorm.map((v) => Math.round(10 + v * 88));
@@ -1946,7 +1947,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const base = analyzeRouteGeometry(rawSegments, splitLanes && !unrollLanes);
     return applyUnrollGeometry(base, unrollLanes);
   }, [rawSegments, splitLanes, unrollLanes]);
-  const mapMetrics = useMemo(() => computeMapMetrics(analysis.segments), [analysis.segments]);
+  const mapMetrics = useMemo(
+    () => computeMapMetrics(analysis.segments, Boolean(analysis.isTrack)),
+    [analysis.segments, analysis.isTrack]
+  );
 
   // Fall back gracefully if a newly loaded route lacks HR data while viewing the HR layer
   useEffect(() => {

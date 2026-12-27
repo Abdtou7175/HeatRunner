@@ -323,7 +323,10 @@ export default function App() {
               updatedSegs[i].grade = Number(
                 Math.max(
                   -0.45,
-                  Math.min(0.45, (updatedSegs[i + 1].ele - updatedSegs[i].ele) / 50.0)
+                  Math.min(
+                    0.45,
+                    (updatedSegs[i + 1].ele - updatedSegs[i].ele) / (updatedSegs[i].dist_m || 50.0)
+                  )
                 ).toFixed(4)
               );
             }
@@ -357,7 +360,8 @@ export default function App() {
       if (segs.length < 2) return;
       const id = makeRouteSlotId(name, segs);
       const cleanTitle = name.replace(/\s*\([^)]*km\)\s*$/i, "").trim() || "Saved Route";
-      const distanceKm = Number(((segs.length * 50) / 1000).toFixed(1));
+      const totalM = segs.reduce((acc, s) => acc + (s.dist_m > 0 ? s.dist_m : 50), 0);
+      const distanceKm = Number((totalM / 1000).toFixed(1));
       const slot: SavedRouteSlot = {
         id,
         name: cleanTitle,

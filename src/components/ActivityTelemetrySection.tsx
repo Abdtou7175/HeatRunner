@@ -165,7 +165,12 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     return {
       mode,
       activityName,
-      distanceKm: Number(((n * 50) / 1000).toFixed(1)),
+      distanceKm: Number(
+        (
+          simData.segments.reduce((acc, s) => acc + (s.dist_m && s.dist_m > 0 ? s.dist_m : 50), 0) /
+          1000
+        ).toFixed(1)
+      ),
       durationMin: simData.summary.est_duration_min,
       avgPaceOrSpeed: formatSpeedMetric(analysis.meanSpeedMs, mode),
       coolEquivalentPaceOrSpeed,
@@ -276,7 +281,12 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
 
   const segs = simData.segments;
   const n = segs.length;
-  const totalKm = Number(((n * 50) / 1000).toFixed(1));
+  const cumDistM: number[] = [0];
+  for (let i = 1; i < n; i++) {
+    cumDistM.push(cumDistM[i - 1] + (segs[i - 1].dist_m && segs[i - 1].dist_m! > 0 ? segs[i - 1].dist_m! : 50));
+  }
+  const totalM = n > 0 ? cumDistM[n - 1] + (segs[n - 1].dist_m && segs[n - 1].dist_m! > 0 ? segs[n - 1].dist_m! : 50) : 0;
+  const totalKm = Number((totalM / 1000).toFixed(1));
 
   const channels: ChannelDef[] = [
     {
@@ -459,7 +469,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
 
   const activeIdx = hoverIdx !== null && segs[hoverIdx] ? hoverIdx : Math.floor(n / 2);
   const activeSeg = segs[activeIdx];
-  const activeKm = ((activeSeg.idx * 50) / 1000).toFixed(2);
+  const activeKm = ((cumDistM[activeIdx] ?? activeSeg.idx * 50) / 1000).toFixed(2);
   const crosshairX = xForIdx(activeIdx);
 
   return (

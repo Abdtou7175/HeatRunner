@@ -166,7 +166,13 @@ export const RunOverviewSection: React.FC<RunOverviewSectionProps> = ({
                 {s.peak_wbgt_c}°C
               </strong>
               <span className="block text-[11px] text-[#b4b6b8]">
-                at km {((analysis.worstSegment.idx * 50) / 1000).toFixed(1)}
+                at km{" "}
+                {(
+                  simData.segments
+                    .slice(0, analysis.worstSegment.idx)
+                    .reduce((acc, seg) => acc + (seg.dist_m && seg.dist_m > 0 ? seg.dist_m : 50), 0) /
+                  1000
+                ).toFixed(2)}
               </span>
             </div>
 

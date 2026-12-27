@@ -169,9 +169,12 @@ function summarizeWindow(
     reason = factors.join("; ").replace(/^./, (c) => c.toUpperCase()) + ".";
   }
 
+  const segStepM =
+    segs.reduce((acc, s) => acc + (s.dist_m && s.dist_m > 0 ? s.dist_m : 50), 0) /
+    Math.max(1, segs.length);
   return {
-    startKm: Number(((startIdx * 50) / 1000).toFixed(2)),
-    endKm: Number((((endIdx + 1) * 50) / 1000).toFixed(2)),
+    startKm: Number(((startIdx * segStepM) / 1000).toFixed(2)),
+    endKm: Number((((endIdx + 1) * segStepM) / 1000).toFixed(2)),
     startIdx,
     endIdx,
     meanWbgt,
@@ -200,7 +203,10 @@ export function analyzeRunOverview(params: {
   const s = simData.summary;
   const segs = simData.segments;
   const n = segs.length;
-  const totalKm = Number(((n * 50) / 1000).toFixed(1));
+  const segStepM =
+    segs.reduce((acc, seg) => acc + (seg.dist_m && seg.dist_m > 0 ? seg.dist_m : 50), 0) /
+    Math.max(1, n);
+  const totalKm = Number(((n * segStepM) / 1000).toFixed(1));
   const totalCoreRiseC = Number(((s.mean_core_drift_c_hr * s.est_duration_min) / 60).toFixed(2));
   const radiantDeltaC = Number((s.mean_tg_c - s.ta_mean_c).toFixed(1));
   const heatGainW = s.mean_h_prod_w + s.mean_r_plus_c_w;
@@ -339,7 +345,7 @@ export function analyzeRunOverview(params: {
     const dz = slice.filter((cur) => cur.deadzone).length;
     return {
       label: `Q${q + 1}`,
-      kmRange: `${((i0 * 50) / 1000).toFixed(1)}–${((i1 * 50) / 1000).toFixed(1)} km`,
+      kmRange: `${((i0 * segStepM) / 1000).toFixed(1)}–${((i1 * segStepM) / 1000).toFixed(1)} km`,
       meanWbgt: Number(w.toFixed(1)),
       meanVApp: Number(va.toFixed(1)),
       meanTa: Number(ta.toFixed(1)),

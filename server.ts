@@ -403,6 +403,7 @@ async function startServer() {
           lon: segments[i].lon,
           ele: segments[i].ele,
           bearing: segments[i].bearing,
+          dist_m: segments[i].dist_m,
           surface: segments[i].surface,
           ta_c: Number(ta.toFixed(1)),
           td_c: Number(td.toFixed(1)),

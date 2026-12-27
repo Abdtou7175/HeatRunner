@@ -82,8 +82,10 @@ export function analyzeActivityTelemetry(params: {
   const hasCadence = cadSegs.length >= Math.max(2, Math.floor(n * 0.2));
   const cadenceUnit: "spm" | "rpm" = mode === "cycling" ? "rpm" : "spm";
 
-  // Rolling 4-segment (200m) fastest/slowest windows on active segment speed
-  const win = Math.min(4, n);
+  // Rolling ~200m fastest/slowest windows on active segment speed
+  const segStepM =
+    segs.reduce((acc, s) => acc + (s.dist_m && s.dist_m > 0 ? s.dist_m : 50), 0) / Math.max(1, n);
+  const win = Math.min(n, Math.max(2, Math.round(200 / Math.max(1, segStepM))));
   let fastestWindowSpeedMs = -Infinity;
   let fastestWindowKm = 0;
   let slowestWindowSpeedMs = Infinity;
@@ -95,7 +97,7 @@ export function analyzeActivityTelemetry(params: {
       sumV += segs[i + j].v_seg_ms;
     }
     const avgV = sumV / win;
-    const kmMark = Number(((i * 50) / 1000).toFixed(2));
+    const kmMark = Number(((i * segStepM) / 1000).toFixed(2));
     if (avgV > fastestWindowSpeedMs) {
       fastestWindowSpeedMs = avgV;
       fastestWindowKm = kmMark;
@@ -154,7 +156,7 @@ export function analyzeActivityTelemetry(params: {
       if (hr < mn) mn = hr;
       if (hr > mx) {
         mx = hr;
-        mxKm = Number(((seg.idx * 50) / 1000).toFixed(2));
+        mxKm = Number(((seg.idx * segStepM) / 1000).toFixed(2));
       }
       const g = rawSegments[i]?.grade ?? 0;
       const gap = seg.v_seg_ms * (mode === "running" ? minettiFactor(g) : 1.0);

@@ -132,6 +132,58 @@ function parseGPX(
   return { pts, sportHint };
 }
 
+function isTrackRawPoints(rawPts: RawPoint[], cumDist: number[]): boolean {
+  const n = rawPts.length;
+  const totalDist = cumDist[n - 1];
+  if (n < 20 || totalDist < 650) return false;
+
+  const sortedLats = rawPts.map((p) => p.lat).sort((a, b) => a - b);
+  const sortedLons = rawPts.map((p) => p.lon).sort((a, b) => a - b);
+  const p08 = Math.floor((n - 1) * 0.08);
+  const p92 = Math.ceil((n - 1) * 0.92);
+  const midLat = (sortedLats[p08] + sortedLats[p92]) * 0.5;
+  const cosLat = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
+  const coreH = Math.max(10, (sortedLats[p92] - sortedLats[p08]) * 111320);
+  const coreW = Math.max(10, (sortedLons[p92] - sortedLons[p08]) * 111320 * cosLat);
+  const coreDiagM = Math.hypot(coreW, coreH);
+  const coreMax = Math.max(coreW, coreH);
+  const coreMin = Math.max(1, Math.min(coreW, coreH));
+  const aspect = coreMax / coreMin;
+  const compactionRatio = totalDist / Math.max(80, coreDiagM);
+
+  if (
+    coreDiagM < 95 ||
+    coreDiagM > 300 ||
+    coreMax > 265 ||
+    aspect > 4.5 ||
+    compactionRatio < 3.2
+  ) {
+    return false;
+  }
+
+  // Sum signed heading turn along ~22m chords so 1Hz GPS jitter doesn't inflate turn count
+  let totalTurnDeg = 0;
+  let prevBearing: number | null = null;
+  let anchorIdx = 0;
+  for (let i = 1; i < n; i++) {
+    if (cumDist[i] - cumDist[anchorIdx] < 22) continue;
+    const b = compassBearingDeg(
+      rawPts[anchorIdx].lat,
+      rawPts[anchorIdx].lon,
+      rawPts[i].lat,
+      rawPts[i].lon
+    );
+    if (prevBearing !== null) {
+      const dB = ((((b - prevBearing) % 360) + 540) % 360) - 180;
+      totalTurnDeg += dB;
+    }
+    prevBearing = b;
+    anchorIdx = i;
+  }
+
+  return Math.abs(totalTurnDeg) >= 520;
+}
+
 function resampleTo50mMicroSegments(
   rawPts: RawPoint[],
   sportHint: "running" | "cycling" | null = null
@@ -172,20 +224,28 @@ function resampleTo50mMicroSegments(
   }
 
   const totalDist = cumDist[cumDist.length - 1];
-  const stepM = 50.0;
+  const isTrack = inferredRunning && isTrackRawPoints(rawPts, cumDist);
+  // Use ultra-high 6m resolution (~66 points per 400m lap) exclusively for track intervals
+  // while keeping non-track routes at 50m segments.
+  const stepM = isTrack
+    ? Number(Math.max(6.0, totalDist / 2500).toFixed(2))
+    : 50.0;
   const nSeg = Math.max(2, Math.floor(totalDist / stepM));
   const segments = [];
 
-  let ptr = 0;
   const sampleAt = (targetD: number) => {
-    while (ptr < cumDist.length - 2 && cumDist[ptr + 1] < targetD) {
-      ptr++;
+    let lo = 0;
+    let hi = cumDist.length - 2;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cumDist[mid + 1] < targetD) lo = mid + 1;
+      else hi = mid;
     }
-    const d0 = cumDist[ptr];
-    const d1 = cumDist[ptr + 1];
+    const d0 = cumDist[lo];
+    const d1 = cumDist[lo + 1];
     const frac = d1 > d0 ? (targetD - d0) / (d1 - d0) : 0;
-    const p0 = rawPts[ptr];
-    const p1 = rawPts[ptr + 1];
+    const p0 = rawPts[lo];
+    const p1 = rawPts[lo + 1];
     return {
       lat: p0.lat + frac * (p1.lat - p0.lat),
       lon: p0.lon + frac * (p1.lon - p0.lon),
@@ -202,16 +262,30 @@ function resampleTo50mMicroSegments(
   };
 
   for (let i = 0; i < nSeg; i++) {
-    const a = sampleAt(i * stepM);
-    const b = sampleAt((i + 1) * stepM);
+    const dStart = i * stepM;
+    const dEnd = (i + 1) * stepM;
+    const a = sampleAt(dStart);
+    const b = sampleAt(dEnd);
     const bearing = compassBearingDeg(a.lat, a.lon, b.lat, b.lon);
-    const grade = Math.max(-0.45, Math.min(0.45, (b.ele - a.ele) / stepM));
+    const grade = isTrack
+      ? Math.max(-0.08, Math.min(0.08, (b.ele - a.ele) / stepM))
+      : Math.max(-0.45, Math.min(0.45, (b.ele - a.ele) / stepM));
 
-    // When GPX lacks native <speed>, derive smooth 50m velocity from stepM / dt
-    const dt50 = b.time - a.time;
+    // When GPX lacks native <speed>, derive velocity over a clean window (~18m on tracks, stepM elsewhere)
     let velMs = a.velocity_ms || 3.5;
-    if (!hasNativeSpeed && Number.isFinite(dt50) && dt50 > 1.5 && dt50 < 120) {
-      velMs = Math.max(0.8, Math.min(18.0, stepM / dt50));
+    if (!hasNativeSpeed) {
+      const halfPad = isTrack ? stepM : 0;
+      const wStart = Math.max(0, dStart - halfPad);
+      const wEnd = Math.min(totalDist, dEnd + halfPad);
+      const aw = halfPad > 0 ? sampleAt(wStart) : a;
+      const bw = halfPad > 0 ? sampleAt(wEnd) : b;
+      const dtWin = bw.time - aw.time;
+      const distWin = wEnd - wStart;
+      if (Number.isFinite(dtWin) && dtWin > (isTrack ? 0.8 : 1.5) && dtWin < 120 && distWin > 1) {
+        velMs = Math.max(0.8, Math.min(18.0, distWin / dtWin));
+      } else {
+        velMs = Math.max(0.8, Math.min(18.0, velMs));
+      }
     } else {
       velMs = Math.max(0.8, Math.min(18.0, velMs));
     }

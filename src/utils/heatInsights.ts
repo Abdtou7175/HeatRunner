@@ -153,9 +153,12 @@ export function detectRouteHotSpots(
   const n = segments.length;
   if (n < 4) return null;
 
-  const segStepM = 50;
-  const windowSegs = Math.min(10, Math.max(2, Math.floor(n / 4)));
-  const windowMeters = windowSegs * segStepM;
+  const segStepM =
+    segments.reduce((acc, s) => acc + (s.dist_m && s.dist_m > 0 ? s.dist_m : 50), 0) / n;
+  const totalDistM = segStepM * n;
+  const targetWindowM = Math.min(500, Math.max(100, totalDistM * 0.2));
+  const windowSegs = Math.min(n, Math.max(2, Math.round(targetWindowM / Math.max(1, segStepM))));
+  const windowMeters = Math.round(windowSegs * segStepM);
 
   let hottestStart = 0;
   let hottestAvg = -Infinity;

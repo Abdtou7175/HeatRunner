@@ -95,7 +95,7 @@ function summarizeLeg(label: string, segs: DisplaySegment[]): LegSummaryStats | 
   const dominantWind: WindRelation =
     meanAlign > 0.25 ? "TAILWIND" : meanAlign < -0.25 ? "HEADWIND" : "CROSSWIND";
   const startKm = (segs[0].cumDistM / 1000).toFixed(1);
-  const endKm = ((segs[n - 1].cumDistM + 50) / 1000).toFixed(1);
+  const endKm = ((segs[n - 1].cumDistM + (segs[n - 1].dist_m ?? 50)) / 1000).toFixed(1);
   return {
     label,
     kmRange: `${startKm}–${endKm} km`,
@@ -174,7 +174,8 @@ export function analyzeRouteGeometry(
       cumDistM[i] = cumDistM[i - 1] + Math.max(1, haversineM(prev.lat, prev.lon, s.lat, s.lon));
     }
   }
-  const totalDistM = cumDistM[n - 1] + 50;
+  const totalDistM = cumDistM[n - 1] + (rawSegments[n - 1].dist_m ?? 50);
+  const avgSegM = Math.max(1, totalDistM / Math.max(1, n));
   const midLat = (minLat + maxLat) * 0.5;
   const cosLat = Math.max(0.2, Math.cos(midLat * DEG2RAD));
   const spanM = Math.max(800, haversineM(minLat, minLon, maxLat, maxLon));
@@ -195,13 +196,26 @@ export function analyzeRouteGeometry(
     const aspect = coreMax / coreMin;
     const compactionRatio = totalDistM / Math.max(80, coreDiagM);
 
-    // Sum signed heading changes: a 400m track accumulates ~360° per lap in one direction
+    // Sum signed heading changes along ~22m chords so 6m high-res track jitter never skews turn sum
     let totalTurnDeg = 0;
+    let prevBearing: number | null = null;
+    let anchorIdx = 0;
     for (let i = 1; i < n; i++) {
-      const b0 = rawSegments[i - 1].bearing;
-      const b1 = rawSegments[i].bearing;
-      const dB = ((((b1 - b0) % 360) + 540) % 360) - 180;
-      totalTurnDeg += dB;
+      if (avgSegM < 20 && cumDistM[i] - cumDistM[anchorIdx] < 22) continue;
+      let b: number;
+      if (avgSegM < 20) {
+        const dx = (rawSegments[i].lon - rawSegments[anchorIdx].lon) * cosLat;
+        const dy = rawSegments[i].lat - rawSegments[anchorIdx].lat;
+        b = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+      } else {
+        b = rawSegments[i].bearing;
+      }
+      if (prevBearing !== null) {
+        const dB = ((((b - prevBearing) % 360) + 540) % 360) - 180;
+        totalTurnDeg += dB;
+      }
+      prevBearing = b;
+      anchorIdx = i;
     }
 
     isTrack =
@@ -219,9 +233,10 @@ export function analyzeRouteGeometry(
   // 2. Unit forward vectors (east, north) for each segment
   const fx = new Float64Array(n);
   const fy = new Float64Array(n);
+  const tanStep = isTrack && avgSegM < 20 ? Math.max(1, Math.min(3, Math.round(14 / avgSegM))) : 1;
   for (let i = 0; i < n; i++) {
-    const a = rawSegments[Math.max(0, i - 1)];
-    const b = rawSegments[Math.min(n - 1, i + 1)];
+    const a = rawSegments[Math.max(0, i - tanStep)];
+    const b = rawSegments[Math.min(n - 1, i + tanStep)];
     const dx = (b.lon - a.lon) * cosLat;
     const dy = b.lat - a.lat;
     const len = Math.hypot(dx, dy);
@@ -245,6 +260,7 @@ export function analyzeRouteGeometry(
   const overlapRadiusM = isTrack ? 28 : Math.min(85, Math.max(55, laneOffsetM * 2.2));
   const clusterGapM = isTrack ? 220 : 280;
 
+  const minIdxSep = isTrack && avgSegM < 25 ? Math.max(3, Math.round(90 / avgSegM)) : 3;
   for (let i = 0; i < n; i++) {
     const si = rawSegments[i];
     let bestOppIdx = -1;
@@ -252,7 +268,7 @@ export function analyzeRouteGeometry(
     const sameMatches: Array<{ idx: number; dist: number }> = [];
 
     for (let j = 0; j < n; j++) {
-      if (Math.abs(i - j) < 3) continue;
+      if (Math.abs(i - j) < minIdxSep) continue;
       if (Math.abs(cumDistM[i] - cumDistM[j]) < 120) continue;
       const dM = haversineM(si.lat, si.lon, rawSegments[j].lat, rawSegments[j].lon);
       if (dM <= overlapRadiusM) {
@@ -371,10 +387,12 @@ export function analyzeRouteGeometry(
       }
     }
 
-    // Majority filter passCount first (window ±5)
+    // Majority filter passCount first (distance-aware window for high-res tracks)
+    const modeWinR = isTrack && avgSegM < 25 ? Math.min(18, Math.max(5, Math.round(60 / avgSegM))) : 5;
+    const maxBridgeGap = isTrack && avgSegM < 25 ? Math.min(28, Math.max(6, Math.round(90 / avgSegM))) : 6;
     for (let i = 0; i < n; i++) {
       if (rawPassCount[i] >= 2) {
-        const smoothedC = modeInWindow(rawPassCount, i, 5, true);
+        const smoothedC = modeInWindow(rawPassCount, i, modeWinR, true);
         // If most of the course is clearly N loops (e.g. 3 loops of a 5k), avoid dropping
         // isolated corners down to 2 lanes — preserve clean N-lane separation!
         if (dominantMultiCount >= 2 && dominantHits >= Math.floor(sameDirCount * 0.35)) {
@@ -385,10 +403,10 @@ export function analyzeRouteGeometry(
       }
     }
 
-    // Majority filter passIndex over ±5 segments
+    // Majority filter passIndex over distance-aware window
     for (let i = 0; i < n; i++) {
       if (passCount[i] >= 2) {
-        const smoothedIdx = modeInWindow(rawPassIndex, i, 5, true);
+        const smoothedIdx = modeInWindow(rawPassIndex, i, modeWinR, true);
         passIndex[i] = Math.max(0, Math.min(passCount[i] - 1, smoothedIdx));
       }
     }
@@ -398,9 +416,9 @@ export function analyzeRouteGeometry(
       for (let i = 1; i < n - 1; i++) {
         if (passCount[i] < 2) {
           let left = i - 1;
-          while (left >= 0 && i - left <= 6 && passCount[left] < 2) left--;
+          while (left >= 0 && i - left <= maxBridgeGap && passCount[left] < 2) left--;
           let right = i + 1;
-          while (right < n && right - i <= 6 && passCount[right] < 2) right++;
+          while (right < n && right - i <= maxBridgeGap && passCount[right] < 2) right++;
           if (
             left >= 0 &&
             right < n &&
@@ -690,20 +708,22 @@ export function applyUnrollGeometry(
   }
 
   // Strictly monotonic East-West progression guarantees zero self-intersection on ANY route
+  const minFloorM = analysis.isTrack ? 1.4 : 12;
   const unrollX = new Float64Array(n);
   for (let i = 1; i < n; i++) {
     const dx = mx[i] - mx[i - 1];
     const dy = my[i] - my[i - 1];
     const ds = Math.hypot(dx, dy);
-    const minStepX = Math.max(ds * 0.22, 12);
+    const minStepX = Math.max(ds * 0.22, minFloorM);
     const stepX = Math.max(minStepX, dx + ds * 0.35);
     unrollX[i] = unrollX[i - 1] + stepX;
   }
 
   const totalUnrollW = Math.max(100, unrollX[n - 1]);
   const centerShiftX = -totalUnrollW * 0.5;
-  const origSpanX = Math.max(200, (maxLon - minLon) * mPerDegLon);
-  const origSpanY = Math.max(200, (maxLat - minLat) * mPerDegLat);
+  const spanFloorM = analysis.isTrack ? 60 : 200;
+  const origSpanX = Math.max(spanFloorM, (maxLon - minLon) * mPerDegLon);
+  const origSpanY = Math.max(spanFloorM, (maxLat - minLat) * mPerDegLat);
   const origMaxSpan = Math.max(origSpanX, origSpanY);
 
   // Gently preserve vertical wave amplitude so multi-loop courses read as bold continuous curves
