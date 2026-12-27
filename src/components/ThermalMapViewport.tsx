@@ -2710,9 +2710,14 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
   const startReplay = useCallback(() => {
     if (analysisRef.current.segments.length < 4) return;
-    if (basemapRef.current === "schematic") {
+    if (basemapRef.current === "schematic" || analysisRef.current.isUnrolled) {
       pendingReplayStartRef.current = true;
-      setBasemap("esri-dark");
+      if (analysisRef.current.isUnrolled) {
+        setUnrollLanes(false);
+      }
+      if (basemapRef.current === "schematic") {
+        setBasemap("esri-dark");
+      }
       return;
     }
     const r = replayRef.current;
@@ -2764,14 +2769,14 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     });
   }, []);
 
-  // Auto-start replay if user clicked 3D Run while in 2D Grid
+  // Auto-start replay once back on a real 3D map and unroll mode is disabled
   useEffect(() => {
-    if (basemap !== "schematic" && pendingReplayStartRef.current) {
+    if (basemap !== "schematic" && !unrollLanes && pendingReplayStartRef.current) {
       pendingReplayStartRef.current = false;
       const t = window.setTimeout(() => startReplay(), 300);
       return () => window.clearTimeout(t);
     }
-  }, [basemap, startReplay]);
+  }, [basemap, unrollLanes, startReplay]);
 
   // Stop replay cleanly when switching to a different route or 2D Grid
   useEffect(() => {
@@ -3657,131 +3662,161 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       aria-label="3D Thermal Ribbon Visualization"
     >
       <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-0 sm:min-h-[540px]">
-      <div className="px-3 py-2.5 sm:px-5 sm:py-3 border-b border-[var(--grey-dark)] flex items-center justify-between gap-2.5 font-mono-tech text-xs">
-        <div className="flex items-center gap-2.5 sm:gap-3.5 shrink-0">
-          <span className="font-bold whitespace-nowrap shrink-0">
-            <span className="sm:hidden">Map</span>
-            <span className="hidden sm:inline">Route Map</span>
-          </span>
+      {/* Top bar: Route Map on left, subtle Dark/Satellite and single flat 3D RUN CTA on right */}
+      <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-[var(--grey-dark)] flex flex-wrap items-center justify-between gap-3 font-mono-tech">
+        <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--white)] whitespace-nowrap shrink-0">
+          Route Map
+        </span>
+
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <div
+            role="group"
+            aria-label="Map background style"
+            className="inline-flex border border-white/18 bg-[#141414] shrink-0"
+          >
+            {(
+              [
+                ["esri-dark", "Dark"],
+                ["esri-satellite", "Satellite"],
+              ] as Array<[BasemapChoice, string]>
+            ).map(([id, label], idx) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={basemap === id}
+                onClick={() => setBasemap(id)}
+                className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
+                  idx > 0 ? "border-l border-white/15" : ""
+                } ${
+                  basemap === id
+                    ? "bg-[#2a2a2a] text-[var(--white)] font-semibold"
+                    : "text-[#9ea2a8] font-medium hover:bg-white/[0.06] hover:text-[var(--white)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <button
             type="button"
             onClick={() => (replayState.active ? stopReplay(true) : startReplay())}
             disabled={analysis.segments.length < 4}
-            className={`group inline-flex items-center gap-2.5 border-2 px-4 py-2.5 sm:px-6 sm:py-2.5 text-[13px] sm:text-sm font-black uppercase tracking-[0.06em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 disabled:animate-none transition-all duration-150 ${
-              replayState.active
-                ? "border-[var(--white)] bg-[var(--orange-vivid)] text-[var(--black-ink)] shadow-[0_0_20px_rgba(248,82,30,0.45)]"
-                : "btn-3d-run-idle border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] hover:bg-[#ff6a38] hover:border-[#ff6a38] hover:-translate-y-[1px] active:translate-y-[1px]"
-            }`}
+            className="inline-flex items-center justify-center gap-2 min-h-[38px] px-4 sm:px-5 py-2 border border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] text-xs sm:text-[13px] font-black uppercase tracking-[0.05em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 hover:bg-[#ff6a38] hover:border-[#ff6a38] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)]"
           >
             {replayState.active ? (
-              <X className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0" strokeWidth={3} />
+              <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" strokeWidth={3} />
             ) : (
-              <Play className="w-4 h-4 sm:w-[18px] sm:h-[18px] shrink-0 fill-current transition-transform duration-150 group-hover:translate-x-[2px] group-hover:scale-110" />
+              <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 fill-current" />
             )}
             <span>{replayState.active ? "Stop Run" : "3D Run"}</span>
           </button>
         </div>
-        <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar">
-          {(
-            [
-              ["esri-dark", "Dark"],
-              ["esri-satellite", "Satellite"],
-            ] as Array<[BasemapChoice, string]>
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setBasemap(id)}
-              className={`border px-2.5 py-1.5 sm:py-1 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
-                basemap === id
-                  ? "border-[var(--orange-safety)] bg-[var(--orange-safety)] text-[var(--black-ink)] font-bold"
-                  : "border-[var(--grey-mid)] text-[var(--grey-paper)] hover:bg-[var(--grey-dark)]"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
       </div>
 
-      {/* Sub-toolbar: Map Layer Coloring & Out-and-Back Lane Separation */}
-      <div className="px-3.5 py-2 sm:px-5 border-b border-[var(--grey-dark)] bg-[#141414] flex items-center justify-between gap-2 overflow-x-auto no-scrollbar font-mono-tech text-[11px]">
-        <div className="flex items-center gap-1.5 shrink-0">
-          <span className="hidden sm:inline text-[var(--grey-mid)] mr-1">Layer:</span>
+      {/* Bottom bar: Layer radio group (white active) on left, quiet dot-indicator toggles on right */}
+      <div className="px-4 py-2.5 sm:px-5 border-b border-[var(--grey-dark)] bg-[#141414] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 font-mono-tech text-xs">
+        <div
+          role="radiogroup"
+          aria-label="Map layer"
+          className="flex flex-wrap items-center gap-1.5"
+        >
           {(
             [
               ["effort", "Effort", "Effort"],
               ["pace", mode === "cycling" ? "Speed" : "Pace", mode === "cycling" ? "Speed (km/h)" : "Pace (/km)"],
-              ...(mapMetrics.hasHr ? ([["hr", "HR", "Heart Rate (bpm)"]] as Array<[MapColorMode, string, string]>) : []),
+              ...(mapMetrics.hasHr ? ([["hr", "Heart Rate", "Heart Rate (bpm)"]] as Array<[MapColorMode, string, string]>) : []),
               ["wind", "Wind", "Wind Relief (m/s)"],
             ] as Array<[MapColorMode, string, string]>
-          ).map(([modeId, shortLabel, fullLabel]) => (
+          ).map(([modeId, label, tooltip]) => (
             <button
               key={modeId}
               type="button"
+              role="radio"
+              aria-checked={colorMode === modeId}
+              title={tooltip}
               onClick={() => {
                 setColorMode(modeId);
                 if (modeId === "wind") {
                   setShowWindFlow(true);
                 }
               }}
-              className={`border px-2 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`min-h-[34px] border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
                 colorMode === modeId
                   ? "border-[var(--white)] bg-[var(--white)] text-[var(--black-ink)] font-bold"
-                  : "border-[var(--grey-dark)] text-[var(--grey-paper)] hover:border-[var(--grey-mid)]"
+                  : "border-[var(--grey-dark)] bg-transparent text-[#c5c7ca] font-medium hover:border-[var(--grey-mid)] hover:text-[var(--white)]"
               }`}
             >
-              <span className="sm:hidden">{shortLabel}</span>
-              <span className="hidden sm:inline">{fullLabel}</span>
+              {label}
             </button>
           ))}
         </div>
 
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:ml-auto sm:pl-3 sm:border-l sm:border-white/12">
           <button
             type="button"
+            aria-pressed={showWindFlow}
             onClick={() => setShowWindFlow((v) => !v)}
             title="Toggle live directional wind streamlines on the map"
-            className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
               showWindFlow
-                ? "border-[#06b6d4] bg-[#06b6d4] text-[var(--black-ink)] font-bold"
-                : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
+                ? "border-white/35 bg-white/[0.08] text-[var(--white)] font-semibold"
+                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--white)]"
             }`}
           >
-            <span className="sm:hidden">{showWindFlow ? "Flow On" : "Flow Off"}</span>
-            <span className="hidden sm:inline">{showWindFlow ? "Wind Flow: On" : "Wind Flow: Off"}</span>
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
+                showWindFlow ? "bg-[#06b6d4]" : "bg-white/25"
+              }`}
+            />
+            <span>Wind Flow</span>
           </button>
+
           <button
             type="button"
+            aria-pressed={!unrollLanes && splitLanes}
             onClick={() => {
               setUnrollLanes(false);
               setSplitLanes((v) => !v);
             }}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
-            className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
               !unrollLanes && splitLanes
-                ? "border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] font-bold"
-                : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
+                ? "border-white/35 bg-white/[0.08] text-[var(--white)] font-semibold"
+                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--white)]"
             }`}
           >
-            <span className="sm:hidden">{!unrollLanes && splitLanes ? "Split On" : "Split Off"}</span>
-            <span className="hidden sm:inline">{!unrollLanes && splitLanes ? "Split Lanes: On" : "Split Lanes: Off"}</span>
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
+                !unrollLanes && splitLanes ? "bg-[var(--orange-vivid)]" : "bg-white/25"
+              }`}
+            />
+            <span>Split Lanes</span>
           </button>
+
           <button
             type="button"
+            aria-pressed={unrollLanes}
             onClick={() => {
               setHoveredSeg(null);
               setUnrollLanes((v) => !v);
             }}
             title="Stretch overlapping loops into one continuous non-overlapping 3D line on the map"
-            className={`border px-2 sm:px-2.5 py-1 sm:py-0.5 text-[11px] cursor-pointer whitespace-nowrap shrink-0 ${
+            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
               unrollLanes
-                ? "border-[var(--cream-tab)] bg-[var(--cream-tab)] text-[var(--black-ink)] font-bold"
-                : "border-[var(--grey-dark)] text-[var(--grey-mid)] hover:text-[var(--white)]"
+                ? "border-white/35 bg-white/[0.08] text-[var(--white)] font-semibold"
+                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--white)]"
             }`}
           >
-            <span className="sm:hidden">{unrollLanes ? "Unrolled" : "Unroll"}</span>
-            <span className="hidden sm:inline">{unrollLanes ? "Unroll: On" : "Unroll Loops"}</span>
+            <span
+              aria-hidden="true"
+              className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
+                unrollLanes ? "bg-[var(--cream-tab)]" : "bg-white/25"
+              }`}
+            />
+            <span>Unroll</span>
           </button>
         </div>
       </div>
@@ -3819,28 +3854,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               {" · "}
               Dew <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
             </span>
-            {summary && (() => {
-              const shift = summary.wind_shift_deg ?? 0;
-              const startDeg = summary.wind_from_start_deg ?? summary.wind_from_mean_deg;
-              const endDeg = summary.wind_from_end_deg ?? summary.wind_from_mean_deg;
-              const hasShift = Math.abs(shift) >= 15;
-              return (
-                <>
-                  {" · "}
-                  Wind{" "}
-                  <strong className="text-[#38bdf8]">
-                    {hasShift
-                      ? `${degToCardinal(startDeg)}→${degToCardinal(endDeg)}`
-                      : degToCardinal(summary.wind_from_mean_deg)}
-                  </strong>
-                  {hasShift && (
-                    <span className="hidden sm:inline text-[#b4b6b8]">
-                      {" "}({shift > 0 ? `+${shift}` : shift}°)
-                    </span>
-                  )}
-                </>
-              );
-            })()}
             {analysis.isTrack && (
               <>
                 {" · "}
