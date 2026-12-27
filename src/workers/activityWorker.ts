@@ -39,22 +39,56 @@ function compassBearingDeg(lat1: number, lon1: number, lat2: number, lon2: numbe
   return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
 }
 
-function detectGpxSportHint(text: string): "running" | "cycling" | null {
-  const typeM = /<type>([^<]+)<\/type>/i.exec(text);
-  if (!typeM) return null;
-  const t = typeM[1].toLowerCase();
-  if (t.includes("run") || t.includes("walk") || t.includes("jog") || t.includes("trail")) {
-    return "running";
-  }
-  if (t.includes("cycl") || t.includes("ride") || t.includes("bik") || t === "biking") {
+function classifySportString(raw: string): "running" | "cycling" | null {
+  const t = raw.toLowerCase();
+  if (!t) return null;
+  if (
+    t.includes("cycl") ||
+    t.includes("ride") ||
+    t.includes("bik") ||
+    t.includes("mtb") ||
+    t.includes("gravel") ||
+    t.includes("ebike") ||
+    t.includes("handcycle") ||
+    t.includes("velomobile") ||
+    t.includes("zwift") ||
+    t.includes("peloton")
+  ) {
     return "cycling";
+  }
+  if (
+    t.includes("run") ||
+    t.includes("walk") ||
+    t.includes("jog") ||
+    t.includes("hike") ||
+    t.includes("marathon") ||
+    t.includes("trail")
+  ) {
+    return "running";
   }
   return null;
 }
 
-function parseGPX(text: string): { pts: RawPoint[]; sportHint: "running" | "cycling" | null } {
+function detectGpxSportHint(text: string, fileName = ""): "running" | "cycling" | null {
+  const typeM = /<type>([^<]+)<\/type>/i.exec(text);
+  if (typeM) {
+    const byType = classifySportString(typeM[1]);
+    if (byType) return byType;
+  }
+  const nameM = /<trk[\s\S]*?<name>([^<]+)<\/name>/i.exec(text) || /<name>([^<]+)<\/name>/i.exec(text);
+  if (nameM) {
+    const byName = classifySportString(nameM[1]);
+    if (byName) return byName;
+  }
+  return classifySportString(fileName);
+}
+
+function parseGPX(
+  text: string,
+  fileName = ""
+): { pts: RawPoint[]; sportHint: "running" | "cycling" | null } {
   const pts: RawPoint[] = [];
-  const sportHint = detectGpxSportHint(text);
+  const sportHint = detectGpxSportHint(text, fileName);
   const metaTimeM = /<metadata[\s\S]*?<time>([^<]+)<\/time>[\s\S]*?<\/metadata>/i.exec(text);
   const fallbackBaseTs =
     metaTimeM && Number.isFinite(Date.parse(metaTimeM[1])) ? Date.parse(metaTimeM[1]) / 1000 : null;
@@ -216,6 +250,9 @@ function resampleTo50mMicroSegments(
   const localHours = startDateObj.getHours() + startDateObj.getMinutes() / 60;
   const startHourLocal = Math.min(23.5, Math.max(0, Math.round(localHours * 2) / 2));
 
+  const resolvedSport: "running" | "cycling" =
+    sportHint ?? (meanSpeedMs >= 5.8 ? "cycling" : "running");
+
   return {
     segments,
     totalKm: Number((totalDist / 1000).toFixed(2)),
@@ -223,7 +260,7 @@ function resampleTo50mMicroSegments(
     startHourLocal,
     hasRealTimestamp,
     meanSpeedMs,
-    detectedSport: sportHint,
+    detectedSport: resolvedSport,
     rawCount: rawPts.length,
   };
 }
@@ -237,7 +274,7 @@ self.onmessage = async (event: MessageEvent) => {
         throw new Error("Unsupported file format. Please upload a .GPX activity file.");
       }
       const text = new TextDecoder().decode(buffer);
-      const { pts, sportHint } = parseGPX(text);
+      const { pts, sportHint } = parseGPX(text, name);
       const resampled = resampleTo50mMicroSegments(pts, sportHint);
       self.postMessage({ ok: true, type: "PARSED_ROUTE", name, ...resampled });
     } else if (type === "PULL_STRAVA") {
@@ -266,9 +303,9 @@ self.onmessage = async (event: MessageEvent) => {
         if (meta.start_date && Number.isFinite(Date.parse(meta.start_date))) {
           baseTs = Date.parse(meta.start_date) / 1000;
         }
-        const st = (meta.sport_type || meta.type || "").toLowerCase();
-        if (st.includes("run") || st.includes("walk") || st.includes("hike")) sportHint = "running";
-        else if (st.includes("ride") || st.includes("bike") || st.includes("cycl")) sportHint = "cycling";
+        sportHint =
+          classifySportString(meta.sport_type || meta.type || "") ??
+          classifySportString(meta.name || "");
       }
 
       const latlng = (streams?.latlng?.data as Array<[number, number]>) || [];

@@ -896,14 +896,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   return (
     <section
       id="sec-heat-acclimatization"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-7 sm:py-4 font-mono-tech"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
       aria-label="Heat acclimatization tracker"
     >
-      {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--black-ink)] pb-2.5">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 min-w-0">
-          <div className="relative inline-flex items-center gap-2" ref={scoreInfoRef}>
-            <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--black-ink)]">
+      {/* Header Row: Title + quiet info icon on left, underline mode tabs + refresh on right */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-6 border-b border-[var(--black-ink)]/15">
+        <div className="min-w-0 pb-1 sm:pb-3">
+          <div className="relative inline-flex items-center gap-1.5" ref={scoreInfoRef}>
+            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
               {viewMode === "fitness" ? "Fitness over time" : "Heat acclimatization"}
             </h2>
             <button
@@ -912,22 +912,22 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               aria-label="How your score is calculated"
               aria-expanded={showScoreInfo}
               title="How your score is calculated"
-              className={`inline-flex items-center justify-center w-6 h-6 sm:w-5 sm:h-5 border transition-colors cursor-pointer shrink-0 ${
+              className={`inline-flex items-center justify-center w-8 h-8 sm:w-6 sm:h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
                 showScoreInfo
-                  ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
-                  : "border-[var(--black-ink)]/45 bg-[var(--grey-paper)] text-[var(--black-ink)] hover:border-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                  ? "bg-[var(--black-ink)] text-[var(--white)]"
+                  : "text-[var(--grey-mid)] hover:text-[var(--black-ink)] hover:bg-[var(--grey-paper)]/55"
               }`}
             >
-              <Info className="w-3.5 h-3.5 sm:w-3 sm:h-3" strokeWidth={2.25} />
+              <Info className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={2.1} />
             </button>
 
             {showScoreInfo && (
               <div
                 role="dialog"
                 aria-label="How your score is calculated"
-                className="absolute left-0 top-full mt-2 z-30 w-[min(19.5rem,calc(100vw-2rem))] sm:w-80 border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] p-3.5 shadow-[4px_4px_0_0_var(--black-ink)] text-xs leading-relaxed text-[var(--grey-dark)]"
+                className="absolute left-0 top-full mt-2 z-30 w-[min(19.5rem,calc(100vw-2rem))] sm:w-80 border border-[var(--black-ink)]/20 bg-[var(--white)] p-3.5 shadow-lg text-xs leading-relaxed text-[var(--grey-dark)]"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-[var(--black-ink)]/20 pb-1.5 mb-2">
+                <div className="flex items-center justify-between gap-2 pb-1.5 mb-2 border-b border-[var(--black-ink)]/10">
                   <span className="font-bold text-[var(--black-ink)]">
                     {viewMode === "fitness"
                       ? "How fitness is modeled"
@@ -937,7 +937,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     type="button"
                     onClick={() => setShowScoreInfo(false)}
                     aria-label="Close score calculation info"
-                    className="inline-flex items-center justify-center w-6 h-6 text-[var(--grey-dark)] hover:text-[var(--black-ink)] cursor-pointer"
+                    className="inline-flex items-center justify-center w-7 h-7 sm:w-6 sm:h-6 text-[var(--grey-mid)] hover:text-[var(--black-ink)] cursor-pointer"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -962,7 +962,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             )}
           </div>
-          <span className="text-[11px] sm:text-xs text-[var(--grey-dark)] tabular-nums">
+          <p className="mt-0.5 text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums truncate">
             {isBusy ? (
               <>Loading full activity history...</>
             ) : report?.source === "strava" ? (
@@ -974,18 +974,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 <span className="hidden sm:inline"> · {report.athleteName ?? "Strava"}</span>
               </>
             ) : (
-              <>Demo preview ({activeRangeMeta.shortLabel})</>
+              <>Demo preview · {activeRangeMeta.shortLabel}</>
             )}
-          </span>
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Mode Switcher: Heat Acclimatization vs Fitness Over Time */}
-          <div
-            className="inline-flex border border-[var(--black-ink)] bg-[var(--grey-paper)]/50"
-            role="group"
-            aria-label="View mode"
-          >
+        <div className="flex items-end justify-between sm:justify-end gap-5 shrink-0">
+          {/* Mode Switcher: Seamless underline tabs */}
+          <div className="flex items-center gap-5" role="group" aria-label="View mode">
             <button
               type="button"
               onClick={() => {
@@ -993,10 +989,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 setHoverIdx(null);
               }}
               aria-pressed={viewMode === "heat"}
-              className={`px-3 py-1.5 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+              className={`min-h-[40px] sm:min-h-[36px] pb-2.5 text-xs sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
                 viewMode === "heat"
-                  ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                  : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                  ? "border-[var(--orange-safety)] text-[var(--black-ink)]"
+                  : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
               }`}
             >
               Heat
@@ -1008,10 +1004,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 setHoverIdx(null);
               }}
               aria-pressed={viewMode === "fitness"}
-              className={`px-3 py-1.5 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-l border-[var(--black-ink)] ${
+              className={`min-h-[40px] sm:min-h-[36px] pb-2.5 text-xs sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
                 viewMode === "fitness"
-                  ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                  : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                  ? "border-[var(--orange-safety)] text-[var(--black-ink)]"
+                  : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
               }`}
             >
               Fitness
@@ -1023,55 +1019,49 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               type="button"
               onClick={() => startSync(true)}
               disabled={isBusy}
-              className="inline-flex items-center gap-1.5 border border-[var(--black-ink)] bg-[var(--grey-paper)] hover:bg-[var(--cream-tab)] px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-bold text-[var(--black-ink)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+              className="min-h-[36px] mb-1.5 inline-flex items-center gap-1.5 px-2.5 text-[11px] sm:text-xs font-bold text-[var(--grey-dark)] hover:text-[var(--black-ink)] hover:bg-[var(--grey-paper)]/45 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? "animate-spin" : ""}`} />
-              <span className="sm:hidden">{isBusy ? "Syncing..." : "Refresh"}</span>
-              <span className="hidden sm:inline">
-                {isBusy ? "Syncing Strava log..." : "Refresh Strava log"}
-              </span>
+              <span>{isBusy ? "Syncing..." : "Refresh"}</span>
             </button>
           )}
         </div>
       </div>
 
-      {/* Full Blocking Loading Screen until all activities finish logging & count stabilizes */}
+      {/* Loading State */}
       {isBusy && (
         <div
           role="status"
           aria-live="polite"
-          className="mt-5 border-[1.5px] border-[var(--black-ink)] bg-[var(--grey-paper)]/55 px-6 py-12 flex flex-col items-center text-center"
+          className="py-12 px-2 flex flex-col items-center text-center"
         >
-          <Loader2 className="w-7 h-7 text-[var(--orange-safety)] animate-spin" strokeWidth={2.25} />
-          <p className="mt-3.5 font-display text-base font-extrabold text-[var(--black-ink)]">
+          <Loader2 className="w-6 h-6 text-[var(--orange-safety)] animate-spin" strokeWidth={2.25} />
+          <p className="mt-3 font-display text-base font-extrabold text-[var(--black-ink)]">
             {progressHeadline}
           </p>
-          <p className="mt-1.5 text-xs text-[var(--grey-dark)] max-w-lg leading-relaxed">
+          <p className="mt-1 text-xs text-[var(--grey-mid)] max-w-md leading-relaxed">
             Holding display until every outdoor activity and its historical weather archive have
-            finished loading so your acclimatization score is accurate.
+            finished loading.
           </p>
 
-          {/* Progress Bar */}
-          <div className="mt-5 w-full max-w-md border border-[var(--black-ink)] bg-[var(--white)] h-3 overflow-hidden">
+          <div className="mt-5 w-full max-w-sm bg-[var(--grey-paper)]/65 h-1.5 overflow-hidden">
             <div
               className="h-full bg-[var(--orange-safety)] transition-all duration-300"
               style={{ width: `${progressBarPct}%` }}
             />
           </div>
 
-          {/* Live Activity Logging Counters */}
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-[var(--black-ink)] tabular-nums">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11px] text-[var(--grey-dark)] tabular-nums">
             <span>
-              Outdoor activities found:{" "}
-              <strong>{syncProgress?.activitiesFound ?? 0}</strong>
+              Found <strong>{syncProgress?.activitiesFound ?? 0}</strong>
             </span>
             {syncProgress && syncProgress.weatherBucketsTotal > 0 && (
               <>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Weather regions:{" "}
+                  Weather{" "}
                   <strong>
-                    {syncProgress.weatherBucketsDone} / {syncProgress.weatherBucketsTotal}
+                    {syncProgress.weatherBucketsDone}/{syncProgress.weatherBucketsTotal}
                   </strong>
                 </span>
               </>
@@ -1080,8 +1070,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               <>
                 <span aria-hidden="true">·</span>
                 <span>
-                  Matched to weather:{" "}
-                  <strong>{syncProgress.weatherMatchedActivities}</strong>
+                  Matched <strong>{syncProgress.weatherMatchedActivities}</strong>
                 </span>
               </>
             )}
@@ -1091,59 +1080,55 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
       {/* Error State */}
       {!isBusy && error && (
-        <div className="mt-5 border border-[var(--black-ink)] bg-[var(--cream-tab)] px-5 py-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mt-5 py-4 border-y border-[var(--black-ink)]/15 flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs font-bold text-[var(--black-ink)]">{error}</p>
           <button
             type="button"
             onClick={() => startSync(true)}
-            className="border border-[var(--black-ink)] bg-[var(--white)] px-3 py-1.5 text-xs font-bold cursor-pointer hover:bg-[var(--grey-paper)]"
+            className="min-h-[38px] px-4 bg-[var(--black-ink)] text-[var(--white)] text-xs font-bold cursor-pointer hover:bg-[var(--grey-dark)]"
           >
             Try again
           </button>
         </div>
       )}
 
-      {/* Prominent Demo Data Banner when Strava is not connected */}
+      {/* Slim Demo Data Strip when Strava is not connected */}
       {!isBusy && !error && isDemo && (
         <div
           role="status"
-          className="mt-3 border-[1.5px] sm:border-[2px] border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)] px-3.5 py-2.5 sm:px-4 sm:py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4"
+          className="mt-4 bg-[var(--black-ink)] text-[var(--white)] px-3.5 py-2.5 sm:px-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4"
         >
-          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+          <div className="flex items-start sm:items-center gap-2 min-w-0">
             <AlertTriangle
               className="w-4 h-4 text-[var(--orange-vivid)] shrink-0 mt-0.5 sm:mt-0"
               strokeWidth={2.25}
             />
-            <div className="min-w-0 flex flex-col sm:flex-row sm:items-baseline sm:gap-2.5">
-              <span className="font-display text-[13px] sm:text-sm font-extrabold tracking-tight text-[var(--orange-vivid)] whitespace-nowrap">
-                Demo data only.
-              </span>
-              <span className="text-[11px] sm:text-xs text-[var(--grey-paper)]/85 leading-snug">
-                {viewMode === "fitness"
-                  ? "Connect Strava to track your actual 2-year running fitness history."
-                  : "Connect Strava to track your actual 2-year heat acclimatization history."}
-              </span>
-            </div>
+            <p className="text-[11px] sm:text-xs leading-snug text-[var(--grey-paper)]/90 min-w-0">
+              <strong className="text-[var(--orange-vivid)] font-bold">Demo data.</strong>{" "}
+              {viewMode === "fitness"
+                ? "Connect Strava to load your real 2-year fitness history."
+                : "Connect Strava to load your real 2-year heat acclimatization history."}
+            </p>
           </div>
 
           <button
             type="button"
             onClick={onConnectStrava}
             disabled={stravaConnecting}
-            className="w-full sm:w-auto min-h-[38px] sm:min-h-0 inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--orange-vivid)] bg-[var(--orange-safety)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] hover:border-[var(--white)] px-3.5 py-1.5 text-xs font-bold text-[var(--black-ink)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] px-3.5 text-xs font-bold text-[var(--black-ink)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
             <Link2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{stravaConnecting ? "Connecting Strava..." : "Connect Strava"}</span>
+            <span>{stravaConnecting ? "Connecting..." : "Connect Strava"}</span>
           </button>
         </div>
       )}
 
       {!isBusy && !error && report && report.source === "strava" && report.totals.weatherMatchedSessions === 0 && (
-        <div className="mt-4 border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 px-5 py-8 text-center">
+        <div className="py-12 px-4 text-center">
           <p className="text-sm font-bold text-[var(--black-ink)]">
             No outdoor GPS runs or rides found in the last 2 years.
           </p>
-          <p className="mt-1.5 text-xs text-[var(--grey-dark)]">
+          <p className="mt-1.5 text-xs text-[var(--grey-mid)] max-w-md mx-auto">
             Once outdoor GPS activities appear on your Strava account, HeatRunner will track your
             heat exposure and acclimatization automatically.
           </p>
@@ -1155,164 +1140,116 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         report &&
         viewMode === "heat" &&
         (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
-        <div className="mt-3 space-y-3">
-          {/* 3-Column KPI Strip (Hero full-width + 2-col on mobile, sleek 3-col on desktop) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 sm:gap-3">
-            {/* KPI 1: Current Acclimatization */}
-            <div className="col-span-2 sm:col-span-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
-                  {isDemo ? "Demo score" : "Acclimatization"}
-                </span>
-                <span className={`text-[11px] sm:text-xs font-bold ${statusToneClass(report.current.status)}`}>
+        <div className="mt-5 sm:mt-6">
+          {/* Open Score Hero Row — zero box enclosure */}
+          <div className="pb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)]/12">
+            <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
+              <span className="font-display text-4xl sm:text-[44px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                {report.current.acclimPct}%
+              </span>
+              <div className="flex flex-col">
+                <span className={`text-xs sm:text-[13px] font-bold leading-snug ${statusToneClass(report.current.status)}`}>
                   {report.current.status}
                 </span>
-              </div>
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
-                  {report.current.acclimPct}%
-                </span>
-                <span className="text-[11px] sm:text-xs text-[var(--grey-dark)] tabular-nums">
-                  {report.current.delta7dPct > 0
-                    ? `+${report.current.delta7dPct}% (7d)`
-                    : report.current.delta7dPct < 0
-                      ? `${report.current.delta7dPct}% (7d)`
-                      : "Steady 7d"}
-                </span>
-              </div>
-            </div>
-
-            {/* KPI 2: Heat Sessions Count (Window-scoped) */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-              <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
-                  Heat runs ({activeRangeMeta.shortLabel})
-                </span>
-                <span className="text-[11px] text-[var(--grey-dark)] tabular-nums">
-                  {windowStats.heatSessionSharePct}% of total
-                </span>
-              </div>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
-                  {windowStats.heatSessionsCount}
-                </span>
                 <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
-                  / {windowStats.weatherMatchedSessions}
+                  {report.current.delta7dPct > 0
+                    ? `+${report.current.delta7dPct}% past 7d`
+                    : report.current.delta7dPct < 0
+                      ? `${report.current.delta7dPct}% past 7d`
+                      : "Steady over 7d"}
                 </span>
               </div>
             </div>
-
-            {/* KPI 4: Window Peak & Hottest */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-              <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
-                  Peak ({activeRangeMeta.shortLabel})
-                </span>
-                <span className="text-[11px] text-[var(--grey-dark)] tabular-nums">
-                  {formatShortDate(windowStats.peakAcclimDateIso, showYearInDates)}
-                </span>
-              </div>
-              <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
-                  {windowStats.peakAcclimPct}%
-                </span>
-                <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">max</span>
-              </div>
-            </div>
+            <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
+              {isDemo ? "Demo acclimatization score" : "Current acclimatization"}
+            </span>
           </div>
 
-          {/* Interactive Timeline Chart Frame */}
-          <div className="border border-[var(--black-ink)] bg-[var(--white)] p-3 sm:p-3.5">
-            {/* Chart Toolbar: Range Switcher (top on mobile) + Series Toggles */}
-            <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-[var(--black-ink)]/20">
-              <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
+          {/* Seamless Timeline Chart — edge to edge inside section */}
+          <div className="pt-4">
+            {/* Toolbar: Series legend toggles + underline range tabs */}
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 pb-3">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                 <button
                   type="button"
                   onClick={() => setShowAcclim((v) => !v)}
-                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 border border-[var(--black-ink)] px-2 sm:px-2.5 py-2 sm:py-1 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                  aria-pressed={showAcclim}
+                  className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
                     showAcclim
-                      ? "bg-[var(--black-ink)] text-[var(--white)]"
-                      : "bg-[var(--white)] text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                      ? "text-[var(--black-ink)] opacity-100"
+                      : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
                   }`}
                 >
                   <span
-                    className="inline-block w-2.5 sm:w-3 h-[3px] bg-[var(--orange-vivid)] shrink-0"
+                    className="inline-block w-3 h-[3px] bg-[var(--orange-vivid)] shrink-0"
                     aria-hidden="true"
                   />
-                  <span className="sm:hidden">Acclim %</span>
-                  <span className="hidden sm:inline">Acclimatization %</span>
+                  <span>Acclimatization</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowPlasma((v) => !v)}
-                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 border border-[var(--black-ink)] px-2 sm:px-2.5 py-2 sm:py-1 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                  aria-pressed={showPlasma}
+                  className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
                     showPlasma
-                      ? "bg-[var(--black-ink)] text-[var(--white)]"
-                      : "bg-[var(--white)] text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                      ? "text-[var(--black-ink)] opacity-100"
+                      : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
                   }`}
                 >
                   <span
-                    className="inline-block w-2.5 sm:w-3 h-0 border-t-2 border-dashed border-[#6b7cff] shrink-0"
+                    className="inline-block w-3 h-0 border-t-2 border-dashed border-[#2b16ba] shrink-0"
                     aria-hidden="true"
                   />
-                  <span className="sm:hidden">Plasma</span>
-                  <span className="hidden sm:inline">Blood plasma</span>
+                  <span>Plasma</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setShowSessions((v) => !v)}
-                  className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 border border-[var(--black-ink)] px-2 sm:px-2.5 py-2 sm:py-1 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                  aria-pressed={showSessions}
+                  className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
                     showSessions
-                      ? "bg-[var(--black-ink)] text-[var(--white)]"
-                      : "bg-[var(--white)] text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                      ? "text-[var(--black-ink)] opacity-100"
+                      : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
                   }`}
                 >
                   <span
                     className="inline-block w-2 h-2.5 bg-[var(--orange-safety)] shrink-0"
                     aria-hidden="true"
                   />
-                  <span className="sm:hidden">Sessions</span>
-                  <span className="hidden sm:inline">Heat sessions</span>
+                  <span>Sessions</span>
                 </button>
               </div>
 
-              <div className="flex items-center justify-between sm:justify-end gap-3">
-                {isDemo && (
-                  <span className="hidden sm:inline text-[11px] font-bold text-[var(--orange-safety)] whitespace-nowrap">
-                    Simulated demo data
-                  </span>
-                )}
-                <div
-                  className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex border border-[var(--black-ink)] bg-[var(--grey-paper)]/50"
-                  role="group"
-                  aria-label="Timeline window"
-                >
-                  {RANGE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setRange(opt.id);
-                        setHoverIdx(null);
-                      }}
-                      className={`py-2 sm:py-1 px-2 sm:px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                        range === opt.id
-                          ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                          : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                      }`}
-                    >
-                      {opt.shortLabel}
-                    </button>
-                  ))}
-                </div>
+              <div
+                className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex items-center sm:gap-1 border-b border-[var(--black-ink)]/12 sm:border-b-0"
+                role="group"
+                aria-label="Timeline window"
+              >
+                {RANGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setRange(opt.id);
+                      setHoverIdx(null);
+                    }}
+                    className={`min-h-[40px] sm:min-h-[30px] px-2 sm:px-2.5 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 sm:border-b-2 ${
+                      range === opt.id
+                        ? "border-[var(--black-ink)] text-[var(--black-ink)]"
+                        : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                    }`}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* Live Day Inspector Card (clean mobile stack + desktop single row) */}
+            {/* Live Day Readout Strip — open hairline, no grey box */}
             {activeDay && (
-              <div className="mt-2.5 sm:mt-2 px-3 py-2 sm:py-1.5 bg-[var(--grey-paper)]/50 border border-[var(--black-ink)]/20 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
+              <div className="pt-2.5 pb-1.5 border-t border-[var(--black-ink)]/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
                 <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-3 gap-y-1">
                   <div className="flex items-center gap-2">
                     <strong className="text-[var(--black-ink)]">
@@ -1330,15 +1267,15 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
                     <span className="text-[var(--orange-safety)] font-bold">
-                      Acclim {activeDay.acclimPct}%
+                      {activeDay.acclimPct}% acclim
                     </span>
                     <span className="text-[var(--cobalt)] font-bold">
-                      Plasma +{activeDay.plasmaExpansionPct.toFixed(1)}%
+                      +{activeDay.plasmaExpansionPct.toFixed(1)}% plasma
                     </span>
                   </div>
                 </div>
 
-                <div className="text-[11px] text-[var(--grey-dark)] leading-snug sm:truncate sm:max-w-full">
+                <div className="text-[11px] text-[var(--grey-mid)] leading-snug sm:truncate sm:max-w-full">
                   {activeDay.activities.length > 0 ? (
                     (() => {
                       const top = activeDay.activities
@@ -1351,9 +1288,9 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           <strong className="text-[var(--black-ink)]">
                             {top.wbgtC.toFixed(1)}°C WBGT
                           </strong>{" "}
-                          ({top.airTempC.toFixed(0)}°C air)
+                          ({top.airTempC.toFixed(0)}°C)
                           {activeDay.activities.length > 1
-                            ? ` +${activeDay.activities.length - 1} more`
+                            ? ` +${activeDay.activities.length - 1}`
                             : ""}
                         </span>
                       );
@@ -1361,7 +1298,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   ) : activeDay.coolStreakDays > 0 ? (
                     <span>
                       Cool/rest day {activeDay.coolStreakDays}
-                      {activeDay.coolStreakDays <= 2 ? " (retention buffer)" : " (gradual decay)"}
+                      {activeDay.coolStreakDays <= 2 ? " · retention" : " · gradual decay"}
                     </span>
                   ) : (
                     <span>Baseline day</span>
@@ -1553,121 +1490,58 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             </div>
           </div>
 
-          {/* Heat Exposure Distribution & Notable Heat Sessions */}
-          <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/40 p-3.5 sm:p-5 grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 items-start">
-            <div>
-              <div className="flex items-baseline justify-between gap-2 border-b border-[var(--black-ink)]/25 pb-2">
-                <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
-                  Thermal exposure ({activeRangeMeta.shortLabel})
-                </h3>
-                <span className="text-[11px] text-[var(--grey-dark)] tabular-nums whitespace-nowrap">
-                  {totalMatched} {isDemo ? "demo" : "sessions"}
-                </span>
-              </div>
+          {/* Open Exposure Breakdown — full width, zero nested boxes */}
+          <div className="mt-6 pt-6 border-t border-[var(--black-ink)]/15">
+            <div className="flex items-baseline justify-between gap-2 pb-2.5">
+              <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
+                Thermal exposure
+              </h3>
+              <span className="text-[11px] text-[var(--grey-mid)] tabular-nums whitespace-nowrap">
+                {totalMatched} {isDemo ? "demo" : "sessions"} · {activeRangeMeta.shortLabel}
+              </span>
+            </div>
 
-              {/* Stacked Proportional Bar */}
-              {totalMatched > 0 && (
-                <div className="mt-3 h-3 w-full flex border border-[var(--black-ink)] overflow-hidden bg-[var(--white)]">
-                  {bandRows.map((b) => {
-                    const pct = (b.count / totalMatched) * 100;
-                    if (pct <= 0) return null;
-                    return (
-                      <div
-                        key={b.key}
-                        style={{ width: `${pct}%`, backgroundColor: bandColor(b.key) }}
-                        title={`${b.label}: ${b.count} sessions (${Math.round(pct)}%)`}
-                      />
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Band Counts Grid */}
-              <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+            {/* Clean Borderless Proportional Bar */}
+            {totalMatched > 0 && (
+              <div className="h-2.5 w-full flex overflow-hidden bg-[var(--grey-paper)]/55">
                 {bandRows.map((b) => {
-                  const pct = totalMatched > 0 ? Math.round((b.count / totalMatched) * 100) : 0;
+                  const pct = (b.count / totalMatched) * 100;
+                  if (pct <= 0) return null;
                   return (
                     <div
                       key={b.key}
-                      className="border border-[var(--black-ink)]/25 bg-[var(--white)] p-2.5"
-                    >
-                      <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--black-ink)]">
-                        <span className="flex items-center gap-1.5">
-                          <span
-                            className="inline-block w-2 h-2 shrink-0"
-                            style={{ backgroundColor: bandColor(b.key) }}
-                            aria-hidden="true"
-                          />
-                          <span>{b.label}</span>
-                        </span>
-                        <span className="text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
-                          {pct}%
-                        </span>
-                      </div>
-                      <div className="mt-1 text-base font-bold text-[var(--black-ink)] tabular-nums">
-                        {b.count}
-                      </div>
-                      <div className="text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
-                    </div>
+                      style={{ width: `${pct}%`, backgroundColor: bandColor(b.key) }}
+                      title={`${b.label}: ${b.count} sessions (${Math.round(pct)}%)`}
+                    />
                   );
                 })}
               </div>
-            </div>
+            )}
 
-            {/* Highest Thermal Stress Sessions */}
-            <div className="pt-4 lg:pt-0 lg:pl-6 border-t lg:border-t-0 lg:border-l border-dashed border-[var(--black-ink)]/25">
-              <div className="flex items-baseline justify-between gap-2 border-b border-[var(--black-ink)]/25 pb-2 mb-2">
-                <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
-                  Toughest heat sessions
-                </h3>
-                <span className="text-[11px] text-[var(--grey-dark)]">
-                  {activeRangeMeta.longLabel}
-                </span>
-              </div>
-              {windowStats.notableHeatSessions.length > 0 ? (
-                <div className="divide-y divide-[var(--black-ink)]/15">
-                  {windowStats.notableHeatSessions.map((s) => (
-                    <div
-                      key={s.id}
-                      className="py-2 sm:py-1.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-3 text-xs tabular-nums"
-                    >
-                      <div className="flex items-baseline justify-between gap-2 sm:min-w-0 sm:flex-1">
-                        <div className="min-w-0 truncate">
-                          <span className="hidden sm:inline text-[var(--grey-mid)] mr-2">
-                            {formatShortDate(s.dateIso, showYearInDates)}
-                          </span>
-                          <span className="font-bold text-[var(--black-ink)]">{s.name}</span>
-                          <span className="hidden sm:inline text-[var(--grey-mid)] ml-2">
-                            {s.distanceKm.toFixed(1)} km · {s.durationMin}m
-                          </span>
-                        </div>
-                        <div className="sm:hidden shrink-0 whitespace-nowrap font-bold text-[var(--orange-safety)]">
-                          {s.wbgtC.toFixed(1)}°C
-                        </div>
-                      </div>
-                      <div className="sm:hidden flex items-center justify-between text-[11px] text-[var(--grey-mid)]">
-                        <span>
-                          {formatShortDate(s.dateIso, showYearInDates)} · {s.distanceKm.toFixed(1)}{" "}
-                          km · {s.durationMin}m
-                        </span>
-                        <span className="font-semibold text-[var(--grey-dark)]">
-                          {bandLabel(s.band)}
-                        </span>
-                      </div>
-                      <div className="hidden sm:block shrink-0 whitespace-nowrap font-bold text-[var(--orange-safety)]">
-                        {s.wbgtC.toFixed(1)}°C{" "}
-                        <span className="text-[10px] font-normal text-[var(--grey-dark)]">
-                          {bandLabel(s.band)}
-                        </span>
-                      </div>
+            {/* Unboxed Band Breakdown */}
+            <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4">
+              {bandRows.map((b) => {
+                const pct = totalMatched > 0 ? Math.round((b.count / totalMatched) * 100) : 0;
+                return (
+                  <div key={b.key} className="min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--grey-dark)]">
+                      <span
+                        className="inline-block w-2 h-2 shrink-0"
+                        style={{ backgroundColor: bandColor(b.key) }}
+                        aria-hidden="true"
+                      />
+                      <span>{b.label}</span>
+                      <span className="ml-auto text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
+                        {pct}%
+                      </span>
                     </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-[var(--grey-mid)]">
-                  No sessions above 18°C perceived WBGT recorded in this window.
-                </p>
-              )}
+                    <div className="mt-1 font-display text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
+                      {b.count}
+                    </div>
+                    <div className="mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -1680,196 +1554,149 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         viewMode === "fitness" &&
         fitnessReport &&
         (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
-          <div className="mt-3 space-y-3">
-            {/* 4-Column KPI Strip: Current Fitness, Form/Readiness, Runs, Peak */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
-              {/* KPI 1: Current Form / Readiness */}
+          <div className="mt-5 sm:mt-6">
+            {/* Open 2-Score Hero Row — Form/Readiness & Current Fitness, zero boxes */}
+            <div className="pb-5 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0 border-b border-[var(--black-ink)]/12">
               {(() => {
                 const readiness = getReadinessMeta(
                   fitnessReport.current.tsb,
                   fitnessReport.current.restStreakDays
                 );
                 return (
-                  <div className="col-span-2 sm:col-span-1 border-[1.5px] border-[var(--black-ink)] bg-[var(--cream-tab)] p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
-                        {isDemo ? "Demo form" : "Form / readiness"}
-                      </span>
-                      <span className={`text-[11px] sm:text-xs font-bold ${readiness.toneClass}`}>
-                        {readiness.label}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                      <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+                  <div className="sm:pr-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <span className="font-display text-4xl sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                         {formatSignedForm(fitnessReport.current.tsb)}
                       </span>
-                      <span className="text-[11px] text-[var(--grey-dark)] leading-snug">
-                        {readiness.shortHint}
-                      </span>
+                      <div className="flex flex-col">
+                        <span className={`text-xs sm:text-[13px] font-bold leading-snug ${readiness.toneClass}`}>
+                          {readiness.label}
+                        </span>
+                        <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] leading-snug">
+                          {readiness.shortHint}
+                        </span>
+                      </div>
                     </div>
+                    <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">
+                      {isDemo ? "Demo form" : "Form / readiness"}
+                    </span>
                   </div>
                 );
               })()}
 
-              {/* KPI 2: Current Fitness (CTL) */}
-              <div className="col-span-2 sm:col-span-1 border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs font-bold text-[var(--black-ink)]">
-                    {isDemo ? "Demo fitness" : "Current fitness"}
-                  </span>
-                  <span
-                    className={`text-[11px] sm:text-xs font-bold ${fitnessStatusToneClass(
-                      fitnessReport.current.status
-                    )}`}
-                  >
-                    {fitnessReport.current.status}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                  <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
+              <div className="pt-4 border-t border-[var(--black-ink)]/12 sm:pt-0 sm:border-t-0 sm:border-l sm:border-[var(--black-ink)]/12 sm:pl-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                  <span className="font-display text-4xl sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                     {fitnessReport.current.ctl.toFixed(1)}
                   </span>
-                  <span className="text-[11px] sm:text-xs text-[var(--grey-dark)] tabular-nums">
-                    {fitnessReport.current.delta7dCtl > 0
-                      ? `+${fitnessReport.current.delta7dCtl.toFixed(1)} (7d)`
-                      : fitnessReport.current.delta7dCtl < 0
-                        ? `${fitnessReport.current.delta7dCtl.toFixed(1)} (7d)`
-                        : "Steady 7d"}
-                  </span>
+                  <div className="flex flex-col">
+                    <span
+                      className={`text-xs sm:text-[13px] font-bold leading-snug ${fitnessStatusToneClass(
+                        fitnessReport.current.status
+                      )}`}
+                    >
+                      {fitnessReport.current.status}
+                    </span>
+                    <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
+                      {fitnessReport.current.delta7dCtl > 0
+                        ? `+${fitnessReport.current.delta7dCtl.toFixed(1)} past 7d`
+                        : fitnessReport.current.delta7dCtl < 0
+                          ? `${fitnessReport.current.delta7dCtl.toFixed(1)} past 7d`
+                          : "Steady over 7d"}
+                    </span>
+                  </div>
                 </div>
-              </div>
-
-              {/* KPI 3: Runs Count (Window-scoped) */}
-              <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                  <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
-                    Runs ({activeRangeMeta.shortLabel})
-                  </span>
-                  <span className="text-[11px] text-[var(--grey-dark)] tabular-nums">
-                    {fitnessWindowStats.totalDistanceKm.toLocaleString()} km
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                  <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
-                    {fitnessWindowStats.runsCount}
-                  </span>
-                  <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
-                    avg {fitnessWindowStats.avgLoadPerRun} load
-                  </span>
-                </div>
-              </div>
-
-              {/* KPI 4: Peak Fitness (Window-scoped) */}
-              <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/45 p-3 flex flex-col justify-between gap-1.5 sm:gap-2">
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-2">
-                  <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
-                    Peak ({activeRangeMeta.shortLabel})
-                  </span>
-                  <span className="text-[11px] text-[var(--grey-dark)] tabular-nums">
-                    {formatShortDate(fitnessWindowStats.peakCtlDateIso, showYearInDates)}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                  <span className="text-2xl font-bold text-[var(--black-ink)] tabular-nums leading-none">
-                    {fitnessWindowStats.peakCtl.toFixed(1)}
-                  </span>
-                  <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">max</span>
-                </div>
+                <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">
+                  {isDemo ? "Demo fitness" : "Current fitness"}
+                </span>
               </div>
             </div>
 
-            {/* Interactive Fitness Timeline Chart Frame */}
-            <div className="border border-[var(--black-ink)] bg-[var(--white)] p-3 sm:p-3.5">
-              {/* Chart Toolbar: Range Switcher + Series Toggles */}
-              <div className="flex flex-col-reverse sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2 pb-2.5 border-b border-[var(--black-ink)]/20">
-                <div className="grid grid-cols-3 sm:flex sm:flex-wrap items-center gap-1.5 sm:gap-2">
+            {/* Seamless Fitness Timeline Chart — edge to edge inside section */}
+            <div className="pt-4">
+              {/* Toolbar: Series legend toggles + underline range tabs */}
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 pb-3">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
                   <button
                     type="button"
                     onClick={() => setShowCtl((v) => !v)}
-                    className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 border border-[var(--black-ink)] px-2 sm:px-2.5 py-2 sm:py-1 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                    aria-pressed={showCtl}
+                    className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
                       showCtl
-                        ? "bg-[var(--black-ink)] text-[var(--white)]"
-                        : "bg-[var(--white)] text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                        ? "text-[var(--black-ink)] opacity-100"
+                        : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
                     }`}
                   >
                     <span
-                      className="inline-block w-2.5 sm:w-3 h-[3px] bg-[var(--orange-vivid)] shrink-0"
+                      className="inline-block w-3 h-[3px] bg-[var(--orange-vivid)] shrink-0"
                       aria-hidden="true"
                     />
-                    <span className="sm:hidden">Fitness</span>
-                    <span className="hidden sm:inline">Fitness (42d)</span>
+                    <span>Fitness (42d)</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setShowAtl((v) => !v)}
-                    className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 border border-[var(--black-ink)] px-2 sm:px-2.5 py-2 sm:py-1 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                    aria-pressed={showAtl}
+                    className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
                       showAtl
-                        ? "bg-[var(--black-ink)] text-[var(--white)]"
-                        : "bg-[var(--white)] text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                        ? "text-[var(--black-ink)] opacity-100"
+                        : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
                     }`}
                   >
                     <span
-                      className="inline-block w-2.5 sm:w-3 h-0 border-t-2 border-dashed border-[#6b7cff] shrink-0"
+                      className="inline-block w-3 h-0 border-t-2 border-dashed border-[#2b16ba] shrink-0"
                       aria-hidden="true"
                     />
-                    <span className="sm:hidden">Acute</span>
-                    <span className="hidden sm:inline">Acute load (7d)</span>
+                    <span>Acute (7d)</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setShowLoadBars((v) => !v)}
-                    className={`inline-flex items-center justify-center gap-1.5 sm:gap-2 border border-[var(--black-ink)] px-2 sm:px-2.5 py-2 sm:py-1 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                    aria-pressed={showLoadBars}
+                    className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
                       showLoadBars
-                        ? "bg-[var(--black-ink)] text-[var(--white)]"
-                        : "bg-[var(--white)] text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                        ? "text-[var(--black-ink)] opacity-100"
+                        : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
                     }`}
                   >
                     <span
                       className="inline-block w-2 h-2.5 bg-[var(--orange-safety)] shrink-0"
                       aria-hidden="true"
                     />
-                    <span className="sm:hidden">Load</span>
-                    <span className="hidden sm:inline">Run load</span>
+                    <span>Run load</span>
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between sm:justify-end gap-3">
-                  {isDemo && (
-                    <span className="hidden sm:inline text-[11px] font-bold text-[var(--orange-safety)] whitespace-nowrap">
-                      Simulated demo data
-                    </span>
-                  )}
-                  <div
-                    className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex border border-[var(--black-ink)] bg-[var(--grey-paper)]/50"
-                    role="group"
-                    aria-label="Timeline window"
-                  >
-                    {RANGE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => {
-                          setRange(opt.id);
-                          setHoverIdx(null);
-                        }}
-                        className={`py-2 sm:py-1 px-2 sm:px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
-                          range === opt.id
-                            ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                            : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                        }`}
-                      >
-                        {opt.shortLabel}
-                      </button>
-                    ))}
-                  </div>
+                <div
+                  className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex items-center sm:gap-1 border-b border-[var(--black-ink)]/12 sm:border-b-0"
+                  role="group"
+                  aria-label="Timeline window"
+                >
+                  {RANGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setRange(opt.id);
+                        setHoverIdx(null);
+                      }}
+                      className={`min-h-[40px] sm:min-h-[30px] px-2 sm:px-2.5 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
+                        range === opt.id
+                          ? "border-[var(--black-ink)] text-[var(--black-ink)]"
+                          : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  ))}
                 </div>
               </div>
 
-              {/* Live Day Inspector Card */}
+              {/* Live Day Readout Strip — open hairline, no grey box */}
               {activeFitnessDay && (
-                <div className="mt-2.5 sm:mt-2 px-3 py-2 sm:py-1.5 bg-[var(--grey-paper)]/50 border border-[var(--black-ink)]/20 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
+                <div className="pt-2.5 pb-1.5 border-t border-[var(--black-ink)]/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
                   <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-3 gap-y-1">
                     <div className="flex items-center gap-2">
                       <strong className="text-[var(--black-ink)]">
@@ -1893,7 +1720,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                             : "text-[var(--grey-mid)] font-normal"
                         }
                       >
-                        Fitness {activeFitnessDay.ctl.toFixed(1)}
+                        {activeFitnessDay.ctl.toFixed(1)} fitness
                       </span>
                       <span
                         className={
@@ -1902,16 +1729,16 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                             : "text-[var(--grey-mid)] font-normal"
                         }
                       >
-                        Acute {activeFitnessDay.atl.toFixed(1)}
+                        {activeFitnessDay.atl.toFixed(1)} acute
                       </span>
                       <span className="text-[var(--grey-dark)] font-semibold">
-                        Form {activeFitnessDay.tsb >= 0 ? "+" : ""}
-                        {activeFitnessDay.tsb.toFixed(1)}
+                        {activeFitnessDay.tsb >= 0 ? "+" : ""}
+                        {activeFitnessDay.tsb.toFixed(1)} form
                       </span>
                     </div>
                   </div>
 
-                  <div className="text-[11px] text-[var(--grey-dark)] leading-snug sm:truncate sm:max-w-full">
+                  <div className="text-[11px] text-[var(--grey-mid)] leading-snug sm:truncate sm:max-w-full">
                     {activeFitnessDay.activities.length > 0 ? (
                       (() => {
                         const top = activeFitnessDay.activities
@@ -1926,7 +1753,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                             </strong>
                             {top.avgHr != null ? ` (${top.avgHr} bpm)` : ""}
                             {activeFitnessDay.activities.length > 1
-                              ? ` +${activeFitnessDay.activities.length - 1} more`
+                              ? ` +${activeFitnessDay.activities.length - 1}`
                               : ""}
                           </span>
                         );
@@ -2148,124 +1975,61 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             </div>
 
-            {/* Stimulus Distribution & Most Fitness-Inducing Runs */}
-            <div className="border border-[var(--black-ink)] bg-[var(--grey-paper)]/40 p-3.5 sm:p-5 grid grid-cols-1 lg:grid-cols-2 gap-5 sm:gap-6 items-start">
-              <div>
-                <div className="flex items-baseline justify-between gap-2 border-b border-[var(--black-ink)]/25 pb-2">
-                  <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
-                    Training stimulus ({activeRangeMeta.shortLabel})
-                  </h3>
-                  <span className="text-[11px] text-[var(--grey-dark)] tabular-nums whitespace-nowrap">
-                    {fitnessWindowStats.runsCount} {isDemo ? "demo" : "sessions"}
-                  </span>
-                </div>
+            {/* Open Stimulus Breakdown — full width, zero nested boxes */}
+            <div className="mt-6 pt-6 border-t border-[var(--black-ink)]/15">
+              <div className="flex items-baseline justify-between gap-2 pb-2.5">
+                <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
+                  Training stimulus
+                </h3>
+                <span className="text-[11px] text-[var(--grey-mid)] tabular-nums whitespace-nowrap">
+                  {fitnessWindowStats.runsCount} {isDemo ? "demo" : "sessions"} · {activeRangeMeta.shortLabel}
+                </span>
+              </div>
 
-                {/* Stacked Proportional Bar */}
-                {fitnessWindowStats.runsCount > 0 && (
-                  <div className="mt-3 h-3 w-full flex border border-[var(--black-ink)] overflow-hidden bg-[var(--white)]">
-                    {fitnessBandRows.map((b) => {
-                      const pct = (b.count / fitnessWindowStats.runsCount) * 100;
-                      if (pct <= 0) return null;
-                      return (
-                        <div
-                          key={b.key}
-                          style={{ width: `${pct}%`, backgroundColor: fitnessBandColor(b.key) }}
-                          title={`${b.label}: ${b.count} runs (${Math.round(pct)}%)`}
-                        />
-                      );
-                    })}
-                  </div>
-                )}
-
-                {/* Band Counts Grid */}
-                <div className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-2.5">
+              {/* Clean Borderless Proportional Bar */}
+              {fitnessWindowStats.runsCount > 0 && (
+                <div className="h-2.5 w-full flex overflow-hidden bg-[var(--grey-paper)]/55">
                   {fitnessBandRows.map((b) => {
-                    const pct =
-                      fitnessWindowStats.runsCount > 0
-                        ? Math.round((b.count / fitnessWindowStats.runsCount) * 100)
-                        : 0;
+                    const pct = (b.count / fitnessWindowStats.runsCount) * 100;
+                    if (pct <= 0) return null;
                     return (
                       <div
                         key={b.key}
-                        className="border border-[var(--black-ink)]/25 bg-[var(--white)] p-2.5"
-                      >
-                        <div className="flex items-center justify-between gap-1 text-[11px] font-bold text-[var(--black-ink)]">
-                          <span className="flex items-center gap-1.5">
-                            <span
-                              className="inline-block w-2 h-2 shrink-0"
-                              style={{ backgroundColor: fitnessBandColor(b.key) }}
-                              aria-hidden="true"
-                            />
-                            <span>{b.label}</span>
-                          </span>
-                          <span className="text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
-                            {pct}%
-                          </span>
-                        </div>
-                        <div className="mt-1 text-base font-bold text-[var(--black-ink)] tabular-nums">
-                          {b.count}
-                        </div>
-                        <div className="text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
-                      </div>
+                        style={{ width: `${pct}%`, backgroundColor: fitnessBandColor(b.key) }}
+                        title={`${b.label}: ${b.count} runs (${Math.round(pct)}%)`}
+                      />
                     );
                   })}
                 </div>
-              </div>
+              )}
 
-              {/* Most Fitness-Inducing Runs */}
-              <div className="pt-4 lg:pt-0 lg:pl-6 border-t lg:border-t-0 lg:border-l border-dashed border-[var(--black-ink)]/25">
-                <div className="flex items-baseline justify-between gap-2 border-b border-[var(--black-ink)]/25 pb-2 mb-2">
-                  <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
-                    Most fitness-inducing runs
-                  </h3>
-                  <span className="text-[11px] text-[var(--grey-dark)]">
-                    {activeRangeMeta.longLabel}
-                  </span>
-                </div>
-                {fitnessWindowStats.topFitnessSessions.length > 0 ? (
-                  <div className="divide-y divide-[var(--black-ink)]/15">
-                    {fitnessWindowStats.topFitnessSessions.map((s) => (
-                      <div
-                        key={s.id}
-                        className="py-2 sm:py-1.5 flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-0.5 sm:gap-3 text-xs tabular-nums"
-                      >
-                        <div className="flex items-baseline justify-between gap-2 sm:min-w-0 sm:flex-1">
-                          <div className="min-w-0 truncate">
-                            <span className="hidden sm:inline text-[var(--grey-mid)] mr-2">
-                              {formatShortDate(s.dateIso, showYearInDates)}
-                            </span>
-                            <span className="font-bold text-[var(--black-ink)]">{s.name}</span>
-                            <span className="hidden sm:inline text-[var(--grey-mid)] ml-2">
-                              {s.distanceKm.toFixed(1)} km · {s.durationMin}m
-                            </span>
-                          </div>
-                          <div className="sm:hidden shrink-0 whitespace-nowrap font-bold text-[var(--orange-safety)]">
-                            {s.fitnessLoad} load
-                          </div>
-                        </div>
-                        <div className="sm:hidden flex items-center justify-between text-[11px] text-[var(--grey-mid)]">
-                          <span>
-                            {formatShortDate(s.dateIso, showYearInDates)} · {s.distanceKm.toFixed(1)}{" "}
-                            km · {s.durationMin}m
-                          </span>
-                          <span className="font-semibold text-[var(--grey-dark)]">
-                            {fitnessBandLabel(s.stimulusBand)}
-                          </span>
-                        </div>
-                        <div className="hidden sm:block shrink-0 whitespace-nowrap font-bold text-[var(--orange-safety)]">
-                          {s.fitnessLoad}{" "}
-                          <span className="text-[10px] font-normal text-[var(--grey-dark)]">
-                            {fitnessBandLabel(s.stimulusBand)}
-                          </span>
-                        </div>
+              {/* Unboxed Band Breakdown */}
+              <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-x-6 gap-y-4">
+                {fitnessBandRows.map((b) => {
+                  const pct =
+                    fitnessWindowStats.runsCount > 0
+                      ? Math.round((b.count / fitnessWindowStats.runsCount) * 100)
+                      : 0;
+                  return (
+                    <div key={b.key} className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--grey-dark)]">
+                        <span
+                          className="inline-block w-2 h-2 shrink-0"
+                          style={{ backgroundColor: fitnessBandColor(b.key) }}
+                          aria-hidden="true"
+                        />
+                        <span>{b.label}</span>
+                        <span className="ml-auto text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
+                          {pct}%
+                        </span>
                       </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[var(--grey-mid)]">
-                    No runs or rides recorded in this window.
-                  </p>
-                )}
+                      <div className="mt-1 font-display text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
+                        {b.count}
+                      </div>
+                      <div className="mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

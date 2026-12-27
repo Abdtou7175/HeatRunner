@@ -44,6 +44,14 @@ import { getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
 
 type MobileTab = "route" | "insights" | "acclim" | "share";
 
+function shouldAutoUseMetar(dIso: string): boolean {
+  const todayIso = getTodayLocalIso();
+  const deltaDays = Math.round(
+    (Date.parse(`${todayIso}T00:00:00Z`) - Date.parse(`${dIso}T00:00:00Z`)) / 86400000
+  );
+  return Math.abs(deltaDays) <= 1;
+}
+
 export default function App() {
   const isMobile = useIsMobile();
   const [mobileTab, setMobileTab] = useState<MobileTab>("route");
@@ -58,7 +66,6 @@ export default function App() {
   const massKg = 65;
   const useDynamicPace = true;
   const [mode, setMode] = useState<DisciplineMode>("running");
-  const [useMetar, setUseMetar] = useState(false);
 
   const [enrichData, setEnrichData] = useState<EnrichResponse | null>(null);
   const [simData, setSimData] = useState<SimulateResponse | null>(null);
@@ -89,7 +96,6 @@ export default function App() {
   const workerRef = useRef<Worker | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const latestParamsRef = useRef({
-    useMetar,
     startHour,
     targetSpeedMs,
     massKg,
@@ -99,7 +105,6 @@ export default function App() {
     dateSource,
   });
   latestParamsRef.current = {
-    useMetar,
     startHour,
     targetSpeedMs,
     massKg,
@@ -423,7 +428,7 @@ export default function App() {
       await enrichAndSimulate(
         data.segments,
         demoDateIso,
-        useMetar,
+        shouldAutoUseMetar(demoDateIso),
         demoStartHour,
         demoMeanSpd,
         demoMode,
@@ -438,7 +443,7 @@ export default function App() {
         message: err instanceof Error ? err.message : "Unable to fetch demo route.",
       });
     }
-  }, [enrichAndSimulate, startHour, targetSpeedMs, useDynamicPace, useMetar]);
+  }, [enrichAndSimulate, startHour, targetSpeedMs, useDynamicPace]);
 
   // Initialize Web Worker & load demo route on mount
   useEffect(() => {
@@ -498,7 +503,7 @@ export default function App() {
       enrichAndSimulate(
         msg.segments,
         nextDate,
-        p.useMetar,
+        shouldAutoUseMetar(nextDate),
         nextHour,
         nextSpeed,
         nextMode,
@@ -789,7 +794,7 @@ export default function App() {
     enrichAndSimulate(
       slot.segments,
       nextDate,
-      p.useMetar,
+      shouldAutoUseMetar(nextDate),
       nextHour,
       slot.meanSpeedMs,
       slot.sport,
@@ -815,7 +820,7 @@ export default function App() {
         <div className={tabClass("route")}>
           {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
           <section
-            className="col-span-12 bg-[var(--grey-paper)] px-3 py-3 md:px-5 md:py-4 flex flex-col gap-2.5 md:gap-3.5"
+            className="col-span-12 bg-[var(--white)] border-b border-[var(--black-ink)]/12 px-4 py-3 md:px-8 md:py-3.5 flex flex-col gap-2.5"
             aria-label="Activity route sources"
           >
             <input
@@ -825,14 +830,14 @@ export default function App() {
               onChange={handleFileChange}
               className="hidden"
             />
-            <div className="grid grid-cols-3 gap-2 md:gap-3.5">
+            <div className="grid grid-cols-3 gap-2 md:gap-3">
               <button
                 type="button"
                 onClick={handleUploadClick}
-                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2.5 md:px-5 md:py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-2.5 py-2.5 md:px-5 transition-colors cursor-pointer"
               >
-                <Upload className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
-                <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                <Upload className="w-4 h-4 shrink-0" strokeWidth={2.1} />
+                <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
                   <span className="md:hidden">GPX</span>
                   <span className="hidden md:inline">Upload .GPX</span>
                 </span>
@@ -842,9 +847,9 @@ export default function App() {
                 type="button"
                 onClick={handleOpenStrava}
                 disabled={stravaConnecting}
-                className="group min-h-[44px] flex flex-col items-center justify-center gap-0.5 md:gap-1 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2 md:px-5 md:py-2.5 hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:opacity-70 transition-all cursor-pointer"
+                className="group min-h-[44px] flex flex-col items-center justify-center gap-0.5 border border-[var(--black-ink)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--black-ink)] px-2.5 py-2 md:px-5 disabled:opacity-65 transition-colors cursor-pointer"
               >
-                <span className="inline-flex items-center justify-center gap-1.5 md:gap-2.5 max-w-full">
+                <span className="inline-flex items-center justify-center gap-1.5 md:gap-2 max-w-full">
                   {stravaConnected ? (
                     stravaAvatarUrl && !stravaAvatarFailed ? (
                       <img
@@ -852,18 +857,18 @@ export default function App() {
                         alt={stravaAthlete ? `${stravaAthlete} Strava avatar` : "Strava avatar"}
                         referrerPolicy="no-referrer"
                         onError={() => setStravaAvatarFailed(true)}
-                        className="w-5 h-5 md:w-6 md:h-6 rounded-full object-cover shrink-0 border border-[var(--black-ink)] bg-[var(--white)]"
+                        className="w-5 h-5 rounded-full object-cover shrink-0 border border-[var(--black-ink)]/40 bg-[var(--white)]"
                       />
                     ) : (
                       <CheckCircle2
-                        className="w-4 h-4 md:w-5 md:h-5 shrink-0 text-[#4ade80] fill-[#040301]"
+                        className="w-4 h-4 shrink-0 text-[#4ade80] fill-[#040301]"
                         strokeWidth={2.35}
                       />
                     )
                   ) : (
-                    <Link2 className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
+                    <Link2 className="w-4 h-4 shrink-0" strokeWidth={2.1} />
                   )}
-                  <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                  <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
                     <span className="md:hidden">
                       {stravaConnecting ? "Linking..." : stravaConnected ? "Analyze" : "Strava"}
                     </span>
@@ -877,7 +882,7 @@ export default function App() {
                   </span>
                 </span>
                 {stravaConnected && !stravaConnecting && (
-                  <span className="font-mono-tech text-[10px] md:text-[11px] font-semibold leading-none opacity-85 truncate max-w-full">
+                  <span className="font-mono-tech text-[10px] font-semibold leading-none opacity-80 truncate max-w-full">
                     <span className="md:hidden">
                       {stravaAthlete ? stravaAthlete : "Pick a run"}
                     </span>
@@ -893,10 +898,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={loadDemoRoute}
-                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-3 border-[2px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] md:shadow-[4px_4px_0_var(--black-ink)] px-2 py-2.5 md:px-5 md:py-3.5 hover:bg-[var(--cream-tab)] hover:shadow-[2px_2px_0_var(--black-ink)] hover:translate-x-[1px] hover:translate-y-[1px] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none transition-all cursor-pointer"
+                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-2.5 py-2.5 md:px-5 transition-colors cursor-pointer"
               >
-                <Route className="w-4 h-4 md:w-5 md:h-5 shrink-0" strokeWidth={2.25} />
-                <span className="font-mono-tech text-xs md:text-[15px] font-bold tracking-tight whitespace-nowrap">
+                <Route className="w-4 h-4 shrink-0" strokeWidth={2.1} />
+                <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
                   <span className="md:hidden">Demo</span>
                   <span className="hidden md:inline">Load Demo Route (10.0 km)</span>
                 </span>
@@ -904,35 +909,40 @@ export default function App() {
             </div>
 
             {savedRoutes.length > 0 && (
-              <div className="hidden md:flex pt-2.5 border-t border-[var(--black-ink)]/25 flex-wrap items-center gap-2">
-                <span className="font-mono-tech text-[11px] font-bold text-[var(--grey-dark)] mr-1 whitespace-nowrap shrink-0">
-                  Saved Routes:
+              <div className="hidden md:flex pt-2.5 border-t border-[var(--black-ink)]/12 flex-wrap items-center gap-2">
+                <span className="font-mono-tech text-[11px] text-[var(--grey-mid)] mr-1 whitespace-nowrap shrink-0">
+                  Saved routes
                 </span>
                 {savedRoutes.slice(0, 3).map((slot) => {
                   const isActive = activeSlotId === slot.id;
                   return (
                     <div
                       key={slot.id}
-                      className={`shrink-0 inline-flex items-stretch border border-[var(--black-ink)] font-mono-tech text-[11px] ${
+                      className={`shrink-0 inline-flex items-stretch border font-mono-tech text-[11px] transition-colors ${
                         isActive
-                          ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                          : "bg-[var(--white)] text-[var(--black-ink)]"
+                          ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
+                          : "border-[var(--black-ink)]/20 bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/50"
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => handleLoadSavedSlot(slot)}
-                        className="px-2.5 py-1 font-bold hover:underline cursor-pointer whitespace-nowrap tabular-nums"
+                        className="px-2.5 py-1 font-bold cursor-pointer whitespace-nowrap tabular-nums"
                       >
-                        {slot.name} · {slot.distanceKm} km
+                        {slot.name}{" "}
+                        <span className={isActive ? "font-normal text-white/70" : "font-normal text-[var(--grey-mid)]"}>
+                          {slot.distanceKm} km
+                        </span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteSavedSlot(slot.id)}
                         aria-label={`Remove saved route ${slot.name}`}
                         title="Remove saved route"
-                        className={`px-2 py-1 border-l border-[var(--black-ink)]/40 font-bold cursor-pointer hover:bg-[var(--orange-vivid)] hover:text-[var(--black-ink)] ${
-                          isActive ? "text-[var(--grey-paper)]" : "text-[var(--grey-mid)]"
+                        className={`px-2 py-1 border-l font-bold cursor-pointer transition-colors ${
+                          isActive
+                            ? "border-white/20 text-white/70 hover:text-[var(--orange-vivid)]"
+                            : "border-[var(--black-ink)]/15 text-[var(--grey-mid)] hover:text-[var(--orange-safety)]"
                         }`}
                       >
                         ×
@@ -963,7 +973,6 @@ export default function App() {
           startHour={startHour}
           targetSpeedMs={targetSpeedMs}
           mode={mode}
-          useMetar={useMetar}
           hasRecordedPace={hasRecordedPace}
           recordedMeanSpeedMs={recordedMeanSpeedMs}
           simData={simData}
@@ -973,7 +982,7 @@ export default function App() {
             enrichAndSimulate(
               segments,
               nextDate,
-              useMetar,
+              shouldAutoUseMetar(nextDate),
               startHour,
               targetSpeedMs,
               mode,
@@ -988,7 +997,7 @@ export default function App() {
             enrichAndSimulate(
               segments,
               originalDateIso,
-              useMetar,
+              shouldAutoUseMetar(originalDateIso),
               startHour,
               targetSpeedMs,
               mode,
@@ -1030,34 +1039,6 @@ export default function App() {
               dateIso,
               startHour,
               recordedMeanSpeedMs,
-              mode,
-              useDynamicPace,
-              massKg
-            );
-          }}
-          onModeChange={(nextMode) => {
-            const nextSpeed = nextMode === "running" ? 1000 / 265 : 32 / 3.6;
-            setMode(nextMode);
-            setTargetSpeedMs(nextSpeed);
-            runSimulation(
-              segments,
-              enrichData,
-              dateIso,
-              startHour,
-              nextSpeed,
-              nextMode,
-              useDynamicPace,
-              massKg
-            );
-          }}
-          onMetarChange={(nextMetar) => {
-            setUseMetar(nextMetar);
-            enrichAndSimulate(
-              segments,
-              dateIso,
-              nextMetar,
-              startHour,
-              targetSpeedMs,
               mode,
               useDynamicPace,
               massKg
@@ -1121,7 +1102,7 @@ export default function App() {
         </div>
 
         {/* FOOTER (Desktop) */}
-        <footer className="hidden md:flex col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-5 py-5 flex-row items-center justify-between gap-2">
+        <footer className="hidden md:flex col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-8 py-5 flex-row items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
             <span className="font-display font-bold text-sm tracking-tight text-[var(--white)]">
@@ -1141,7 +1122,7 @@ export default function App() {
       {/* MOBILE-EXCLUSIVE BOTTOM TAB NAVIGATION (< 768px) */}
       <nav
         aria-label="Mobile sections"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--black-carbon)] border-t-2 border-[var(--black-ink)] pb-safe"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--black-carbon)] border-t border-white/10 pb-safe"
       >
         <div className="grid grid-cols-4 h-16">
           {(
@@ -1167,7 +1148,7 @@ export default function App() {
               >
                 {active && (
                   <span
-                    className="absolute top-0 inset-x-3 h-[2.5px] bg-[var(--orange-vivid)]"
+                    className="absolute top-0 inset-x-4 h-[2px] bg-[var(--orange-vivid)]"
                     aria-hidden="true"
                   />
                 )}

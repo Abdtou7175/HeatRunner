@@ -644,21 +644,21 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
   return (
     <section
       id="sec-share-card"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 font-mono-tech"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
       aria-label="Shareable summary card"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)] pb-3">
-        <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--black-ink)]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)]/15 pb-3">
+        <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Shareable summary card
         </h2>
       </div>
 
-      <div className="mt-4 sm:mt-6 grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
+      <div className="mt-5 sm:mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
         {/* Live Canvas Preview */}
-        <div className="lg:col-span-7 flex justify-center items-center bg-[var(--grey-paper)] border border-[var(--black-ink)] p-3 sm:p-6">
+        <div className="lg:col-span-7 flex justify-center items-center bg-[var(--cream-tab)]/45 border border-[var(--black-ink)]/20 p-5 sm:p-8">
           <canvas
             ref={canvasRef}
-            className={`block border border-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] sm:shadow-[6px_6px_0_var(--black-ink)] h-auto ${
+            className={`block border border-[var(--black-ink)]/20 shadow-lg h-auto ${
               format === "story"
                 ? "w-full max-w-[230px] sm:max-w-[290px]"
                 : "w-full max-w-[320px] sm:max-w-[440px]"
@@ -667,24 +667,24 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           />
         </div>
 
-        {/* Customization & Export Controls */}
-        <div className="lg:col-span-5 border border-[var(--black-ink)] bg-[var(--grey-paper)]/50 p-3.5 sm:p-5 flex flex-col gap-4 sm:gap-5">
-          <div className="flex items-center gap-2 text-xs font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)]/20 pb-2.5 sm:pb-3">
+        {/* Customization & Export Controls — clean bordered buttons, zero outer wrapper box */}
+        <div className="lg:col-span-5 flex flex-col gap-5">
+          <div className="flex items-center gap-2 text-xs font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)]/15 pb-3">
             <Share2 className="w-4 h-4 text-[var(--orange-safety)]" strokeWidth={2.2} />
             <span>Customize card style</span>
           </div>
 
           {/* Format Toggle */}
-          <div className="flex flex-col gap-1.5 sm:gap-2">
-            <span className="text-xs text-[var(--grey-dark)]">Format</span>
-            <div className="grid grid-cols-2 border border-[var(--black-ink)] bg-[var(--white)]">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-[var(--grey-mid)]">Format</span>
+            <div className="grid grid-cols-2 border border-[var(--black-ink)]/25 divide-x divide-[var(--black-ink)]/20 bg-[var(--white)]">
               <button
                 type="button"
                 onClick={() => setFormat("square")}
-                className={`px-3 py-2.5 sm:py-2 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                   format === "square"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                    ? "bg-[var(--black-ink)] text-[var(--white)]"
+                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                 }`}
               >
                 Square (1:1)
@@ -692,10 +692,10 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setFormat("story")}
-                className={`px-3 py-2.5 sm:py-2 text-xs font-bold border-l border-[var(--black-ink)] cursor-pointer whitespace-nowrap transition-colors ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                   format === "story"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                    ? "bg-[var(--black-ink)] text-[var(--white)]"
+                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                 }`}
               >
                 Story (9:16)
@@ -704,16 +704,16 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           </div>
 
           {/* Theme Toggle */}
-          <div className="flex flex-col gap-1.5 sm:gap-2">
-            <span className="text-xs text-[var(--grey-dark)]">Theme</span>
-            <div className="grid grid-cols-2 border border-[var(--black-ink)] bg-[var(--white)]">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-[var(--grey-mid)]">Theme</span>
+            <div className="grid grid-cols-2 border border-[var(--black-ink)]/25 divide-x divide-[var(--black-ink)]/20 bg-[var(--white)]">
               <button
                 type="button"
                 onClick={() => setTheme("dark")}
-                className={`px-3 py-2.5 sm:py-2 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                   theme === "dark"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                    ? "bg-[var(--black-ink)] text-[var(--white)]"
+                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                 }`}
               >
                 Carbon Dark
@@ -721,10 +721,10 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setTheme("light")}
-                className={`px-3 py-2.5 sm:py-2 text-xs font-bold border-l border-[var(--black-ink)] cursor-pointer whitespace-nowrap transition-colors ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                   theme === "light"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                    ? "bg-[var(--black-ink)] text-[var(--white)]"
+                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                 }`}
               >
                 Editorial Light
@@ -733,16 +733,16 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           </div>
 
           {/* Route Color Mode */}
-          <div className="flex flex-col gap-1.5 sm:gap-2">
-            <span className="text-xs text-[var(--grey-dark)]">Route color layer</span>
-            <div className="grid grid-cols-2 border border-[var(--black-ink)] bg-[var(--white)]">
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] text-[var(--grey-mid)]">Route color layer</span>
+            <div className="grid grid-cols-2 border border-[var(--black-ink)]/25 divide-x divide-[var(--black-ink)]/20 bg-[var(--white)]">
               <button
                 type="button"
                 onClick={() => setColorMode("wind")}
-                className={`px-3 py-2.5 sm:py-2 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                   colorMode === "wind"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                    ? "bg-[var(--black-ink)] text-[var(--white)]"
+                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                 }`}
               >
                 Wind Relief
@@ -750,10 +750,10 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
               <button
                 type="button"
                 onClick={() => setColorMode("wbgt")}
-                className={`px-3 py-2.5 sm:py-2 text-xs font-bold border-l border-[var(--black-ink)] cursor-pointer whitespace-nowrap transition-colors ${
+                className={`min-h-[40px] sm:min-h-[34px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                   colorMode === "wbgt"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                    ? "bg-[var(--black-ink)] text-[var(--white)]"
+                    : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                 }`}
               >
                 Perceived Temp
@@ -764,15 +764,15 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           {/* Optional Heart Rate Toggle */}
           {hasHr && (
             <div className="flex items-center justify-between gap-3 pt-1">
-              <span className="text-xs text-[var(--grey-dark)]">Include average heart rate</span>
-              <div className="inline-flex border border-[var(--black-ink)] bg-[var(--white)]">
+              <span className="text-[11px] text-[var(--grey-mid)]">Include average heart rate</span>
+              <div className="inline-flex border border-[var(--black-ink)]/25 divide-x divide-[var(--black-ink)]/20 bg-[var(--white)]">
                 <button
                   type="button"
                   onClick={() => setShowHr(true)}
-                  className={`px-3 py-2 sm:py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
+                  className={`min-h-[36px] sm:min-h-[32px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                     showHr
-                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                      : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                      ? "bg-[var(--black-ink)] text-[var(--white)]"
+                      : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                   }`}
                 >
                   Show
@@ -780,10 +780,10 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowHr(false)}
-                  className={`px-3 py-2 sm:py-1.5 text-xs font-bold border-l border-[var(--black-ink)] cursor-pointer whitespace-nowrap transition-colors ${
+                  className={`min-h-[36px] sm:min-h-[32px] px-3 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${
                     !showHr
-                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                      : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]/60"
+                      ? "bg-[var(--black-ink)] text-[var(--white)]"
+                      : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                   }`}
                 >
                   Hide
@@ -793,11 +793,11 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           )}
 
           {/* Export Actions */}
-          <div className="pt-3 border-t border-[var(--black-ink)]/20 flex flex-col gap-2.5 sm:gap-3">
+          <div className="pt-3 border-t border-[var(--black-ink)]/12 flex flex-col gap-2.5">
             <button
               type="button"
               onClick={handleDownloadPng}
-              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 border-[2px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[4px_4px_0_var(--black-ink)] px-4 py-3 text-sm font-bold hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] hover:shadow-[2px_2px_0_var(--orange-safety)] active:translate-x-[2px] active:translate-y-[2px] active:shadow-none cursor-pointer whitespace-nowrap transition-all"
+              className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 border border-[var(--black-ink)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--black-ink)] px-4 py-3 text-sm font-bold cursor-pointer whitespace-nowrap transition-colors"
             >
               {downloadStatus ? (
                 <>
@@ -815,7 +815,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
             <button
               type="button"
               onClick={handleCopyPng}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] text-[var(--black-ink)] px-4 py-2.5 text-xs font-bold hover:bg-[var(--cream-tab)] cursor-pointer whitespace-nowrap transition-colors"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-4 py-2.5 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors"
             >
               {copyStatus === "Image copied!" ? (
                 <Check className="w-4 h-4 text-[#15803d]" strokeWidth={2.5} />

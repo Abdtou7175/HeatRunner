@@ -84,24 +84,24 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
   };
 
   return (
-    <header className="md:sticky md:top-0 md:z-30 bg-[var(--orange-vivid)] border-b border-[var(--black-ink)] px-4 py-2.5 md:px-5 md:py-2 flex items-center justify-between gap-3">
+    <header className="md:sticky md:top-0 md:z-30 bg-[var(--orange-vivid)] border-b border-[var(--black-ink)]/15 px-4 py-2.5 md:px-8 md:py-0 md:h-12 flex items-center justify-between gap-6">
       <div className="flex items-baseline gap-x-3 min-w-0">
         <button
           type="button"
           onClick={() => handleJump("route", null)}
-          className="font-display font-extrabold text-base md:text-xl tracking-tight text-[var(--black-ink)] leading-tight whitespace-nowrap shrink-0 cursor-pointer"
+          className="font-display font-extrabold text-base md:text-lg tracking-tight text-[var(--black-ink)] leading-tight whitespace-nowrap shrink-0 cursor-pointer"
         >
           HeatRunner
         </button>
-        <span className="hidden lg:inline font-mono-tech text-[13px] font-semibold text-[var(--black-ink)]/80 whitespace-nowrap truncate">
-          Thermodynamic Analysis for Runners &amp; Cyclists
+        <span className="hidden lg:inline font-mono-tech text-[11px] font-medium text-[var(--black-ink)]/70 whitespace-nowrap truncate">
+          Heat, wind &amp; pacing analysis
         </span>
       </div>
 
-      {/* Desktop quick-jump section navigation (mirrors mobile 4-tab layout) */}
+      {/* Desktop navigation buttons */}
       <nav
         aria-label="Page sections"
-        className="hidden md:inline-flex items-stretch border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] divide-x divide-[var(--black-ink)] shadow-[2px_2px_0_var(--black-ink)] shrink-0"
+        className="hidden md:flex items-center gap-1.5 shrink-0"
       >
         {DESKTOP_SECTIONS.map(({ id, label, targetId, Icon }) => {
           const active = activeSection === id;
@@ -111,13 +111,13 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
               type="button"
               onClick={() => handleJump(id, targetId)}
               aria-current={active ? "location" : undefined}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-mono-tech text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+              className={`h-8 px-3 inline-flex items-center gap-1.5 font-mono-tech text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
                 active
-                  ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                  : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                  ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
+                  : "border-[var(--black-ink)]/25 bg-[var(--white)]/40 text-[var(--black-ink)] hover:border-[var(--black-ink)]/60 hover:bg-[var(--white)]/75"
               }`}
             >
-              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={active ? 2.4 : 2} />
+              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={active ? 2.3 : 2} />
               <span>{label}</span>
             </button>
           );
@@ -125,7 +125,7 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
       </nav>
 
       {shortRoute && (
-        <span className="md:hidden font-mono-tech text-[11px] font-bold text-[var(--black-ink)]/85 truncate max-w-[58%] text-right">
+        <span className="md:hidden font-mono-tech text-[11px] font-bold text-[var(--black-ink)]/80 truncate max-w-[58%] text-right">
           {shortRoute}
         </span>
       )}

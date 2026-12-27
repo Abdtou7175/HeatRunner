@@ -465,28 +465,30 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   return (
     <section
       id="sec-telemetry-channels"
-      className="col-span-12 flex flex-col gap-[1px] bg-[var(--black-ink)]"
+      className="col-span-12 flex flex-col bg-[var(--white)]"
       aria-label="Activity Telemetry Overlay"
     >
-      {/* FULL-WIDTH COMPACT SINGLE-LINE INSIGHTS + GEMINI AI SUMMARY */}
-      <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 flex flex-col gap-4 sm:gap-5 font-mono-tech">
-        <div className="text-sm font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)] pb-2.5 sm:pb-3 flex justify-between items-center gap-3">
-          <span>Effort insights</span>
+      {/* FULL-WIDTH SEAMLESS EFFORT INSIGHTS + OVERVIEW */}
+      <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-5 font-mono-tech border-b border-[var(--black-ink)]/12">
+        <div className="border-b border-[var(--black-ink)]/15 pb-3 flex justify-between items-center gap-3">
+          <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
+            Effort insights
+          </h2>
           <button
             type="button"
             onClick={() => fetchOverview(true)}
             disabled={overviewLoading}
             title="Regenerate overview"
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--grey-mid)] hover:text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
+            className="inline-flex items-center gap-1.5 border border-[var(--black-ink)]/20 bg-[var(--white)] hover:border-[var(--black-ink)]/55 px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
             <span>Refresh</span>
           </button>
         </div>
 
-        {/* Overview: bold 2–3 line headline + tight single data-anchored paragraph */}
-        <div className="border border-[var(--black-ink)]/20 bg-[#f7f7f5] px-3.5 py-3.5 sm:px-5 sm:py-5">
-          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-1.5 sm:mb-2">
+        {/* Open Overview: bold 2–3 line headline + single data-anchored paragraph, zero box */}
+        <div className="max-w-4xl">
+          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-2">
             Overview
           </div>
 
@@ -544,10 +546,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       {children}
 
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
-      <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] px-4 py-4 sm:p-5 flex flex-col gap-3">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 border-b border-[var(--grey-dark)] pb-3">
+      <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-4 border-b border-white/10 pb-3">
           <div>
-            <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--white)]">
+            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--white)]">
               Activity Telemetry
             </h2>
           </div>
@@ -561,18 +563,20 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   type="button"
                   disabled={!ch.available}
                   onClick={() => toggleChannel(ch.key)}
-                  className={`border px-2.5 py-1.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 ${
+                  aria-pressed={active}
+                  className={`min-h-[34px] sm:min-h-[30px] px-2.5 border font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 ${
                     !ch.available
-                      ? "border-[var(--grey-dark)] text-[var(--grey-mid)] opacity-45 cursor-not-allowed"
+                      ? "border-white/10 text-[#989a9b] opacity-35 cursor-not-allowed"
                       : active
-                        ? "bg-[#191918] text-[var(--white)] cursor-pointer"
-                        : "border-[var(--grey-dark)] text-[#989a9b] hover:text-[var(--white)] cursor-pointer"
+                        ? "bg-white/[0.06] text-[var(--white)] cursor-pointer"
+                        : "border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--white)] cursor-pointer"
                   }`}
                   style={active ? { borderColor: ch.color } : undefined}
                 >
                   <span
                     className="w-2 h-2 inline-block shrink-0"
                     style={{ backgroundColor: ch.available ? ch.color : "#6a6c6f" }}
+                    aria-hidden="true"
                   />
                   <span>
                     {ch.label}
@@ -585,7 +589,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
         </div>
 
         {/* LIVE / SEGMENT VALUE STRIP FOR ACTIVE CHANNELS */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-x-6 sm:gap-x-8 gap-y-2 py-1 border-b border-[var(--grey-dark)] font-mono-tech text-xs tabular-nums">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-x-6 sm:gap-x-8 gap-y-2 pb-3 border-b border-white/10 font-mono-tech text-xs tabular-nums">
           {channelScales.map(({ ch, rawMin, rawMax }) => {
             const val = ch.getVal(activeIdx);
             return (
@@ -648,8 +652,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                 y={padTop}
                 width={innerW}
                 height={innerH}
-                fill="#121211"
-                stroke="#272725"
+                fill="#111110"
+                stroke="#2a2a27"
                 strokeWidth="1"
               />
               {[0, 0.25, 0.5, 0.75, 1].map((t) => {
@@ -855,7 +859,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           )}
         </div>
 
-        <div className="pt-2 border-t border-[var(--grey-dark)] flex flex-wrap justify-between sm:justify-end items-center gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
+        <div className="pt-3 border-t border-white/10 flex flex-wrap justify-between sm:justify-end items-center gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
           {isMobile && (
             <span className="text-[10px] text-[#8a8c8e]">Slide graph to scrub</span>
           )}

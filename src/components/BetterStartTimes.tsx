@@ -144,28 +144,28 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
   return (
     <section
       id="sec-better-times"
-      className="col-span-12 bg-[var(--grey-paper)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-8 font-mono-tech"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech border-t border-[var(--black-ink)]/12"
       aria-label="Better start times"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 border-b border-[var(--black-ink)] pb-3">
-        <h2 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--black-ink)]">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--black-ink)]/15 pb-3">
+        <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Better start times
         </h2>
-        <div className="text-[11px] sm:text-xs text-[var(--grey-dark)] tabular-nums">
-          Current: <strong className="text-[var(--black-ink)]">{formatHourClock(startHour)}</strong>{" "}
-          {tzLabel} · <strong className="text-[var(--black-ink)]">{currentWbgt.toFixed(1)} °C</strong>
-        </div>
+        <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
+          Current <strong className="text-[var(--black-ink)]">{formatHourClock(startHour)}</strong>{" "}
+          {tzLabel} · <strong className="text-[var(--black-ink)]">{currentWbgt.toFixed(1)}°C</strong>
+        </span>
       </div>
 
-      <div className="mt-4 sm:mt-5 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
+      <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
         {options.map((opt) => {
           const isCooler = opt.deltaC <= -0.2;
           const isSimilar = Math.abs(opt.deltaC) < 0.2;
           const deltaText = isSimilar
             ? "Similar temp"
             : isCooler
-              ? `${Math.abs(opt.deltaC).toFixed(1)} °C cooler`
-              : `+${opt.deltaC.toFixed(1)} °C warmer`;
+              ? `${Math.abs(opt.deltaC).toFixed(1)}°C cooler`
+              : `+${opt.deltaC.toFixed(1)}°C warmer`;
 
           const details = [
             opt.airTempC !== null ? `${opt.airTempC}°C air` : null,
@@ -180,40 +180,36 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               key={opt.hour}
               type="button"
               onClick={() => onSelectHour(opt.hour)}
-              className="border border-[var(--black-ink)] bg-[var(--cream-tab)] hover:bg-[#dacb91] p-3.5 sm:p-5 text-left flex flex-col justify-between gap-3 sm:gap-4 cursor-pointer transition-colors"
+              className="group w-full border border-[var(--black-ink)]/25 bg-[var(--cream-tab)]/75 hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/65 p-4 sm:p-5 text-left flex flex-col justify-between gap-3 cursor-pointer transition-colors"
             >
-              <div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]">
-                    {opt.daypart} · {opt.tag}
-                  </span>
-                  <span
-                    className={`text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
-                      isCooler ? "text-[var(--orange-safety)]" : "text-[var(--grey-dark)]"
-                    }`}
-                  >
-                    {deltaText}
-                  </span>
-                </div>
-
-                <div className="mt-2 flex items-baseline justify-between gap-3">
-                  <span className="text-xl sm:text-2xl font-bold text-[var(--black-ink)] tabular-nums">
-                    {formatHourClock(opt.hour)}
-                  </span>
-                  <span className="text-sm font-bold text-[var(--black-ink)] tabular-nums">
-                    {opt.wbgtC.toFixed(1)} °C
-                  </span>
-                </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]/80">
+                  {opt.daypart} · {opt.tag}
+                </span>
+                <span
+                  className={`text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
+                    isCooler ? "text-[var(--orange-safety)]" : "text-[var(--grey-dark)]"
+                  }`}
+                >
+                  {deltaText}
+                </span>
               </div>
 
-              {details && (
-                <div className="pt-2.5 sm:pt-3 border-t border-dashed border-[var(--black-ink)]/25 flex items-center justify-between gap-2 text-[11px] text-[var(--grey-dark)] tabular-nums">
-                  <span>{details}</span>
-                  <span className="md:hidden text-[10px] font-bold text-[var(--black-ink)] shrink-0">
-                    Preview →
-                  </span>
-                </div>
-              )}
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                  {formatHourClock(opt.hour)}
+                </span>
+                <span className="text-base sm:text-lg font-bold text-[var(--black-ink)] tabular-nums">
+                  {opt.wbgtC.toFixed(1)}°C
+                </span>
+              </div>
+
+              <div className="pt-2.5 border-t border-[var(--black-ink)]/15 flex items-center justify-between gap-2 text-[11px] text-[var(--grey-dark)]/80 tabular-nums">
+                <span>{details}</span>
+                <span className="border border-[var(--black-ink)]/25 bg-[var(--white)] px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] group-hover:bg-[var(--black-ink)] group-hover:text-[var(--white)] group-hover:border-[var(--black-ink)] shrink-0 whitespace-nowrap transition-colors">
+                  Preview →
+                </span>
+              </div>
             </button>
           );
         })}

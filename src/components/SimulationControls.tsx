@@ -16,7 +16,6 @@ interface SimulationControlsProps {
   startHour: number;
   targetSpeedMs: number;
   mode: DisciplineMode;
-  useMetar: boolean;
   hasRecordedPace: boolean;
   recordedMeanSpeedMs: number;
   simData: SimulateResponse | null;
@@ -27,8 +26,6 @@ interface SimulationControlsProps {
   onTargetSpeedChange: (speedMs: number) => void;
   onTargetSpeedCommit: () => void;
   onMatchRecordedPace: () => void;
-  onModeChange: (mode: DisciplineMode) => void;
-  onMetarChange: (useMetar: boolean) => void;
 }
 
 export function formatPaceOrSpeed(speedMs: number, mode: DisciplineMode): string {
@@ -49,7 +46,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   startHour,
   targetSpeedMs,
   mode,
-  useMetar,
   hasRecordedPace,
   recordedMeanSpeedMs,
   simData,
@@ -60,8 +56,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
   onTargetSpeedChange,
   onTargetSpeedCommit,
   onMatchRecordedPace,
-  onModeChange,
-  onMetarChange,
 }) => {
   const [mobileExpanded, setMobileExpanded] = useState(false);
 
@@ -76,30 +70,25 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
     (Date.parse(`${todayIso}T00:00:00Z`) - Date.parse(`${dateIso}T00:00:00Z`)) / 86400000
   );
   const isForecast = deltaDays < 0;
-  const isNonLiveDate = Math.abs(deltaDays) > 1;
 
   return (
     <section
-      className="col-span-12 bg-[var(--grey-paper)] text-[var(--black-ink)] p-3.5 md:p-5 flex flex-col gap-3 md:gap-4"
+      className="col-span-12 bg-[#f3f3f0] text-[var(--black-ink)] px-4 py-5 md:px-8 md:py-7 flex flex-col gap-6"
       aria-label="Simulation Parameters"
     >
-      {/* Mobile-only compact summary strip + expand toggle (keeps controls 1 tap away without eating screen height) */}
-      <div className="md:hidden flex flex-col gap-2.5">
-        <div className="border border-[var(--black-ink)] bg-[var(--white)] px-3.5 py-3 grid grid-cols-2 divide-x divide-dashed divide-[var(--grey-paper)] font-mono-tech tabular-nums">
-          <div className="pr-3">
-            <span className="block text-[11px] font-medium text-[var(--grey-mid)]">
-              Peak perceived
-            </span>
-            <strong className="mt-0.5 block text-lg font-bold text-[var(--black-ink)]">
-              {summary ? `${summary.peak_wbgt_c.toFixed(1)} °C` : "-- °C"}
+      {/* Mobile-only compact unboxed summary strip + bordered expand toggle */}
+      <div className="md:hidden flex flex-col gap-3">
+        <div className="grid grid-cols-2 divide-x divide-[var(--black-ink)]/12 font-mono-tech tabular-nums">
+          <div className="pr-4">
+            <span className="block text-[11px] text-[var(--grey-mid)]">Peak perceived</span>
+            <strong className="mt-1 block font-display text-2xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+              {summary ? `${summary.peak_wbgt_c.toFixed(1)}°C` : "--°C"}
             </strong>
           </div>
-          <div className="pl-3">
-            <span className="block text-[11px] font-medium text-[var(--grey-mid)]">
-              Peak air temp
-            </span>
-            <strong className="mt-0.5 block text-lg font-bold text-[var(--black-ink)]">
-              {summary ? `${summary.ta_max_c.toFixed(1)} °C` : "-- °C"}
+          <div className="pl-4">
+            <span className="block text-[11px] text-[var(--grey-mid)]">Peak air temp</span>
+            <strong className="mt-1 block font-display text-2xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+              {summary ? `${summary.ta_max_c.toFixed(1)}°C` : "--°C"}
             </strong>
           </div>
         </div>
@@ -108,7 +97,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           type="button"
           onClick={() => setMobileExpanded((v) => !v)}
           aria-expanded={mobileExpanded}
-          className="w-full min-h-[44px] border border-[var(--black-ink)] bg-[var(--white)] hover:bg-[var(--cream-tab)] px-3.5 py-2 flex items-center justify-between gap-2 font-mono-tech text-xs cursor-pointer"
+          className="w-full min-h-[44px] border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 px-3.5 py-2.5 flex items-center justify-between gap-2 font-mono-tech text-xs cursor-pointer transition-colors"
         >
           <span className="flex items-center gap-2 min-w-0 truncate tabular-nums">
             <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--orange-safety)] shrink-0" />
@@ -128,9 +117,9 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       </div>
 
       {/* Parameter Controls (Always visible on desktop, collapsible on mobile) */}
-      <div className={mobileExpanded ? "block" : "hidden md:block"}>
+      <div className={mobileExpanded ? "flex flex-col gap-6" : "hidden md:flex md:flex-col md:gap-6"}>
         {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA, HISTORICAL ERA5, OR 7-DAY FORECAST) */}
-        <div className="flex flex-col gap-1.5">
+        <div className="flex flex-col gap-2">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="activity-date">
             <span>Activity date ({tzLabel})</span>
             {isForecast ? (
@@ -138,10 +127,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 Forecast (+{Math.abs(deltaDays)}d)
               </span>
             ) : dateSource === "file" ? (
-              <span className="text-[11px] text-[var(--orange-safety)]">From GPX</span>
+              <span className="text-[11px] text-[var(--orange-safety)]">From activity</span>
             ) : null}
           </label>
-          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-1.5 sm:items-center">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:items-center">
             <input
               id="activity-date"
               type="date"
@@ -151,7 +140,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               onChange={(e) => {
                 if (e.target.value) onDateChange(e.target.value);
               }}
-              className="w-full sm:w-auto sm:flex-1 sm:min-w-[140px] border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-2.5 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold"
+              className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] border border-[var(--black-ink)]/30 bg-[var(--white)] px-3 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold focus:outline-none focus:border-[var(--black-ink)]"
             />
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button
@@ -161,14 +150,14 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 title={
                   originalDateIso
                     ? `Revert to original activity date (${originalDateIso})`
-                    : "Active route has no embedded GPX activity date"
+                    : "Active route has no embedded activity date"
                 }
-                className={`border-[1.5px] border-[var(--black-ink)] px-2.5 sm:px-2 py-2 sm:py-1.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors ${
                   !originalDateIso
-                    ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
+                    ? "border-[var(--black-ink)]/12 bg-[var(--white)]/50 text-[var(--grey-mid)]/60 cursor-not-allowed"
                     : dateIso === originalDateIso
-                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
-                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
+                      ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)] cursor-pointer"
+                      : "border-[var(--black-ink)]/25 bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 cursor-pointer"
                 }`}
               >
                 Original
@@ -189,14 +178,14 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     key={label as string}
                     type="button"
                     onClick={() => onDateChange(target)}
-                    className={`border-[1.5px] border-[var(--black-ink)] px-2.5 sm:px-2 py-2 sm:py-1.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
                       active
                         ? offsetNum > 0
-                          ? "bg-[var(--cobalt)] text-[var(--white)]"
-                          : "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
+                          ? "border-[var(--cobalt)] bg-[var(--cobalt)] text-[var(--white)]"
+                          : "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
                         : offsetNum > 0
-                          ? "bg-[var(--cream-tab)] text-[var(--black-ink)] hover:bg-[var(--white)]"
-                          : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+                          ? "border-[var(--black-ink)]/25 bg-[var(--cream-tab)] text-[var(--black-ink)] hover:border-[var(--black-ink)]/60 hover:bg-[var(--white)]"
+                          : "border-[var(--black-ink)]/25 bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60"
                     }`}
                   >
                     {label}
@@ -207,157 +196,109 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           </div>
         </div>
 
-        <div className="mt-3 flex flex-col gap-1.5">
-          <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="start-time">
-            <span>Start time</span>
-            <span className="tabular-nums">
-              {formatHourClock(startHour)} {tzLabel}
-            </span>
-          </label>
-          <input
-            id="start-time"
-            type="range"
-            min={0}
-            max={23.5}
-            step={0.5}
-            value={startHour}
-            onChange={(e) => onStartHourChange(Number(e.target.value))}
-            onMouseUp={onStartHourCommit}
-            onTouchEnd={onStartHourCommit}
-            onKeyUp={onStartHourCommit}
-            className="w-full h-7 sm:h-auto accent-[var(--black-ink)] cursor-pointer"
-          />
-        </div>
+        {/* SPACIOUS, DECLUTTERED START TIME & TARGET PACE / SPEED ROW */}
+        <div className="pt-5 border-t border-[var(--black-ink)]/12 grid grid-cols-1 md:grid-cols-2 gap-6 md:gap-0">
+          <div className="md:pr-8 flex flex-col gap-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <label className="font-mono-tech text-xs font-bold text-[var(--grey-dark)]" htmlFor="start-time">
+                Start time
+              </label>
+              <span className="font-mono-tech text-[11px] text-[var(--grey-mid)]">
+                {tzLabel}
+              </span>
+            </div>
+            <div className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+              {formatHourClock(startHour)}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <input
+                id="start-time"
+                type="range"
+                min={0}
+                max={23.5}
+                step={0.5}
+                value={startHour}
+                onChange={(e) => onStartHourChange(Number(e.target.value))}
+                onMouseUp={onStartHourCommit}
+                onTouchEnd={onStartHourCommit}
+                onKeyUp={onStartHourCommit}
+                className="w-full h-7 sm:h-5 accent-[var(--black-ink)] cursor-pointer"
+              />
+              <div className="flex justify-between font-mono-tech text-[10px] text-[var(--grey-mid)] tabular-nums">
+                <span>00:00</span>
+                <span>06:00</span>
+                <span>12:00</span>
+                <span>18:00</span>
+                <span>23:30</span>
+              </div>
+            </div>
+          </div>
 
-        <div className="mt-3 flex flex-col gap-1.5">
-          <div className="font-mono-tech text-xs font-bold flex justify-between items-center gap-2">
-            <span>{mode === "running" ? "Target pace" : "Target speed"}</span>
-            <div className="flex items-center gap-2 tabular-nums">
-              {hasRecordedPace && Math.abs(targetSpeedMs - recordedMeanSpeedMs) > 0.08 && (
+          <div className="pt-5 border-t border-[var(--black-ink)]/12 md:pt-0 md:border-t-0 md:border-l md:border-[var(--black-ink)]/12 md:pl-8 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-3 min-h-[22px]">
+              <label className="font-mono-tech text-xs font-bold text-[var(--grey-dark)]" htmlFor="target-pace">
+                {mode === "running" ? "Target pace" : "Target speed"}
+              </label>
+              {hasRecordedPace && Math.abs(targetSpeedMs - recordedMeanSpeedMs) > 0.08 ? (
                 <button
                   type="button"
                   onClick={onMatchRecordedPace}
-                  className="border border-[var(--black-ink)] bg-[var(--white)] px-2 py-0.5 font-mono-tech text-[10px] font-bold hover:bg-[var(--cream-tab)] cursor-pointer whitespace-nowrap shrink-0"
+                  className="border border-[var(--orange-safety)]/60 bg-[var(--white)] hover:bg-[var(--orange-safety)] hover:text-[var(--black-ink)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--orange-safety)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 >
                   Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
                 </button>
+              ) : hasRecordedPace && simData ? (
+                <span className="font-mono-tech text-[11px] text-[var(--grey-mid)] tabular-nums">
+                  {simData.summary.pace_scale_factor.toFixed(2)}× recorded
+                </span>
+              ) : (
+                <span className="font-mono-tech text-[11px] text-[var(--grey-mid)]">
+                  {mode === "cycling" ? "Cycling" : "Running"}
+                </span>
               )}
-              <span>
-                {formatPaceOrSpeed(targetSpeedMs, mode)}
-                {hasRecordedPace && simData
-                  ? ` · ${simData.summary.pace_scale_factor.toFixed(2)}×`
-                  : ""}
-              </span>
             </div>
-          </div>
-          <input
-            id="target-pace"
-            type="range"
-            min={mode === "running" ? 210 : 18}
-            max={mode === "running" ? 420 : 45}
-            step={mode === "running" ? 5 : 1}
-            value={paceSliderVal}
-            onChange={(e) => {
-              const raw = Number(e.target.value);
-              onTargetSpeedChange(mode === "running" ? 1000 / raw : raw / 3.6);
-            }}
-            onMouseUp={onTargetSpeedCommit}
-            onTouchEnd={onTargetSpeedCommit}
-            onKeyUp={onTargetSpeedCommit}
-            className="w-full h-7 sm:h-auto accent-[var(--black-ink)] cursor-pointer"
-          />
-        </div>
-
-        <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="flex flex-col gap-1.5">
-            <div className="font-mono-tech text-xs font-bold">
-              <span>Discipline</span>
+            <div className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+              {formatPaceOrSpeed(targetSpeedMs, mode)}
             </div>
-            <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
-              <button
-                type="button"
-                onClick={() => onModeChange("running")}
-                className={`py-2.5 sm:py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
-                  mode === "running"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                }`}
-              >
-                Running
-              </button>
-              <button
-                type="button"
-                onClick={() => onModeChange("cycling")}
-                className={`py-2.5 sm:py-2 px-3 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap ${
-                  mode === "cycling"
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                }`}
-              >
-                Cycling
-              </button>
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <div className="font-mono-tech text-xs font-bold">
-              <span>Weather baseline</span>
-            </div>
-            <div className="grid grid-cols-2 gap-[1px] bg-[var(--black-ink)] border border-[var(--black-ink)]">
-              <button
-                type="button"
-                onClick={() => onMetarChange(false)}
-                className={`py-2.5 sm:py-2 px-2 sm:px-3 font-mono-tech text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap ${
-                  !useMetar || isNonLiveDate
-                    ? "bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                    : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
-                }`}
-              >
-                <span className="sm:hidden">{isForecast ? "Forecast" : "ERA5"}</span>
-                <span className="hidden sm:inline">
-                  {isForecast ? "Open-Meteo Forecast" : "Open-Meteo ERA5"}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={isNonLiveDate}
-                onClick={() => onMetarChange(true)}
-                title={
-                  isNonLiveDate
-                    ? "Live airport METAR only applies to today's simulations"
-                    : "Blend live NOAA Aviation Weather METAR temp, wind & pressure"
-                }
-                className={`py-2.5 sm:py-2 px-2 sm:px-3 font-mono-tech text-[11px] sm:text-xs font-bold whitespace-nowrap ${
-                  isNonLiveDate
-                    ? "bg-[#d0d0cc] text-[var(--grey-mid)] cursor-not-allowed"
-                    : useMetar
-                      ? "bg-[var(--black-ink)] text-[var(--orange-vivid)] cursor-pointer"
-                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
-                }`}
-              >
-                <span className="sm:hidden">{isNonLiveDate ? "METAR (Today)" : "+ METAR"}</span>
-                <span className="hidden sm:inline">
-                  {isNonLiveDate ? "METAR (Live Only)" : "+ NOAA METAR"}
-                </span>
-              </button>
+            <div className="flex flex-col gap-1.5">
+              <input
+                id="target-pace"
+                type="range"
+                min={mode === "running" ? 210 : 18}
+                max={mode === "running" ? 420 : 45}
+                step={mode === "running" ? 5 : 1}
+                value={paceSliderVal}
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  onTargetSpeedChange(mode === "running" ? 1000 / raw : raw / 3.6);
+                }}
+                onMouseUp={onTargetSpeedCommit}
+                onTouchEnd={onTargetSpeedCommit}
+                onKeyUp={onTargetSpeedCommit}
+                className="w-full h-7 sm:h-5 accent-[var(--black-ink)] cursor-pointer"
+              />
+              <div className="flex justify-between font-mono-tech text-[10px] text-[var(--grey-mid)] tabular-nums">
+                <span>{mode === "running" ? "3:30 /km" : "18 km/h"}</span>
+                <span>{mode === "running" ? "7:00 /km" : "45 km/h"}</span>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Desktop KPI summary bar */}
-      <div className="hidden md:grid border border-[var(--black-ink)] bg-[var(--white)] px-8 py-6 grid-cols-2 gap-6 divide-x divide-dashed divide-[var(--grey-paper)] font-mono-tech tabular-nums">
-        <div>
-          <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak perceived temp</span>
-          <strong className="mt-1 block text-xl font-bold text-[var(--black-ink)]">
-            {summary ? `${summary.peak_wbgt_c.toFixed(1)} °C` : "-- °C"}
+      {/* Desktop open KPI summary row */}
+      <div className="hidden md:grid pt-5 border-t border-[var(--black-ink)]/12 grid-cols-2 divide-x divide-[var(--black-ink)]/12 font-mono-tech tabular-nums">
+        <div className="pr-8 flex items-baseline justify-between gap-4">
+          <strong className="font-display text-3xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+            {summary ? `${summary.peak_wbgt_c.toFixed(1)}°C` : "--°C"}
           </strong>
+          <span className="text-xs text-[var(--grey-mid)]">Peak perceived temp</span>
         </div>
-        <div className="pl-6">
-          <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak air temp</span>
-          <strong className="mt-1 block text-xl font-bold text-[var(--black-ink)]">
-            {summary ? `${summary.ta_max_c.toFixed(1)} °C` : "-- °C"}
+        <div className="pl-8 flex items-baseline justify-between gap-4">
+          <strong className="font-display text-3xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+            {summary ? `${summary.ta_max_c.toFixed(1)}°C` : "--°C"}
           </strong>
+          <span className="text-xs text-[var(--grey-mid)]">Peak air temp</span>
         </div>
       </div>
     </section>
