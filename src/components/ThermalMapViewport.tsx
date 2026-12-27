@@ -203,13 +203,13 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
 
 // Distinct color ramps per map layer so Effort, Pace, HR, and Wind never look alike
 const EFFORT_STOPS: Array<[number, string]> = [
-  [0.0, "#1d4ed8"],
-  [0.2, "#38bdf8"],
-  [0.42, "#34d399"],
-  [0.58, "#facc15"],
-  [0.72, "#f97316"],
-  [0.86, "#ef4444"],
-  [1.0, "#991b1b"],
+  [0.0, "#1e3a8a"],
+  [0.22, "#4338ca"],
+  [0.42, "#7e22ce"],
+  [0.62, "#db2777"],
+  [0.78, "#f97316"],
+  [0.9, "#ef4444"],
+  [1.0, "#ff2a1f"],
 ];
 
 const PACE_STOPS: Array<[number, string]> = [
@@ -488,8 +488,10 @@ function computeMapMetrics(
       const hrr = Math.max(0, Math.min(1.06, (hrSmooth[i] - REST_HR_BPM) / Math.max(90, effectiveHrMax - REST_HR_BPM)));
       const hrAbs = Math.max(0, Math.min(1, (hrr - 0.3) / 0.68));
       const hrUnclipped = Math.max(0, (hrr - 0.3) / 0.68);
-      absBlended[i] = Math.max(0, Math.min(1, 0.58 * hrAbs + 0.34 * gapAbs + 0.08 * aeroAbs));
-      tieBlended[i] = 0.58 * hrUnclipped + 0.34 * gapUnclipped + 0.08 * aeroUnclipped;
+      // Pace/grade (64%) + headwind/aero (14%) lead so surges & hills stand out instead of cardiac drift;
+      // HR stays a light supporting signal (22%).
+      absBlended[i] = Math.max(0, Math.min(1, 0.22 * hrAbs + 0.64 * gapAbs + 0.14 * aeroAbs));
+      tieBlended[i] = 0.22 * hrUnclipped + 0.64 * gapUnclipped + 0.14 * aeroUnclipped;
     } else {
       absBlended[i] = Math.max(0, Math.min(1, 0.86 * gapAbs + 0.14 * aeroAbs));
       tieBlended[i] = 0.86 * gapUnclipped + 0.14 * aeroUnclipped;
@@ -511,11 +513,11 @@ function computeMapMetrics(
     effortMaxScore = 0;
   }
 
-  // Blend 78% absolute physiological intensity with 22% within-run relative spread so easy runs
-  // stay cool-to-warm-white (never false bright red) while clearly showing harder pushes.
+  // Blend 65% absolute fitness-anchored intensity with 35% within-run relative contrast so
+  // pushes, hills, and headwinds pop vividly while easy runs still stay lower than hard sessions.
   const relStats = normalizePercentile(effortRaw, 0.05, 0.95, 0.04);
   const effortNorm = effortRaw.map((absV, i) =>
-    Math.max(0, Math.min(1, 0.78 * absV + 0.22 * relStats.norm[i]))
+    Math.max(0, Math.min(1, 0.65 * absV + 0.35 * relStats.norm[i]))
   );
 
   return {
@@ -694,7 +696,7 @@ function buildRouteGeoJson(
   const isSplit = !isUnrolled && splitActive && analysis.hasOverlap;
   // Scale ribbon width cleanly for 3–4+ parallel loops, or boost proportionally when unrolled across the map
   const halfWidthDeg = isUnrolled
-    ? 0.000148 * Math.min(2.6, Math.max(1.0, unrollRatio * 0.72))
+    ? 0.000148 * Math.min(2.2, Math.max(1.0, unrollRatio * 0.55))
     : !isSplit
       ? 0.000148
       : analysis.maxPassCount >= 4
@@ -781,7 +783,7 @@ function buildRouteGeoJson(
     // Always emit full height immediately during track lay-down so vertical-gradient shading
     // never darkens or alters the segment's exact key color.
     // Boost height gently when unrolled so tall 3D effort blocks remain dramatic at wider zoom.
-    const unrollHeightMul = isUnrolled ? Math.min(2.8, Math.max(1.0, unrollRatio * 0.68)) : 1.0;
+    const unrollHeightMul = isUnrolled ? Math.min(2.1, Math.max(1.0, Math.sqrt(unrollRatio) * 0.85)) : 1.0;
     const heightM = (basePad + metricHeight) * splitHeightMul * unrollHeightMul;
 
     const props = {
