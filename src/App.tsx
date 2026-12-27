@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
 import { BetterStartTimes } from "./components/BetterStartTimes";
-import { HeatAcclimatizationSection } from "./components/HeatAcclimatizationSection";
+import {
+  HeatAcclimatizationSection,
+  type FitnessSummarySnapshot,
+} from "./components/HeatAcclimatizationSection";
 import { ShareableCardSection } from "./components/ShareableCardSection";
 import { SimulationControls } from "./components/SimulationControls";
 import {
@@ -90,6 +93,7 @@ export default function App() {
     id: string;
     startEpochSec: number | null;
   } | null>(null);
+  const [fitnessSummary, setFitnessSummary] = useState<FitnessSummarySnapshot | null>(null);
   const stravaPopupRef = useRef<Window | null>(null);
   const stravaPollRef = useRef<number | null>(null);
 
@@ -964,6 +968,7 @@ export default function App() {
           enrichData={enrichData}
           mode={mode}
           isLoading={isLoading}
+          fitnessContext={fitnessSummary}
           previewPending={previewPending}
           previewTransition={previewTransition}
           onRevertPreview={handlePreviewStartHour}
@@ -1059,6 +1064,7 @@ export default function App() {
             stravaConnected={stravaConnected}
             stravaConnecting={stravaConnecting}
             onConnectStrava={startStravaOAuthPopup}
+            onFitnessSummary={setFitnessSummary}
           />
         </div>
 

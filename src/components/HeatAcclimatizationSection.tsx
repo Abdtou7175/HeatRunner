@@ -22,6 +22,9 @@ export interface FitnessSummarySnapshot {
   tsb: number;
   restStreakDays: number;
   source: "strava" | "sample";
+  estHrMaxBpm?: number;
+  medianRunSpeedMs?: number | null;
+  medianRideSpeedMs?: number | null;
 }
 
 interface HeatAcclimatizationSectionProps {
@@ -249,12 +252,38 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       return;
     }
     const cur = report.fitness.current;
+    const seenIds = new Set<string>();
+    const runSpeeds: number[] = [];
+    const rideSpeeds: number[] = [];
+    for (const day of report.fitness.timeline) {
+      for (const act of day.activities) {
+        if (seenIds.has(act.id)) continue;
+        seenIds.add(act.id);
+        if (act.distanceKm > 0.4 && act.durationMin > 2) {
+          const spd = (act.distanceKm * 1000) / (act.durationMin * 60);
+          if (act.sport === "running" && spd >= 1.5 && spd <= 7.0) {
+            runSpeeds.push(spd);
+          } else if (act.sport === "cycling" && spd >= 3.0 && spd <= 18.0) {
+            rideSpeeds.push(spd);
+          }
+        }
+      }
+    }
+    const medianOf = (arr: number[]): number | null => {
+      if (arr.length < 3) return null;
+      const sorted = arr.slice().sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+    };
     onFitnessSummary({
       ctl: cur.ctl,
       atl: cur.atl,
       tsb: cur.tsb,
       restStreakDays: cur.restStreakDays,
       source: report.source,
+      estHrMaxBpm: report.fitness.model.estHrMaxBpm,
+      medianRunSpeedMs: medianOf(runSpeeds),
+      medianRideSpeedMs: medianOf(rideSpeeds),
     });
   }, [report, onFitnessSummary]);
 

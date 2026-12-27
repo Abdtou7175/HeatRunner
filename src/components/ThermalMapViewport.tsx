@@ -34,11 +34,19 @@ export interface MapPreviewTransition {
   toSim: SimulateResponse;
 }
 
+export interface MapFitnessContext {
+  ctl?: number;
+  estHrMaxBpm?: number;
+  medianRunSpeedMs?: number | null;
+  medianRideSpeedMs?: number | null;
+}
+
 interface ThermalMapViewportProps {
   simData: SimulateResponse | null;
   enrichData: EnrichResponse | null;
   mode?: DisciplineMode;
   isLoading: boolean;
+  fitnessContext?: MapFitnessContext | null;
   previewPending?: MapPreviewPending | null;
   previewTransition?: MapPreviewTransition | null;
   onRevertPreview?: (hour: number) => void;
@@ -196,10 +204,11 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
 // Distinct color ramps per map layer so Effort, Pace, HR, and Wind never look alike
 const EFFORT_STOPS: Array<[number, string]> = [
   [0.0, "#1d4ed8"],
-  [0.24, "#60a5fa"],
-  [0.46, "#f8fafc"],
-  [0.68, "#fb923c"],
-  [0.85, "#ef4444"],
+  [0.2, "#38bdf8"],
+  [0.42, "#34d399"],
+  [0.58, "#facc15"],
+  [0.72, "#f97316"],
+  [0.86, "#ef4444"],
   [1.0, "#991b1b"],
 ];
 
@@ -235,6 +244,8 @@ interface MapSegmentMetrics {
   effortRaw: number[];
   effortPeakTie: number[];
   effortScore: number[];
+  effortMinScore: number;
+  effortMaxScore: number;
   paceNorm: number[];
   hrNorm: number[];
   gradePct: number[];
@@ -337,7 +348,12 @@ function normalizePercentile(
   };
 }
 
-function computeMapMetrics(segs: DisplaySegment[], isTrack = false): MapSegmentMetrics {
+function computeMapMetrics(
+  segs: DisplaySegment[],
+  isTrack = false,
+  mode: DisciplineMode = "running",
+  fitnessContext?: MapFitnessContext | null
+): MapSegmentMetrics {
   const n = segs.length;
   if (n === 0) {
     return {
@@ -348,6 +364,8 @@ function computeMapMetrics(segs: DisplaySegment[], isTrack = false): MapSegmentM
       effortRaw: [],
       effortPeakTie: [],
       effortScore: [],
+      effortMinScore: 0,
+      effortMaxScore: 0,
       paceNorm: [],
       hrNorm: [],
       gradePct: [],
@@ -440,45 +458,76 @@ function computeMapMetrics(segs: DisplaySegment[], isTrack = false): MapSegmentM
     meanHrBpm = cntHr > 0 ? Math.round(sumHr / cntHr) : null;
   }
 
-  // Combined Effort signal: HR (50%) + Grade-adjusted pace (35%) + Aero load (15%), or GAP (80%) + Aero (20%)
-  const effortBlended = new Array<number>(n);
-  const effortTieBlended = new Array<number>(n);
-  const unclippedScale = (val: number, low: number, high: number, minSpan: number) =>
-    Math.max(0, (val - low) / Math.max(minSpan, high - low));
-
-  for (let i = 0; i < n; i++) {
-    const gapU = unclippedScale(gapRaw[i], gapStats.low, gapStats.high, 0.06);
-    const aeroU = aeroStats.hasVariation
-      ? unclippedScale(aeroSmooth[i], aeroStats.low, aeroStats.high, 3.0)
-      : 0.45;
-    if (hasHr && hrSmooth) {
-      const hrU = unclippedScale(hrSmooth[i], hrRawLow, hrRawHigh, 3.0);
-      effortBlended[i] =
-        0.5 * hrNorm[i] +
-        0.35 * gapStats.norm[i] +
-        0.15 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
-      effortTieBlended[i] = 0.5 * hrU + 0.35 * gapU + 0.15 * aeroU;
-    } else {
-      effortBlended[i] =
-        0.8 * gapStats.norm[i] +
-        0.2 * (aeroStats.hasVariation ? aeroStats.norm[i] : 0.45);
-      effortTieBlended[i] = 0.8 * gapU + 0.2 * aeroU;
+  // Physiologically anchored Effort (0..100) using athlete HRmax & Strava median pace:
+  // Easy runs stay genuinely low-to-moderate (e.g. 25–55/100) while max intervals/races reach 100/100.
+  const REST_HR_BPM = 55;
+  let routePeakHr = 0;
+  if (hasHr && hrSmooth) {
+    for (let i = 0; i < n; i++) {
+      if (hrSmooth[i] > routePeakHr) routePeakHr = hrSmooth[i];
     }
   }
-  const effortRaw = isTrack ? effortBlended : smoothSeriesMulti(effortBlended, 2, 2);
-  const effortPeakTie = isTrack ? effortTieBlended : smoothSeriesMulti(effortTieBlended, 2, 2);
-  const effortStats = normalizePercentile(effortRaw, 0.05, 0.95, 0.05);
-  const effortNorm = effortStats.norm;
-  const effortScore = effortNorm.map((v) => Math.round(10 + v * 88));
+  const effectiveHrMax = Math.max(fitnessContext?.estHrMaxBpm ?? 188, routePeakHr, 170);
+  const refSpeedMs =
+    mode === "cycling"
+      ? (fitnessContext?.medianRideSpeedMs ?? 7.5)
+      : (fitnessContext?.medianRunSpeedMs ?? 3.2);
+  const aeroCeilingW = mode === "cycling" ? 260 : 65;
+
+  const absBlended = new Array<number>(n);
+  const tieBlended = new Array<number>(n);
+
+  for (let i = 0; i < n; i++) {
+    const gapRatio = gapRaw[i] / Math.max(1.2, refSpeedMs);
+    const gapAbs = Math.max(0, Math.min(1, (gapRatio - 0.58) / 0.8));
+    const aeroAbs = Math.max(0, Math.min(1, aeroSmooth[i] / aeroCeilingW));
+    const gapUnclipped = Math.max(0, (gapRatio - 0.58) / 0.8);
+    const aeroUnclipped = Math.max(0, aeroSmooth[i] / aeroCeilingW);
+
+    if (hasHr && hrSmooth) {
+      const hrr = Math.max(0, Math.min(1.06, (hrSmooth[i] - REST_HR_BPM) / Math.max(90, effectiveHrMax - REST_HR_BPM)));
+      const hrAbs = Math.max(0, Math.min(1, (hrr - 0.3) / 0.68));
+      const hrUnclipped = Math.max(0, (hrr - 0.3) / 0.68);
+      absBlended[i] = Math.max(0, Math.min(1, 0.58 * hrAbs + 0.34 * gapAbs + 0.08 * aeroAbs));
+      tieBlended[i] = 0.58 * hrUnclipped + 0.34 * gapUnclipped + 0.08 * aeroUnclipped;
+    } else {
+      absBlended[i] = Math.max(0, Math.min(1, 0.86 * gapAbs + 0.14 * aeroAbs));
+      tieBlended[i] = 0.86 * gapUnclipped + 0.14 * aeroUnclipped;
+    }
+  }
+
+  const effortRaw = isTrack ? absBlended : smoothSeriesMulti(absBlended, 2, 2);
+  const effortPeakTie = isTrack ? tieBlended : smoothSeriesMulti(tieBlended, 2, 2);
+  const effortScore = effortRaw.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 100));
+
+  let effortMinScore = 100;
+  let effortMaxScore = 0;
+  for (let i = 0; i < n; i++) {
+    if (effortScore[i] < effortMinScore) effortMinScore = effortScore[i];
+    if (effortScore[i] > effortMaxScore) effortMaxScore = effortScore[i];
+  }
+  if (effortMinScore > effortMaxScore) {
+    effortMinScore = 0;
+    effortMaxScore = 0;
+  }
+
+  // Blend 78% absolute physiological intensity with 22% within-run relative spread so easy runs
+  // stay cool-to-warm-white (never false bright red) while clearly showing harder pushes.
+  const relStats = normalizePercentile(effortRaw, 0.05, 0.95, 0.04);
+  const effortNorm = effortRaw.map((absV, i) =>
+    Math.max(0, Math.min(1, 0.78 * absV + 0.22 * relStats.norm[i]))
+  );
 
   return {
     hasHr,
-    hasEffortVariation: effortStats.hasVariation,
+    hasEffortVariation: relStats.hasVariation || effortMaxScore - effortMinScore >= 4,
     hasPaceVariation: paceStats.hasVariation,
     effortNorm,
     effortRaw,
     effortPeakTie,
     effortScore,
+    effortMinScore,
+    effortMaxScore,
     paceNorm: paceStats.norm,
     hrNorm,
     gradePct,
@@ -606,12 +655,15 @@ function computeMetricHeightForMode(
   if (colorMode === "wind") {
     return Math.max(14, (6.5 - Math.min(6.0, seg.v_app_ms)) * 15);
   }
+  if (colorMode === "effort") {
+    const e = Math.max(0, Math.min(1, metrics.effortNorm[idx] ?? 0.45));
+    // Keep easy segments sleek and low while towering dramatically on high/red efforts
+    return 14 + Math.pow(e, 2.05) * 210;
+  }
   const normVal =
-    colorMode === "effort"
-      ? metrics.effortNorm[idx] ?? 0.45
-      : colorMode === "pace"
-        ? metrics.paceNorm[idx] ?? 0.45
-        : metrics.hrNorm[idx] ?? 0.45;
+    colorMode === "pace"
+      ? metrics.paceNorm[idx] ?? 0.45
+      : metrics.hrNorm[idx] ?? 0.45;
   return 16 + normVal * 78;
 }
 
@@ -1687,6 +1739,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   enrichData,
   mode = "running",
   isLoading,
+  fitnessContext,
   previewPending = null,
   previewTransition = null,
   onRevertPreview,
@@ -1948,9 +2001,31 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     return applyUnrollGeometry(base, unrollLanes);
   }, [rawSegments, splitLanes, unrollLanes]);
   const mapMetrics = useMemo(
-    () => computeMapMetrics(analysis.segments, Boolean(analysis.isTrack)),
-    [analysis.segments, analysis.isTrack]
+    () => computeMapMetrics(analysis.segments, Boolean(analysis.isTrack), mode, fitnessContext),
+    [analysis.segments, analysis.isTrack, mode, fitnessContext]
   );
+
+  // Automatically turn off Unroll when switching to a different activity or route
+  // (but keep it intact when tweaking start time, date, or pace on the same route).
+  const baseRouteIdentity = useMemo(() => {
+    const segs = simData?.segments ?? [];
+    if (segs.length < 2) return "";
+    return `${segs.length}:${segs[0].lat.toFixed(4)}:${segs[0].lon.toFixed(4)}:${segs[segs.length - 1].lat.toFixed(4)}:${segs[segs.length - 1].lon.toFixed(4)}`;
+  }, [simData?.segments]);
+  const prevBaseRouteIdentityRef = useRef<string>("");
+  useEffect(() => {
+    if (
+      prevBaseRouteIdentityRef.current &&
+      baseRouteIdentity &&
+      prevBaseRouteIdentityRef.current !== baseRouteIdentity
+    ) {
+      setUnrollLanes(false);
+      setHoveredSeg(null);
+    }
+    if (baseRouteIdentity) {
+      prevBaseRouteIdentityRef.current = baseRouteIdentity;
+    }
+  }, [baseRouteIdentity]);
 
   // Fall back gracefully if a newly loaded route lacks HR data while viewing the HR layer
   useEffect(() => {
@@ -3937,20 +4012,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
               <div className="space-y-1.5 text-[13px]">
                 {colorMode === "wind" ? (
-                  <>
-                    <div className="flex items-baseline justify-between gap-6">
-                      <span className="text-[#b4b6b8] font-medium">Wind Speed</span>
-                      <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
-                        {seg.v_app_ms.toFixed(1)} m/s
-                      </strong>
-                    </div>
-                    <div className="flex items-baseline justify-between gap-6">
-                      <span className="text-[#b4b6b8] font-medium">Wind From</span>
-                      <strong className="text-[13px] font-bold text-[#38bdf8]">
-                        {degToCardinal(seg.wind_from_deg)} {seg.wind_from_deg}° · {seg.wind_10m_ms.toFixed(1)} m/s
-                      </strong>
-                    </div>
-                  </>
+                  <div className="flex items-baseline justify-between gap-6">
+                    <span className="text-[#b4b6b8] font-medium">Wind Speed</span>
+                    <strong className="text-[15px] font-bold" style={{ color: exactSegColor }}>
+                      {seg.v_app_ms.toFixed(1)} m/s
+                    </strong>
+                  </div>
                 ) : (
                   <div className="flex items-baseline justify-between gap-6">
                     <span className="text-[#b4b6b8] font-medium">Effort</span>
@@ -4353,7 +4420,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
       <div className="flex flex-wrap justify-between items-center gap-2 sm:gap-3 border-t border-[var(--grey-dark)] px-3.5 sm:px-5 py-2 sm:py-2.5 bg-[#0a0a0a] font-mono-tech text-[10px] sm:text-[11px]">
         {colorMode === "effort" && (
-          <div className="flex items-center justify-between w-full gap-2">
+          <div className="flex items-center justify-between w-full gap-2 tabular-nums">
             <div className="flex items-center gap-1.5 sm:gap-2">
               <span className="hidden sm:inline">Effort:</span>
               <span>Easy</span>
@@ -4361,8 +4428,16 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 className="w-[110px] sm:w-[170px] h-2.5 border border-[var(--grey-mid)]"
                 style={{ background: stopsToCssGradient(EFFORT_STOPS) }}
               />
-              <span>Peak</span>
+              <span>Max</span>
             </div>
+            {mapMetrics.effortScore.length > 0 && (
+              <span className="text-[#a1a4a9]">
+                This {mode === "cycling" ? "ride" : "run"}:{" "}
+                <strong className="text-[var(--white)]">
+                  {mapMetrics.effortMinScore}–{mapMetrics.effortMaxScore}/100
+                </strong>
+              </span>
+            )}
           </div>
         )}
         {colorMode === "pace" && (
