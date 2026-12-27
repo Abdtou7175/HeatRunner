@@ -39,6 +39,7 @@ export interface RouteGeometryAnalysis {
   segments: DisplaySegment[];
   hasOverlap: boolean;
   isOutAndBack: boolean;
+  isTrack?: boolean;
   maxPassCount: number;
   isUnrolled?: boolean;
   unrollSpanRatio?: number;
@@ -177,7 +178,43 @@ export function analyzeRouteGeometry(
   const midLat = (minLat + maxLat) * 0.5;
   const cosLat = Math.max(0.2, Math.cos(midLat * DEG2RAD));
   const spanM = Math.max(800, haversineM(minLat, minLon, maxLat, maxLon));
-  const laneOffsetM = Math.min(130, Math.max(28, spanM * 0.0125));
+
+  // 1b. Detect 400m athletics track loops (compact oval repeated multiple times,
+  //     even with a short warm-up/cool-down jog or GPS drift).
+  let isTrack = false;
+  if (n >= 12 && totalDistM >= 650) {
+    const sortedLats = rawSegments.map((s) => s.lat).sort((a, b) => a - b);
+    const sortedLons = rawSegments.map((s) => s.lon).sort((a, b) => a - b);
+    const p10 = Math.floor((n - 1) * 0.08);
+    const p90 = Math.ceil((n - 1) * 0.92);
+    const coreH = Math.max(10, (sortedLats[p90] - sortedLats[p10]) * 111320);
+    const coreW = Math.max(10, (sortedLons[p90] - sortedLons[p10]) * 111320 * cosLat);
+    const coreDiagM = Math.hypot(coreW, coreH);
+    const coreMax = Math.max(coreW, coreH);
+    const coreMin = Math.max(1, Math.min(coreW, coreH));
+    const aspect = coreMax / coreMin;
+    const compactionRatio = totalDistM / Math.max(80, coreDiagM);
+
+    // Sum signed heading changes: a 400m track accumulates ~360° per lap in one direction
+    let totalTurnDeg = 0;
+    for (let i = 1; i < n; i++) {
+      const b0 = rawSegments[i - 1].bearing;
+      const b1 = rawSegments[i].bearing;
+      const dB = ((((b1 - b0) % 360) + 540) % 360) - 180;
+      totalTurnDeg += dB;
+    }
+
+    isTrack =
+      coreDiagM >= 95 &&
+      coreDiagM <= 300 &&
+      coreMax <= 265 &&
+      aspect <= 4.5 &&
+      compactionRatio >= 3.2 &&
+      Math.abs(totalTurnDeg) >= 520;
+  }
+
+  // Realistic tight lane spacing (~4.5m) on a 400m track so split lanes stay inside the oval
+  const laneOffsetM = isTrack ? 4.5 : Math.min(130, Math.max(28, spanM * 0.0125));
 
   // 2. Unit forward vectors (east, north) for each segment
   const fx = new Float64Array(n);
@@ -205,8 +242,8 @@ export function analyzeRouteGeometry(
   const opposingPartner = new Int32Array(n).fill(-1);
   let opposingCount = 0;
   let sameDirCount = 0;
-  const overlapRadiusM = Math.min(85, Math.max(55, laneOffsetM * 2.2));
-  const clusterGapM = 280;
+  const overlapRadiusM = isTrack ? 28 : Math.min(85, Math.max(55, laneOffsetM * 2.2));
+  const clusterGapM = isTrack ? 220 : 280;
 
   for (let i = 0; i < n; i++) {
     const si = rawSegments[i];
@@ -603,6 +640,7 @@ export function analyzeRouteGeometry(
     segments,
     hasOverlap,
     isOutAndBack,
+    isTrack,
     maxPassCount,
     turnaroundIdx,
     turnaroundKm,

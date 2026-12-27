@@ -738,22 +738,24 @@ function buildRouteGeoJson(
       heightM,
     };
 
-    ribbonFeatures.push({
-      type: "Feature",
-      properties: props,
-      geometry: {
-        type: "Polygon",
-        coordinates: [
-          [
-            [a.visLon - nx, a.visLat - ny],
-            [a.visLon + nx, a.visLat + ny],
-            [bLon + nx, bLat + ny],
-            [bLon - nx, bLat - ny],
-            [a.visLon - nx, a.visLat - ny],
+    if (!analysis.isTrack) {
+      ribbonFeatures.push({
+        type: "Feature",
+        properties: props,
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [a.visLon - nx, a.visLat - ny],
+              [a.visLon + nx, a.visLat + ny],
+              [bLon + nx, bLat + ny],
+              [bLon - nx, bLat - ny],
+              [a.visLon - nx, a.visLat - ny],
+            ],
           ],
-        ],
-      },
-    });
+        },
+      });
+    }
 
     lineFeatures.push({
       type: "Feature",
@@ -1265,6 +1267,7 @@ function buildReplayHighlights(
 
   highlights.sort((a, b) => a.idx - b.idx);
 
+  const isMountainFinish = Boolean(summary && summary.ele_gain_m >= 120);
   highlights.push({
     id: "finish",
     idx: n - 1,
@@ -1275,7 +1278,7 @@ function buildReplayHighlights(
     mapTitle: `FINISH · ${totalKm} km`,
     mapSub: summary && summary.ele_gain_m > 0 ? `+${Math.round(summary.ele_gain_m)} m elevation` : "Run complete",
     layer: "effort",
-    pauseMs: 1900,
+    pauseMs: isMountainFinish ? 3600 : 1900,
     accent: "#f8521e",
   });
 
@@ -2189,7 +2192,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         center: [58.472, 23.614],
         zoom: 12.6,
         pitch: 54,
-        maxPitch: 68,
+        maxPitch: 78,
         bearing: -15,
         attributionControl: false,
       });
@@ -2370,24 +2373,42 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       pushSegmentsToSources(map);
     }
 
-    // Keep twin split lanes punchy and distinct without flattening the 3D effect
+    // Keep twin split lanes punchy and distinct without flattening the 3D effect;
+    // on detected 400m track loops, render crisp flat colored lines with zero chunky boxes.
+    const isTrack = Boolean(analysis.isTrack);
     const isSplit = !unrollLanes && splitLanes && analysis.hasOverlap;
     if (map.getLayer("thermal-line-core")) {
-      map.setPaintProperty("thermal-line-core", "line-width", isSplit ? 3.8 : 5.0);
+      map.setPaintProperty(
+        "thermal-line-core",
+        "line-width",
+        isTrack ? (isSplit ? 2.8 : 4.2) : isSplit ? 3.8 : 5.0
+      );
       if (!transitionPulseRef.current) {
-        map.setPaintProperty("thermal-outline-halo", "line-width", isSplit ? 5.6 : 7.5);
-        map.setPaintProperty("thermal-outline-halo", "line-opacity", 0.45);
+        map.setPaintProperty(
+          "thermal-outline-halo",
+          "line-width",
+          isTrack ? (isSplit ? 4.4 : 6.0) : isSplit ? 5.6 : 7.5
+        );
+        map.setPaintProperty("thermal-outline-halo", "line-opacity", isTrack ? 0.35 : 0.45);
       }
-      map.setPaintProperty("thermal-ground-shadow", "line-width", isSplit ? 8 : 13);
-      map.setPaintProperty("thermal-ground-shadow", "line-opacity", isSplit ? 0.72 : 0.9);
+      map.setPaintProperty(
+        "thermal-ground-shadow",
+        "line-width",
+        isTrack ? (isSplit ? 5.5 : 7.5) : isSplit ? 8 : 13
+      );
+      map.setPaintProperty("thermal-ground-shadow", "line-opacity", isTrack ? 0.65 : isSplit ? 0.72 : 0.9);
     }
     if (map.getLayer("thermal-ribbon-3d")) {
-      map.setPaintProperty("thermal-ribbon-3d", "fill-extrusion-opacity", isSplit ? 0.9 : 0.94);
+      map.setPaintProperty(
+        "thermal-ribbon-3d",
+        "fill-extrusion-opacity",
+        isTrack ? 0 : isSplit ? 0.9 : 0.94
+      );
     }
 
     if (lastRouteKeyRef.current !== routeKey) {
       lastRouteKeyRef.current = routeKey;
-      const enableTerrain = !unrollLanes && hasSignificantElevation(segs);
+      const enableTerrain = !unrollLanes && !isTrack && hasSignificantElevation(segs);
       if (map.getSource("terrainDem")) {
         map.setTerrain(enableTerrain ? { source: "terrainDem", exaggeration: 1.0 } : null);
       }
@@ -2401,11 +2422,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           [maxLon, maxLat],
         ],
         {
-          padding: unrollLanes ? 64 : 56,
-          pitch: unrollLanes ? 58 : 54,
+          padding: unrollLanes ? 64 : isTrack ? 48 : 56,
+          pitch: isTrack ? 18 : unrollLanes ? 58 : 54,
           bearing: unrollLanes ? -6 : -15,
           duration: 550,
-          maxZoom: 15.5,
+          maxZoom: isTrack && !unrollLanes ? 18.2 : 15.5,
         }
       );
     }
@@ -2428,6 +2449,126 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const replayHighlightsRef = useRef<ReplayHighlight[]>(replayHighlights);
   replayHighlightsRef.current = replayHighlights;
 
+  const sampleTerrainOcclusion = useCallback(
+    (
+      map: MapLibreMap,
+      targetLon: number,
+      targetLat: number,
+      targetEle: number,
+      bearingDeg: number,
+      camDistM: number,
+      pitchDeg: number
+    ): number => {
+      if (typeof map.queryTerrainElevation !== "function") return -999;
+      const cosLat = Math.max(0.2, Math.cos((targetLat * Math.PI) / 180));
+      // Camera sits opposite the viewing bearing (behind the viewer looking toward target)
+      const camFromTargetRad = (((bearingDeg + 180) % 360) * Math.PI) / 180;
+      const dirX = Math.sin(camFromTargetRad);
+      const dirY = Math.cos(camFromTargetRad);
+      const elevAngleRad = Math.max(0.12, ((90 - pitchDeg) * Math.PI) / 180);
+      const slope = Math.tan(elevAngleRad);
+
+      let maxOcclusion = -Infinity;
+      const samples = [0.22, 0.4, 0.58, 0.76, 0.94, 1.08];
+      for (let s = 0; s < samples.length; s++) {
+        const dM = camDistM * samples[s];
+        const sLon = targetLon + (dirX * dM) / (111320 * cosLat);
+        const sLat = targetLat + (dirY * dM) / 111320;
+        const terrEle = map.queryTerrainElevation([sLon, sLat]);
+        if (terrEle == null || !Number.isFinite(terrEle)) continue;
+        // Require a clean comfort margin above terrain so ridges never graze the runner
+        const rayEle = targetEle + dM * slope;
+        const deficit = terrEle - (rayEle - 18);
+        if (deficit > maxOcclusion) maxOcclusion = deficit;
+      }
+      return maxOcclusion === -Infinity ? -999 : maxOcclusion;
+    },
+    []
+  );
+
+  const chooseClearMountainCamera = useCallback(
+    (
+      map: MapLibreMap,
+      runnerLon: number,
+      runnerLat: number,
+      runnerEleRaw: number,
+      preferredBearingDeg: number,
+      currentBearingDeg: number,
+      targetZoom: number,
+      basePitchDeg: number
+    ): { bearing: number; pitch: number; zoomAdjust: number } => {
+      const cosLat = Math.max(0.2, Math.cos((runnerLat * Math.PI) / 180));
+      const queriedRunner =
+        typeof map.queryTerrainElevation === "function"
+          ? map.queryTerrainElevation([runnerLon, runnerLat])
+          : null;
+      const runnerEle =
+        queriedRunner != null && Number.isFinite(queriedRunner)
+          ? Math.max(queriedRunner, runnerEleRaw)
+          : runnerEleRaw;
+
+      const mPerPx = (156543.03392 * cosLat) / Math.pow(2, targetZoom);
+      const baseCamDistM = Math.max(
+        260,
+        Math.min(2600, 420 * mPerPx * Math.sin((basePitchDeg * Math.PI) / 180))
+      );
+
+      // Evaluate 12 bearings around the runner; start with preferred side angle and opposite valley side
+      const offsets = [0, 180, 45, -45, 90, -90, 135, -135, 22, -22, 68, -68];
+      let bestBearing = preferredBearingDeg;
+      let bestScore = Infinity;
+      let bestOcc = Infinity;
+
+      for (let i = 0; i < offsets.length; i++) {
+        const cand = (((preferredBearingDeg + offsets[i]) % 360) + 360) % 360;
+        const occ = sampleTerrainOcclusion(
+          map,
+          runnerLon,
+          runnerLat,
+          runnerEle,
+          cand,
+          baseCamDistM,
+          basePitchDeg
+        );
+        const blockedPenalty = occ > 0 ? occ * 8.0 + 420 : occ * 0.25;
+        const prefDist = Math.abs(shortestAngleDiffDeg(preferredBearingDeg, cand));
+        const curDist = Math.abs(shortestAngleDiffDeg(currentBearingDeg, cand));
+        // Favor smooth camera motion and side-profile framing when multiple angles are unobstructed
+        const score = blockedPenalty + prefDist * 0.8 + curDist * 1.15;
+        if (score < bestScore) {
+          bestScore = score;
+          bestBearing = cand;
+          bestOcc = occ;
+        }
+      }
+
+      // If steep surrounding walls still encroach on the best angle, raise camera pitch higher
+      let finalPitch = basePitchDeg;
+      let zoomAdjust = 0;
+      if (bestOcc > 0) {
+        const pitchCandidates = [56, 49, 43, 38];
+        for (let p = 0; p < pitchCandidates.length; p++) {
+          const pDeg = pitchCandidates[p];
+          const pOcc = sampleTerrainOcclusion(
+            map,
+            runnerLon,
+            runnerLat,
+            runnerEle,
+            bestBearing,
+            baseCamDistM * 0.92,
+            pDeg
+          );
+          finalPitch = pDeg;
+          zoomAdjust = p >= 2 ? -0.35 : -0.15;
+          if (pOcc <= 0) break;
+        }
+      }
+
+      return { bearing: bestBearing, pitch: finalPitch, zoomAdjust };
+    },
+    [sampleTerrainOcclusion]
+  );
+
   const fitFullRoute3D = useCallback((duration = 900) => {
     const map = mapRef.current;
     const segs = analysisRef.current.segments;
@@ -2443,6 +2584,88 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       { padding: 56, pitch: 54, bearing: -15, duration, maxZoom: 15.5 }
     );
   }, []);
+
+  /**
+   * Dramatic ground-level panoramic finish shot on mountain routes: looks cleanly across
+   * the climb axis from the unobstructed valley side so the full vertical gain reads clearly.
+   */
+  const fitMountainFinishView = useCallback(
+    (duration = 1450) => {
+      const map = mapRef.current;
+      const segs = analysisRef.current.segments;
+      if (!map || segs.length < 2) return;
+      idlePanPausedUntilRef.current = performance.now() + duration + 400;
+
+      let lowIdx = 0;
+      let highIdx = 0;
+      for (let i = 1; i < segs.length; i++) {
+        if (segs[i].ele < segs[lowIdx].ele) lowIdx = i;
+        if (segs[i].ele > segs[highIdx].ele) highIdx = i;
+      }
+      const low = segs[lowIdx];
+      const high = segs[highIdx];
+      const midLon = (low.visLon + high.visLon) * 0.5;
+      const midLat = (low.visLat + high.visLat) * 0.5;
+      const midEle = (low.ele + high.ele) * 0.5;
+      const cosLat = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
+      const dx = (high.visLon - low.visLon) * 111320 * cosLat;
+      const dy = (high.visLat - low.visLat) * 111320;
+      const climbSpanM = Math.max(400, Math.hypot(dx, dy));
+      const climbBearing = ((Math.atan2(dx, dy) * 180) / Math.PI + 360) % 360;
+
+      // Test both broadside profile bearings plus diagonal low-angle alternatives
+      const sideCandidates = [
+        (climbBearing + 90) % 360,
+        (climbBearing + 270) % 360,
+        (climbBearing + 65) % 360,
+        (climbBearing + 295) % 360,
+        (climbBearing + 120) % 360,
+        (climbBearing + 240) % 360,
+      ];
+      const probeDistM = Math.max(900, Math.min(4800, climbSpanM * 1.15));
+
+      let bestBearing = sideCandidates[0];
+      let bestPitch = 74;
+      let bestOcc = Infinity;
+
+      for (const pitchTry of [74, 69, 63, 56]) {
+        for (const cand of sideCandidates) {
+          const occ = sampleTerrainOcclusion(
+            map,
+            midLon,
+            midLat,
+            midEle,
+            cand,
+            probeDistM,
+            pitchTry
+          );
+          if (occ < bestOcc) {
+            bestOcc = occ;
+            bestBearing = cand;
+            bestPitch = pitchTry;
+          }
+        }
+        if (bestOcc <= 0) break;
+      }
+
+      const lats = segs.map((s) => s.visLat);
+      const lons = segs.map((s) => s.visLon);
+      map.fitBounds(
+        [
+          [Math.min(...lons), Math.min(...lats)],
+          [Math.max(...lons), Math.max(...lats)],
+        ],
+        {
+          padding: { top: 84, bottom: 48, left: 48, right: 48 },
+          pitch: bestPitch,
+          bearing: bestBearing,
+          duration,
+          maxZoom: 15.2,
+        }
+      );
+    },
+    [sampleTerrainOcclusion]
+  );
 
   const stopReplay = useCallback(
     (restoreOverview = true) => {
@@ -2729,7 +2952,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             activeHl = null;
             hlProgress = 0;
             if (finishedId === "finish") {
-              stopReplay(true);
+              stopReplay(false);
               return;
             }
             // Return smoothly to Effort base layer after showcasing a stat highlight
@@ -2771,7 +2994,16 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             setShowWindFlow(hl.layer === "wind");
 
             if (hl.id === "finish") {
-              fitFullRoute3D(1100);
+              const curSegs = analysisRef.current.segments;
+              const isMtn =
+                !analysisRef.current.isTrack &&
+                !analysisRef.current.isUnrolled &&
+                hasSignificantElevation(curSegs);
+              if (isMtn) {
+                fitMountainFinishView(1450);
+              } else {
+                fitFullRoute3D(1100);
+              }
             }
           } else {
             r.progressIdx = nextIdx;
@@ -2848,10 +3080,36 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           : lerp(65, 60, overlapW) - turnFactor * 2.5;
 
         // Gentle parallax sweep around the side angle while paused at a key moment POI
-        const desiredBearing =
+        const rawDesiredBearing =
           activeHl && activeHl.id !== "start"
             ? r.orbitStartBearing + Math.sin(hlProgress * Math.PI) * 16
             : sideBearing;
+
+        // On mountain routes with 3D DEM terrain, raycast the terrain between the camera and
+        // runner so ridges never block visibility during playback; smoothly pick the open valley
+        // side and raise the camera pitch if steep canyon walls surround the runner.
+        const isMountainActive =
+          !curAnalysis.isTrack &&
+          !curAnalysis.isUnrolled &&
+          hasSignificantElevation(segs);
+        let desiredBearing = rawDesiredBearing;
+        let finalTargetPitch = targetPitch;
+        let finalTargetZoom = targetZoom;
+        if (isMountainActive) {
+          const solved = chooseClearMountainCamera(
+            map,
+            runnerLon,
+            runnerLat,
+            lerp(segs[i0].ele, segs[i1].ele, frac),
+            rawDesiredBearing,
+            r.camInitialized ? r.camBearing : rawDesiredBearing,
+            targetZoom,
+            targetPitch
+          );
+          desiredBearing = solved.bearing;
+          finalTargetPitch = solved.pitch;
+          finalTargetZoom = Math.max(11.2, Math.min(17.5, targetZoom + solved.zoomAdjust));
+        }
 
         if (!r.camInitialized) {
           r.camLon = targetLon;
@@ -2862,8 +3120,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           try {
             map.easeTo({
               center: [targetLon, targetLat],
-              zoom: targetZoom,
-              pitch: targetPitch,
+              zoom: finalTargetZoom,
+              pitch: finalTargetPitch,
               bearing: desiredBearing,
               duration: 680,
             });
@@ -2885,8 +3143,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               center: [r.camLon, r.camLat],
               zoom: preserveActiveZoom
                 ? map.getZoom()
-                : lerp(map.getZoom(), targetZoom, 1 - Math.exp(-dt * 2.1)),
-              pitch: lerp(map.getPitch(), targetPitch, 1 - Math.exp(-dt * 2.1)),
+                : lerp(map.getZoom(), finalTargetZoom, 1 - Math.exp(-dt * 2.1)),
+              pitch: lerp(map.getPitch(), finalTargetPitch, 1 - Math.exp(-dt * 2.1)),
               bearing: r.camBearing,
             });
           } finally {
@@ -2914,7 +3172,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [replayState.active, basemap, fitFullRoute3D, stopReplay]);
+  }, [replayState.active, basemap, fitFullRoute3D, fitMountainFinishView, chooseClearMountainCamera, stopReplay]);
 
   const handleRecenterReplay = () => {
     const r = replayRef.current;
@@ -3579,6 +3837,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 </>
               );
             })()}
+            {analysis.isTrack && (
+              <>
+                {" · "}
+                <strong className="text-[var(--cream-tab)]">Track · Flat</strong>
+              </>
+            )}
           </div>
         </div>
 
