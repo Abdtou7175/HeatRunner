@@ -204,8 +204,11 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
 // Distinct color ramps per map layer so Effort, Pace, HR, and Wind never look alike
 const EFFORT_STOPS: Array<[number, string]> = [
   [0.0, "#2563eb"],
-  [0.5, "#a855f7"],
-  [1.0, "#ef4444"],
+  [0.22, "#22c55e"],
+  [0.45, "#facc15"],
+  [0.66, "#f97316"],
+  [0.85, "#ef4444"],
+  [1.0, "#991b1b"],
 ];
 
 const PACE_STOPS: Array<[number, string]> = [
@@ -1828,6 +1831,33 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   } | null>(null);
   const prevColorModeForMorphRef = useRef<MapColorMode>("effort");
 
+  // Smooth animated unroll morph state (bends route coordinates between rolled & unrolled wave)
+  const unrollMorphRef = useRef<{
+    fromSegs: DisplaySegment[];
+    toSegs: DisplaySegment[];
+    fromSpanRatio: number;
+    toSpanRatio: number;
+    unrolling: boolean;
+    startTs: number;
+    durationMs: number;
+    rafId: number;
+  } | null>(null);
+  const prevUnrollSnapshotRef = useRef<{
+    routeId: string;
+    unroll: boolean;
+    analysis: RouteGeometryAnalysis;
+  } | null>(null);
+
+  // Automatic post-run unroll finale: unrolls route, displays well-spaced POI markers for ~4s, then rolls back up
+  const showcaseRef = useRef<{
+    startTs: number;
+    holdMs: number;
+    totalMs: number;
+    pois: ReplayHighlight[];
+    rafId: number;
+    timeoutId: number;
+  } | null>(null);
+
   const applyMapHaloPulse = (map: MapLibreMap | null, pulse: RoutePulseState | null) => {
     if (!map || !map.getLayer("thermal-outline-halo")) return;
     const isSplit = splitLanesRef.current && analysisRef.current.hasOverlap;
@@ -2017,6 +2047,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       baseRouteIdentity &&
       prevBaseRouteIdentityRef.current !== baseRouteIdentity
     ) {
+      if (showcaseRef.current) {
+        cancelAnimationFrame(showcaseRef.current.rafId);
+        window.clearTimeout(showcaseRef.current.timeoutId);
+        showcaseRef.current = null;
+      }
       setUnrollLanes(false);
       setHoveredSeg(null);
     }
@@ -2033,7 +2068,9 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   }, [colorMode, mapMetrics.hasHr]);
 
   const analysisRef = useRef<RouteGeometryAnalysis>(analysis);
-  analysisRef.current = analysis;
+  if (!unrollMorphRef.current) {
+    analysisRef.current = analysis;
+  }
   const mapMetricsRef = useRef<MapSegmentMetrics>(mapMetrics);
   mapMetricsRef.current = mapMetrics;
   const colorModeRef = useRef<MapColorMode>(colorMode);
@@ -2224,10 +2261,120 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       rect.height,
       (lon, lat) => map.project([lon, lat]),
       curAnalysis,
-      replayRef.current.active ? null : hoveredSegRef.current,
+      replayRef.current.active || showcaseRef.current ? null : hoveredSegRef.current,
       !hasNativeArrows && !replayRef.current.active,
       replayRef.current.active
     );
+
+    const activeShowcase = showcaseRef.current;
+    if (activeShowcase && activeShowcase.pois.length > 0 && !replayRef.current.active) {
+      const elapsed = nowMs - activeShowcase.startTs;
+      const fadeIn = Math.min(1, Math.max(0, (elapsed - 720) / 380));
+      const fadeOut = Math.min(1, Math.max(0, (activeShowcase.totalMs - elapsed) / 420));
+      const rawAlpha = Math.min(fadeIn, fadeOut);
+      if (rawAlpha > 0.01) {
+        const alpha = rawAlpha * rawAlpha * (3 - 2 * rawAlpha);
+        const risePx = (1 - fadeIn) * 8;
+        const placedRects: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+        const pad = 10;
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textBaseline = "top";
+
+        for (let k = 0; k < activeShowcase.pois.length; k++) {
+          const hl = activeShowcase.pois[k];
+          const seg = curAnalysis.segments[hl.idx];
+          if (!seg) continue;
+          const pt = map.project([seg.visLon, seg.visLat]);
+          if (pt.x < -30 || pt.x > rect.width + 30 || pt.y < -30 || pt.y > rect.height + 30) {
+            continue;
+          }
+
+          ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const titleW = ctx.measureText(hl.mapTitle).width;
+          ctx.font = "500 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+          const subW = hl.mapSub ? ctx.measureText(hl.mapSub).width : 0;
+          const cardW = Math.max(titleW, subW) + 20;
+          const cardH = hl.mapSub ? 34 : 22;
+
+          const preferAbove = k % 2 === 0;
+          const sides = preferAbove ? [-1, 1] : [1, -1];
+          const stemLen = 34;
+
+          let chosenRect: { x1: number; y1: number; x2: number; y2: number; dir: number } | null = null;
+          for (const dir of sides) {
+            const rawCx = pt.x;
+            const cx = Math.max(pad + cardW * 0.5, Math.min(rect.width - pad - cardW * 0.5, rawCx));
+            const y1 =
+              dir < 0
+                ? pt.y - stemLen - cardH + risePx
+                : pt.y + stemLen - risePx;
+            const y2 = y1 + cardH;
+            if (y1 < 50 || y2 > rect.height - 44) continue;
+            const rectCand = { x1: cx - cardW * 0.5, y1, x2: cx + cardW * 0.5, y2 };
+            const collides = placedRects.some(
+              (r) =>
+                !(
+                  rectCand.x2 + 12 < r.x1 ||
+                  rectCand.x1 - 12 > r.x2 ||
+                  rectCand.y2 + 8 < r.y1 ||
+                  rectCand.y1 - 8 > r.y2
+                )
+            );
+            if (!collides) {
+              chosenRect = { ...rectCand, dir };
+              break;
+            }
+          }
+          if (!chosenRect) continue;
+          placedRects.push(chosenRect);
+
+          const cardX = chosenRect.x1;
+          const cardY = chosenRect.y1;
+          const stemAnchorY = chosenRect.dir < 0 ? cardY + cardH : cardY;
+
+          // Stem line
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.lineWidth = 1.25;
+          ctx.beginPath();
+          ctx.moveTo(pt.x, pt.y);
+          ctx.lineTo(pt.x, stemAnchorY);
+          ctx.stroke();
+
+          // Glowing pin dot on the ribbon
+          ctx.fillStyle = hl.accent;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, 4.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = "#0a0a0c";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+
+          // Crisp obsidian telemetry card
+          ctx.fillStyle = "rgba(10, 10, 12, 0.92)";
+          ctx.fillRect(cardX, cardY, cardW, cardH);
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(cardX, cardY, cardW, cardH);
+
+          // Left accent bar
+          ctx.fillStyle = hl.accent;
+          ctx.fillRect(cardX, cardY, 2.5, cardH);
+
+          // Title & subtitle
+          ctx.fillStyle = "#f5f5f5";
+          ctx.font = "700 10px ui-monospace, SFMono-Regular, Menlo, monospace";
+          ctx.fillText(hl.mapTitle, cardX + 9, cardY + 6);
+          if (hl.mapSub) {
+            ctx.fillStyle = "#b0b4ba";
+            ctx.font = "500 9px ui-monospace, SFMono-Regular, Menlo, monospace";
+            ctx.fillText(hl.mapSub, cardX + 9, cardY + 20);
+          }
+        }
+        ctx.restore();
+      }
+    }
   };
 
   // Initialize MapLibre or switch inline styles
@@ -2425,6 +2572,115 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     []
   );
 
+  // Smooth staggered bending animation when toggling Unroll (peels Start→Finish or rolls back Finish→Start)
+  const triggerUnrollMorph = useCallback(
+    (fromAnalysis: RouteGeometryAnalysis, toAnalysis: RouteGeometryAnalysis, unrolling: boolean) => {
+      const startAnalysis = unrollMorphRef.current ? analysisRef.current : fromAnalysis;
+      if (unrollMorphRef.current) {
+        cancelAnimationFrame(unrollMorphRef.current.rafId);
+        unrollMorphRef.current = null;
+      }
+
+      const reducedMotion =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const map = mapRef.current;
+      const fromSegs = startAnalysis.segments;
+      const toSegs = toAnalysis.segments;
+      if (
+        reducedMotion ||
+        basemapRef.current === "schematic" ||
+        !map ||
+        fromSegs.length < 2 ||
+        fromSegs.length !== toSegs.length
+      ) {
+        analysisRef.current = toAnalysis;
+        if (map) {
+          pushSegmentsToSources(map);
+          drawProjectedOverlay(map);
+        }
+        return;
+      }
+
+      const fromSpanRatio = startAnalysis.unrollSpanRatio ?? 1;
+      const toSpanRatio = toAnalysis.unrollSpanRatio ?? 1;
+      const startTs = performance.now();
+      const durationMs = 1100;
+      const stagger = 0.24;
+      const windowFrac = 1 - stagger;
+      const n = toSegs.length;
+      const denom = Math.max(1, n - 1);
+      let lastPush = 0;
+
+      // Immediately hold the starting shape so there is zero 1-frame snap before frame 1
+      analysisRef.current = startAnalysis;
+      pushSegmentsToSources(map);
+      drawProjectedOverlay(map);
+
+      // Quartic ease-in-out gives a silkier launch & soft cushioned settle than cubic
+      const smoothEase = (x: number): number =>
+        x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2;
+
+      const step = (now: number) => {
+        const curMap = mapRef.current;
+        const raw = Math.min(1, Math.max(0, (now - startTs) / durationMs));
+        if (raw >= 1 || !curMap) {
+          unrollMorphRef.current = null;
+          analysisRef.current = toAnalysis;
+          if (curMap) {
+            pushSegmentsToSources(curMap);
+            drawProjectedOverlay(curMap);
+          }
+          return;
+        }
+
+        const globalT = smoothEase(raw);
+        const morphedSegs: DisplaySegment[] = toSegs.map((target, i) => {
+          const from = fromSegs[i];
+          const order = unrolling ? i / denom : 1 - i / denom;
+          const localRaw = Math.min(1, Math.max(0, (raw - order * stagger) / windowFrac));
+          const t = smoothEase(localRaw);
+          return {
+            ...target,
+            visLon: lerp(from.visLon, target.visLon, t),
+            visLat: lerp(from.visLat, target.visLat, t),
+          };
+        });
+
+        analysisRef.current = {
+          ...toAnalysis,
+          segments: morphedSegs,
+          isUnrolled: unrolling ? globalT > 0.02 : globalT < 0.98,
+          unrollSpanRatio: lerp(fromSpanRatio, toSpanRatio, globalT),
+        };
+
+        // Keep WebGL GeoJSON worker silky at ~30fps while 2D overlay glides at full 60fps
+        if (now - lastPush >= 32) {
+          lastPush = now;
+          pushSegmentsToSources(curMap);
+        }
+        drawProjectedOverlay(curMap);
+
+        const nextRaf = requestAnimationFrame(step);
+        if (unrollMorphRef.current) {
+          unrollMorphRef.current.rafId = nextRaf;
+        }
+      };
+
+      unrollMorphRef.current = {
+        fromSegs,
+        toSegs,
+        fromSpanRatio,
+        toSpanRatio,
+        unrolling,
+        startTs,
+        durationMs,
+        rafId: requestAnimationFrame(step),
+      };
+    },
+    []
+  );
+
   // Re-push MapLibre GeoJSON geometry/colors when segments, colorMode, or splitLanes change
   const lastRouteKeyRef = useRef<string>("");
   useEffect(() => {
@@ -2441,13 +2697,37 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     const map = mapRef.current;
 
+    const prevSnap = prevUnrollSnapshotRef.current;
+    const isUnrollToggle =
+      !pendingReplayStartRef.current &&
+      prevSnap != null &&
+      prevSnap.routeId === baseRouteIdentity &&
+      prevSnap.unroll !== unrollLanes &&
+      prevSnap.analysis.segments.length === segs.length;
+    prevUnrollSnapshotRef.current = {
+      routeId: baseRouteIdentity,
+      unroll: unrollLanes,
+      analysis,
+    };
+
     // Animate color + 3D height transition when switching layers
     const prevMode = prevColorModeForMorphRef.current;
     prevColorModeForMorphRef.current = colorMode;
-    if (prevMode !== colorMode) {
-      triggerLayerMorph(prevMode, colorMode);
+
+    if (isUnrollToggle && prevSnap) {
+      setHoveredSeg(null);
+      triggerUnrollMorph(prevSnap.analysis, analysis, unrollLanes);
     } else {
-      pushSegmentsToSources(map);
+      if (unrollMorphRef.current) {
+        cancelAnimationFrame(unrollMorphRef.current.rafId);
+        unrollMorphRef.current = null;
+      }
+      analysisRef.current = analysis;
+      if (prevMode !== colorMode) {
+        triggerLayerMorph(prevMode, colorMode);
+      } else {
+        pushSegmentsToSources(map);
+      }
     }
 
     // Keep twin split lanes punchy and distinct without flattening the 3D effect;
@@ -2492,7 +2772,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       if (map.getLayer("terrain-hillshade")) {
         map.setLayoutProperty("terrain-hillshade", "visibility", enableTerrain ? "visible" : "none");
       }
-      idlePanPausedUntilRef.current = performance.now() + 900;
+      idlePanPausedUntilRef.current = performance.now() + (isUnrollToggle ? 1250 : 900);
       map.fitBounds(
         [
           [minLon, minLat],
@@ -2502,19 +2782,36 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           padding: unrollLanes ? 64 : isTrack ? 48 : 56,
           pitch: isTrack ? 18 : unrollLanes ? 58 : 54,
           bearing: unrollLanes ? -6 : -15,
-          duration: 550,
+          duration: isUnrollToggle ? 1100 : 550,
+          ...(isUnrollToggle
+            ? {
+                easing: (x: number) =>
+                  x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2,
+              }
+            : {}),
           maxZoom: isTrack && !unrollLanes ? 18.2 : 15.5,
         }
       );
     }
-    drawProjectedOverlay(map);
-  }, [analysis, basemap, colorMode, splitLanes, unrollLanes, triggerLayerMorph]);
+    if (!isUnrollToggle) {
+      drawProjectedOverlay(map);
+    }
+  }, [analysis, basemap, baseRouteIdentity, colorMode, splitLanes, unrollLanes, triggerLayerMorph, triggerUnrollMorph]);
 
   useEffect(() => {
     return () => {
       if (layerMorphRef.current) {
         cancelAnimationFrame(layerMorphRef.current.rafId);
         layerMorphRef.current = null;
+      }
+      if (unrollMorphRef.current) {
+        cancelAnimationFrame(unrollMorphRef.current.rafId);
+        unrollMorphRef.current = null;
+      }
+      if (showcaseRef.current) {
+        cancelAnimationFrame(showcaseRef.current.rafId);
+        window.clearTimeout(showcaseRef.current.timeoutId);
+        showcaseRef.current = null;
       }
     };
   }, []);
@@ -2816,6 +3113,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       cancelAnimationFrame(layerMorphRef.current.rafId);
       layerMorphRef.current = null;
     }
+    if (unrollMorphRef.current) {
+      cancelAnimationFrame(unrollMorphRef.current.rafId);
+      unrollMorphRef.current = null;
+    }
+    if (showcaseRef.current) {
+      cancelAnimationFrame(showcaseRef.current.rafId);
+      window.clearTimeout(showcaseRef.current.timeoutId);
+      showcaseRef.current = null;
+    }
     prevColorModeForMorphRef.current = "effort";
     colorModeRef.current = "effort";
     setColorMode("effort");
@@ -3035,6 +3341,68 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             hlProgress = 0;
             if (finishedId === "finish") {
               stopReplay(false);
+              // Automatically unroll into a 1:1 ribbon with spaced POI markers for ~4s, then roll back up
+              if (basemapRef.current !== "schematic" && mapRef.current) {
+                const segCount = analysisRef.current.segments.length;
+                const priority = ["peak-effort", "fastest", "peak-hr", "highest-elevation", "turnaround"];
+                const candidates = replayHighlightsRef.current
+                  .filter((h) => h.id !== "start" && h.id !== "finish")
+                  .sort((a, b) => {
+                    const pa = priority.indexOf(a.id);
+                    const pb = priority.indexOf(b.id);
+                    return (pa === -1 ? 99 : pa) - (pb === -1 ? 99 : pb);
+                  });
+                const minEdgeGap = Math.max(3, Math.floor(segCount * 0.08));
+                const minPoiGap = Math.max(4, Math.floor(segCount * 0.16));
+                const selected: ReplayHighlight[] = [];
+                for (const h of candidates) {
+                  if (selected.length >= 4) break;
+                  if (h.idx < minEdgeGap || h.idx > segCount - 1 - minEdgeGap) continue;
+                  if (selected.some((s) => Math.abs(s.idx - h.idx) < minPoiGap)) continue;
+                  selected.push(h);
+                }
+                selected.sort((a, b) => a.idx - b.idx);
+
+                if (showcaseRef.current) {
+                  cancelAnimationFrame(showcaseRef.current.rafId);
+                  window.clearTimeout(showcaseRef.current.timeoutId);
+                  showcaseRef.current = null;
+                }
+
+                const startTs = performance.now();
+                const holdMs = 4000;
+                const totalMs = 1100 + holdMs;
+
+                const tickShowcase = () => {
+                  const sc = showcaseRef.current;
+                  if (!sc || !mapRef.current) return;
+                  drawProjectedOverlay(mapRef.current);
+                  if (performance.now() - sc.startTs < sc.totalMs + 250) {
+                    sc.rafId = requestAnimationFrame(tickShowcase);
+                  }
+                };
+
+                const timeoutId = window.setTimeout(() => {
+                  if (showcaseRef.current) {
+                    cancelAnimationFrame(showcaseRef.current.rafId);
+                    showcaseRef.current = null;
+                  }
+                  setUnrollLanes(false);
+                }, totalMs);
+
+                showcaseRef.current = {
+                  startTs,
+                  holdMs,
+                  totalMs,
+                  pois: selected,
+                  rafId: requestAnimationFrame(tickShowcase),
+                  timeoutId,
+                };
+
+                setColorMode("effort");
+                setShowWindFlow(false);
+                setUnrollLanes(true);
+              }
               return;
             }
             // Return smoothly to Effort base layer after showcasing a stat highlight
@@ -3850,6 +4218,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             type="button"
             aria-pressed={!unrollLanes && splitLanes}
             onClick={() => {
+              if (showcaseRef.current) {
+                cancelAnimationFrame(showcaseRef.current.rafId);
+                window.clearTimeout(showcaseRef.current.timeoutId);
+                showcaseRef.current = null;
+              }
               setUnrollLanes(false);
               setSplitLanes((v) => !v);
             }}
@@ -3873,6 +4246,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             type="button"
             aria-pressed={unrollLanes}
             onClick={() => {
+              if (showcaseRef.current) {
+                cancelAnimationFrame(showcaseRef.current.rafId);
+                window.clearTimeout(showcaseRef.current.timeoutId);
+                showcaseRef.current = null;
+              }
               setHoveredSeg(null);
               setUnrollLanes((v) => !v);
             }}

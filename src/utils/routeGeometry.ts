@@ -670,11 +670,11 @@ export function analyzeRouteGeometry(
 }
 
 /**
- * Unroll any route strictly to the side (left-to-right / eastward) into a wide sweeping wave
- * connected by tiny crisp prolate-trochoid eyelet loops:
- *   pos'(i) = (x(i) + cumDist(i) * d*, y(i))
- * Solves for the horizontal drift d* where each backward loop width is only ~8% of the route span
- * (preserving exact 1:1 vertical height and smooth sweeping arches with minimal loop overlap).
+ * Unroll any route strictly to the side (left-to-right) into a sleek, graceful 1:1 ribbon wave:
+ *   t'(i) = normalize(smoothTx(i) + p, smoothTy(i))
+ *   P'(i) = P'(i - 1) + ds(i) * t'(i)
+ * Every single segment keeps its EXACT 1:1 real-world length (hypot(dx', dy') === ds)
+ * while softening tight loops and sharp corners into a clean, sweeping, overlap-free skyline curve.
  */
 export function applyUnrollGeometry(
   analysis: RouteGeometryAnalysis,
@@ -704,12 +704,25 @@ export function applyUnrollGeometry(
 
   const mx = new Float64Array(n);
   const my = new Float64Array(n);
-  const cumDist = new Float64Array(n);
+  const ds = new Float64Array(n);
+  const tx = new Float64Array(n);
+  const ty = new Float64Array(n);
+
   for (let i = 0; i < n; i++) {
     mx[i] = (segs[i].lon - midLon) * mPerDegLon;
     my[i] = (segs[i].lat - midLat) * mPerDegLat;
     if (i > 0) {
-      cumDist[i] = cumDist[i - 1] + Math.hypot(mx[i] - mx[i - 1], my[i] - my[i - 1]);
+      const dx = mx[i] - mx[i - 1];
+      const dy = my[i] - my[i - 1];
+      const len = Math.hypot(dx, dy);
+      ds[i] = len;
+      if (len > 1e-6) {
+        tx[i] = dx / len;
+        ty[i] = dy / len;
+      } else {
+        tx[i] = 1;
+        ty[i] = 0;
+      }
     }
   }
 
@@ -720,87 +733,96 @@ export function applyUnrollGeometry(
   const origSpanY = Math.max(spanFloorM, rawSpanY);
   const origMaxSpan = Math.max(origSpanX, origSpanY);
 
+  // Lightly smooth the unit tangents across neighboring segments so sharp 180° turns
+  // and GPS corners unfold into sleek architectural curves rather than jagged kinks.
+  const smoothRadius = Math.min(4, Math.max(2, Math.floor(n / 60)));
+  let sTx = new Float64Array(tx);
+  let sTy = new Float64Array(ty);
+  for (let pass = 0; pass < 2; pass++) {
+    const nextTx = new Float64Array(n);
+    const nextTy = new Float64Array(n);
+    for (let i = 1; i < n; i++) {
+      let sumX = 0;
+      let sumY = 0;
+      let cnt = 0;
+      const a = Math.max(1, i - smoothRadius);
+      const b = Math.min(n - 1, i + smoothRadius);
+      for (let j = a; j <= b; j++) {
+        sumX += sTx[j];
+        sumY += sTy[j];
+        cnt++;
+      }
+      nextTx[i] = sumX / cnt;
+      nextTy[i] = sumY / cnt;
+    }
+    sTx = nextTx;
+    sTy = nextTy;
+  }
+
+  // Strong rightward spring tension (p = 2.2) keeps every heading sweeping cleanly left-to-right
+  // (at most ~±24° bend), eliminating messy knots/overlaps while keeping exact 1:1 segment lengths.
+  const tension = analysis.isTrack ? 1.9 : 2.2;
   const unrollX = new Float64Array(n);
   const unrollY = new Float64Array(n);
+  unrollX[0] = mx[0];
+  unrollY[0] = my[0];
 
-  // Measure the largest contiguous backward horizontal excursion for any drift d.
-  // As d rises toward 1.0, overlapping loops tighten down into tiny crisp eyelet knots.
-  const maxBackwardExcursion = (d: number): number => {
-    let runMax = mx[0] + cumDist[0] * d;
-    let maxBack = 0;
-    for (let i = 1; i < n; i++) {
-      const ux = mx[i] + cumDist[i] * d;
-      if (ux > runMax) runMax = ux;
-      const back = runMax - ux;
-      if (back > maxBack) maxBack = back;
+  for (let i = 1; i < n; i++) {
+    const len = ds[i];
+    if (len <= 1e-6) {
+      unrollX[i] = unrollX[i - 1];
+      unrollY[i] = unrollY[i - 1];
+      continue;
     }
-    return maxBack;
-  };
+    const bx = sTx[i] + tension;
+    const by = sTy[i];
+    const bLen = Math.hypot(bx, by);
+    const ux = bLen > 1e-6 ? bx / bLen : 1;
+    const uy = bLen > 1e-6 ? by / bLen : 0;
+    unrollX[i] = unrollX[i - 1] + len * ux;
+    unrollY[i] = unrollY[i - 1] + len * uy;
+  }
 
-  const initialBack = maxBackwardExcursion(0);
-  // Pure flat E-W out-and-back unfolds cleanly side-by-side so outbound & return stay distinct
-  const isFlatEwOutAndBack =
-    analysis.isOutAndBack && !analysis.isTrack && rawSpanX > Math.max(1, rawSpanY) * 3.5;
-
-  if (isFlatEwOutAndBack) {
-    const minFloorM = 2.0;
-    for (let i = 1; i < n; i++) {
-      const dx = mx[i] - mx[i - 1];
-      const dy = my[i] - my[i - 1];
-      const ds = Math.hypot(dx, dy);
-      const minStepX = Math.max(ds * 0.32, minFloorM);
-      const stepX = Math.max(minStepX, Math.sqrt(Math.max(0, ds * ds - dy * dy)));
-      unrollX[i] = unrollX[i - 1] + stepX;
-      unrollY[i] = my[i];
-    }
-  } else {
-    // Target a crisp tiny eyelet loop (~8% of the route's main span) — identical to a tight
-    // prolate-trochoid wave where sweeping arcs travel right and overlap shrinks to a small knot.
-    const targetBack = origMaxSpan * 0.08;
-    let optimalD = 0;
-
-    if (initialBack > targetBack) {
-      let lo = 0.25;
-      let hi = 0.96;
-      if (maxBackwardExcursion(hi) > targetBack) {
-        optimalD = hi;
-      } else {
-        if (maxBackwardExcursion(lo) <= targetBack) {
-          lo = 0.05;
-        }
-      for (let it = 0; it < 16; it++) {
-          const mid = (lo + hi) * 0.5;
-          if (maxBackwardExcursion(mid) > targetBack) lo = mid;
-          else hi = mid;
-        }
-        optimalD = hi;
+  // rigidly level the ribbon horizontally so Start and Finish share a clean baseline
+  // (pure Euclidean rotation preserves every segment's exact 1:1 length identically!).
+  const dxNew = unrollX[n - 1] - unrollX[0];
+  const dyNew = unrollY[n - 1] - unrollY[0];
+  if (Math.hypot(dxNew, dyNew) > 1e-3) {
+    const rot = -Math.atan2(dyNew, dxNew);
+    if (Math.abs(rot) > 0.001 && Math.abs(rot) < Math.PI * 0.45) {
+      const cr = Math.cos(rot);
+      const sr = Math.sin(rot);
+      const ox = unrollX[0];
+      const oy = unrollY[0];
+      for (let i = 0; i < n; i++) {
+        const rx = unrollX[i] - ox;
+        const ry = unrollY[i] - oy;
+        unrollX[i] = ox + rx * cr - ry * sr;
+        unrollY[i] = oy + rx * sr + ry * cr;
       }
-    } else if (analysis.isOutAndBack) {
-      // Pure N-S out-and-back has zero initial backward X motion; open it into a clean arch
-      optimalD = 0.22;
-    }
-
-    for (let i = 0; i < n; i++) {
-      unrollX[i] = mx[i] + cumDist[i] * optimalD;
-      unrollY[i] = my[i];
     }
   }
 
   let uMinX = Infinity;
   let uMaxX = -Infinity;
+  let uMinY = Infinity;
+  let uMaxY = -Infinity;
   for (let i = 0; i < n; i++) {
     if (unrollX[i] < uMinX) uMinX = unrollX[i];
     if (unrollX[i] > uMaxX) uMaxX = unrollX[i];
+    if (unrollY[i] < uMinY) uMinY = unrollY[i];
+    if (unrollY[i] > uMaxY) uMaxY = unrollY[i];
   }
 
-  // Re-center the unrolled wave over the original run's geographic midpoint
+  // Re-center the sleek 1:1 ribbon over the original run's geographic midpoint
   const centerShiftX = -(uMinX + uMaxX) * 0.5;
+  const centerShiftY = -(uMinY + uMaxY) * 0.5;
   const totalUnrollW = Math.max(spanFloorM, uMaxX - uMinX);
   const spanRatio = Math.max(1.0, totalUnrollW / origMaxSpan);
 
   const unrolledSegments: DisplaySegment[] = segs.map((s, i) => {
     const visLon = Math.max(-179, Math.min(179, midLon + (unrollX[i] + centerShiftX) / mPerDegLon));
-    const visLat = Math.max(-82, Math.min(82, midLat + unrollY[i] / mPerDegLat));
+    const visLat = Math.max(-82, Math.min(82, midLat + (unrollY[i] + centerShiftY) / mPerDegLat));
     return {
       ...s,
       visLon,
