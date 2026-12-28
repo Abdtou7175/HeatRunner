@@ -670,11 +670,11 @@ export function analyzeRouteGeometry(
 }
 
 /**
- * Unroll any route strictly to the side (left-to-right / eastward) like a tightened horizontal coil:
+ * Unroll any route strictly to the side (left-to-right / eastward) into a wide sweeping wave
+ * connected by tiny crisp prolate-trochoid eyelet loops:
  *   pos'(i) = (x(i) + cumDist(i) * d*, y(i))
- * Sweeps candidate drifts and picks the Pareto-minimal knee d* where distant passes just clear
- * each other (stopping the moment extra stretch stops meaningfully reducing overlap). This avoids
- * over-stretching the second/later loops and keeps exact 1:1 vertical proportions and real shapes.
+ * Solves for the horizontal drift d* where each backward loop width is only ~8% of the route span
+ * (preserving exact 1:1 vertical height and smooth sweeping arches with minimal loop overlap).
  */
 export function applyUnrollGeometry(
   analysis: RouteGeometryAnalysis,
@@ -723,8 +723,22 @@ export function applyUnrollGeometry(
   const unrollX = new Float64Array(n);
   const unrollY = new Float64Array(n);
 
-  // Special case: a flat E-W out-and-back collapses onto the same latitude under pure horizontal shift,
-  // so unfold outbound and return cleanly side-by-side eastward at true arc-length scale.
+  // Measure the largest contiguous backward horizontal excursion for any drift d.
+  // As d rises toward 1.0, overlapping loops tighten down into tiny crisp eyelet knots.
+  const maxBackwardExcursion = (d: number): number => {
+    let runMax = mx[0] + cumDist[0] * d;
+    let maxBack = 0;
+    for (let i = 1; i < n; i++) {
+      const ux = mx[i] + cumDist[i] * d;
+      if (ux > runMax) runMax = ux;
+      const back = runMax - ux;
+      if (back > maxBack) maxBack = back;
+    }
+    return maxBack;
+  };
+
+  const initialBack = maxBackwardExcursion(0);
+  // Pure flat E-W out-and-back unfolds cleanly side-by-side so outbound & return stay distinct
   const isFlatEwOutAndBack =
     analysis.isOutAndBack && !analysis.isTrack && rawSpanX > Math.max(1, rawSpanY) * 3.5;
 
@@ -740,91 +754,30 @@ export function applyUnrollGeometry(
       unrollY[i] = my[i];
     }
   } else {
-    // Subsample evenly up to ~170 points for fast continuous overlap evaluation
-    const maxSamplePts = 170;
-    const sampleIdx: number[] = [];
-    if (n <= maxSamplePts) {
-      for (let i = 0; i < n; i++) sampleIdx.push(i);
-    } else {
-      const step = (n - 1) / (maxSamplePts - 1);
-      for (let k = 0; k < maxSamplePts; k++) {
-        sampleIdx.push(Math.min(n - 1, Math.round(k * step)));
-      }
-    }
-    const m = sampleIdx.length;
-    const sx = new Float64Array(m);
-    const sy = new Float64Array(m);
-    const sd = new Float64Array(m);
-    for (let k = 0; k < m; k++) {
-      const idx = sampleIdx[k];
-      sx[k] = mx[idx];
-      sy[k] = my[idx];
-      sd[k] = cumDist[idx];
-    }
-
-    // Ignore local consecutive segments/hairpins; measure true pass-to-pass ribbon overlap
-    const minGapDist = Math.max(analysis.isTrack ? 70 : 220, origMaxSpan * 0.25);
-    const clearRadius = Math.max(analysis.isTrack ? 6 : 25, origMaxSpan * 0.045);
-    const clearRadiusSq = clearRadius * clearRadius;
-
-    // Precompute which point pairs are far enough apart along the route and share similar Y
-    // (Y never changes under pure horizontal drift, so Y-pruning makes each candidate near-instant).
-    const computeOverlapFrac = (d: number): number => {
-      const ux = new Float64Array(m);
-      for (let k = 0; k < m; k++) {
-        ux[k] = sx[k] + sd[k] * d;
-      }
-      let closeCount = 0;
-      for (let a = 0; a < m; a++) {
-        const ax = ux[a];
-        const ay = sy[a];
-        const ad = sd[a];
-        let hit = false;
-        for (let b = 0; b < m; b++) {
-          const dy = ay - sy[b];
-          if (Math.abs(dy) >= clearRadius) continue;
-          if (Math.abs(ad - sd[b]) < minGapDist) continue;
-          const dx = ax - ux[b];
-          if (Math.abs(dx) >= clearRadius) continue;
-          if (dx * dx + dy * dy < clearRadiusSq) {
-            hit = true;
-            break;
-          }
-        }
-        if (hit) closeCount++;
-      }
-      return closeCount / m;
-    };
-
-    // Pure point-to-point route with virtually zero overlap stays at its real shape
-    const overlapAtZero = computeOverlapFrac(0);
+    // Target a crisp tiny eyelet loop (~8% of the route's main span) — identical to a tight
+    // prolate-trochoid wave where sweeping arcs travel right and overlap shrinks to a small knot.
+    const targetBack = origMaxSpan * 0.08;
     let optimalD = 0;
 
-    if (overlapAtZero > 0.015) {
-      const dMin = 0.08;
-      const dMax = 0.56;
-      const steps = 24;
-      const candidates: Array<{ d: number; frac: number }> = [];
-      let minFrac = Infinity;
-
-      for (let s = 0; s <= steps; s++) {
-        const d = dMin + ((dMax - dMin) * s) / steps;
-        const frac = computeOverlapFrac(d);
-        candidates.push({ d, frac });
-        if (frac < minFrac) minFrac = frac;
-      }
-
-      // Pareto knee selection: pick the TIGHTEST (smallest) d that gets within 2% of the best
-      // achievable overlap. Extra horizontal pull beyond the knee only stretches loops needlessly
-      // without removing the unavoidable single trochoid crossing on closed loops.
-      const kneeThreshold = minFrac + 0.02;
-      optimalD = candidates[candidates.length - 1].d;
-      for (const c of candidates) {
-        if (c.frac <= kneeThreshold) {
-          optimalD = c.d;
-          break;
+    if (initialBack > targetBack) {
+      let lo = 0.25;
+      let hi = 0.96;
+      if (maxBackwardExcursion(hi) > targetBack) {
+        optimalD = hi;
+      } else {
+        if (maxBackwardExcursion(lo) <= targetBack) {
+          lo = 0.05;
         }
+      for (let it = 0; it < 16; it++) {
+          const mid = (lo + hi) * 0.5;
+          if (maxBackwardExcursion(mid) > targetBack) lo = mid;
+          else hi = mid;
+        }
+        optimalD = hi;
       }
+    } else if (analysis.isOutAndBack) {
+      // Pure N-S out-and-back has zero initial backward X motion; open it into a clean arch
+      optimalD = 0.22;
     }
 
     for (let i = 0; i < n; i++) {
@@ -840,7 +793,7 @@ export function applyUnrollGeometry(
     if (unrollX[i] > uMaxX) uMaxX = unrollX[i];
   }
 
-  // Re-center the unrolled coil over the original run's geographic midpoint
+  // Re-center the unrolled wave over the original run's geographic midpoint
   const centerShiftX = -(uMinX + uMaxX) * 0.5;
   const totalUnrollW = Math.max(spanFloorM, uMaxX - uMinX);
   const spanRatio = Math.max(1.0, totalUnrollW / origMaxSpan);

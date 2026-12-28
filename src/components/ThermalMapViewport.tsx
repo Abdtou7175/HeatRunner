@@ -203,13 +203,9 @@ function interpolateStops(value: number, stops: Array<[number, string]>): string
 
 // Distinct color ramps per map layer so Effort, Pace, HR, and Wind never look alike
 const EFFORT_STOPS: Array<[number, string]> = [
-  [0.0, "#1e3a8a"],
-  [0.22, "#4338ca"],
-  [0.42, "#7e22ce"],
-  [0.62, "#db2777"],
-  [0.78, "#f97316"],
-  [0.9, "#ef4444"],
-  [1.0, "#ff2a1f"],
+  [0.0, "#2563eb"],
+  [0.5, "#a855f7"],
+  [1.0, "#ef4444"],
 ];
 
 const PACE_STOPS: Array<[number, string]> = [
@@ -513,11 +509,11 @@ function computeMapMetrics(
     effortMaxScore = 0;
   }
 
-  // Blend 65% absolute fitness-anchored intensity with 35% within-run relative contrast so
-  // pushes, hills, and headwinds pop vividly while easy runs still stay lower than hard sessions.
+  // Blend 38% absolute fitness-anchored intensity with 62% within-run relative contrast so
+  // easy vs hard parts of any run span clearly contrasting hues while true 0–100 scores stay calibrated.
   const relStats = normalizePercentile(effortRaw, 0.05, 0.95, 0.04);
   const effortNorm = effortRaw.map((absV, i) =>
-    Math.max(0, Math.min(1, 0.65 * absV + 0.35 * relStats.norm[i]))
+    Math.max(0, Math.min(1, 0.38 * absV + 0.62 * relStats.norm[i]))
   );
 
   return {
@@ -659,8 +655,8 @@ function computeMetricHeightForMode(
   }
   if (colorMode === "effort") {
     const e = Math.max(0, Math.min(1, metrics.effortNorm[idx] ?? 0.45));
-    // Keep easy segments sleek and low while towering dramatically on high/red efforts
-    return 14 + Math.pow(e, 2.05) * 210;
+    // Sculptural rise on hard efforts without towering walls that overwhelm the route
+    return 12 + Math.pow(e, 1.55) * 102;
   }
   const normVal =
     colorMode === "pace"
