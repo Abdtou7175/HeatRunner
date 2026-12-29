@@ -13,15 +13,18 @@ const ATL_TAU_DAYS = 7; // fast acute strain / rapid plasma-volume responsivenes
 const CTL_HALF_LIFE_DAYS = Number((CTL_TAU_DAYS * Math.LN2).toFixed(1)); // ~29.1 days
 const ATL_HALF_LIFE_DAYS = Number((ATL_TAU_DAYS * Math.LN2).toFixed(1)); // ~4.9 days
 
-// VO2 max state kinetics (NOT simple averaging — noise in whole-run Strava pace/HR is
-// strongly one-sided downward from fatigue, warmups, heat, wind, and hills):
-// - Tracks the time-weighted upper envelope (82nd percentile) of recent qualifying steady runs
-//   over a 56-day window (ignores single upward fluke spikes AND ignores tired/slow runs).
-// - Rises responsively (~14d tau) on sustained fitness gains; only eases down slowly (~45d tau)
-//   if multiple recent steady runs consistently drop below state, or gently after > 10d off.
-const VO2_WINDOW_DAYS = 56;
-const VO2_HALF_LIFE_DAYS = 28;
-const VO2_TAU_UP_DAYS = 14;
+// VO2 max state kinetics — Firstbeat-inspired multi-point extrapolation:
+// - Collects steady-state (HR, flat-equivalent speed) pairs across a 70-day rolling window
+//   (including easy aerobic runs >= 62% HRmax so they anchor the slope rather than lowering VO2).
+// - Fits a two-pass robust linear regression (v = a + b * HR) that down-weights downward
+//   noise (fatigue, heat, wind, warmups) and extrapolates to HRmax:
+//     vMax   = a + b * HRmax
+//     VO2max = -4.6 + 0.182258 * vMax + 0.000104 * vMax²
+// - Smooths asymmetrically: rises cleanly on fitter blocks, shields against fatigue masking
+//   during heavy builds/peaks (TSB < -5 or rising CTL), and decays gently after > 10d off.
+const VO2_REG_WINDOW_DAYS = 70;
+const VO2_HALF_LIFE_DAYS = 35;
+const VO2_TAU_UP_DAYS = 16;
 const VO2_TAU_DOWN_DAYS = 45;
 const VO2_DETRAIN_DELAY_DAYS = 10;
 const VO2_DETRAIN_PER_DAY = 0.06; // mL/kg/min/day after delay (capped to realistic floor)
@@ -63,18 +66,87 @@ function percentile(values: number[], p: number): number {
   return sorted[idx];
 }
 
-function weightedPercentile(items: Array<{ value: number; weight: number }>, p: number): number {
-  if (items.length === 0) return 0;
-  const sorted = items.slice().sort((a, b) => a.value - b.value);
-  const totalW = sorted.reduce((sum, x) => sum + x.weight, 0);
-  if (totalW <= 0) return sorted[sorted.length - 1].value;
-  const target = totalW * Math.max(0, Math.min(1, p));
-  let acc = 0;
-  for (const x of sorted) {
-    acc += x.weight;
-    if (acc >= target) return x.value;
+/**
+ * Two-pass robust Bayesian-ridge linear regression mapping Heart Rate (bpm) -> flat-equivalent
+ * running velocity (m/min), then extrapolating to HRmax to estimate VO2 max (Firstbeat US20110040193A1).
+ *
+ * Pass 1 anchors the slope toward a resting-HR baseline prior when the athlete's HR spread is narrow,
+ * so early/easy-only blocks don't explode or invert. As soon as runs span easy -> tempo/race intensities,
+ * the athlete's own physiological (HR -> pace) slope takes over.
+ *
+ * Pass 2 applies asymmetric robust weighting so tired/hot/warmup-diluted runs below the line
+ * and rare optical/GPS glitches far above the line do not corrupt the slope or pull VO2 max down.
+ */
+function fitFirstbeatRegression(
+  obs: Array<{ hr: number; vMPerMin: number; weight: number; paceFloor: number }>,
+  hrMax: number,
+  hrRestPrior: number
+): { intercept: number; slope: number; vo2Max: number; maxPaceFloor: number } {
+  const fitOnce = (weights: number[]) => {
+    let wSum = 0;
+    let hrSum = 0;
+    let vSum = 0;
+    for (let i = 0; i < obs.length; i++) {
+      const w = weights[i];
+      wSum += w;
+      hrSum += w * obs[i].hr;
+      vSum += w * obs[i].vMPerMin;
+    }
+    const safeWSum = Math.max(1e-6, wSum);
+    const hrMean = hrSum / safeWSum;
+    const vMean = vSum / safeWSum;
+
+    let sxx = 0;
+    let sxy = 0;
+    for (let i = 0; i < obs.length; i++) {
+      const w = weights[i];
+      const dh = obs[i].hr - hrMean;
+      sxx += w * dh * dh;
+      sxy += w * dh * (obs[i].vMPerMin - vMean);
+    }
+
+    // Prior slope from centroid down to (hrRestPrior, 0 m/min) — keeps narrow-HR spans sane
+    const priorSlope = Math.max(1.0, Math.min(2.8, vMean / Math.max(55, hrMean - hrRestPrior)));
+    // Shrinkage proportional to average weight so larger datasets smoothly release the prior
+    const avgW = safeWSum / Math.max(1, obs.length);
+    const lambda = 750 * avgW;
+    const rawSlope = (sxy + lambda * priorSlope) / (sxx + lambda);
+    const slope = Math.max(priorSlope * 0.65, Math.min(priorSlope * 1.45, Math.max(0.85, Math.min(3.2, rawSlope))));
+    const intercept = vMean - slope * hrMean;
+    return { intercept, slope };
+  };
+
+  const baseWeights = obs.map((o) => o.weight);
+  const pass1 = fitOnce(baseWeights);
+
+  let finalFit = pass1;
+  if (obs.length >= 4) {
+    const robustWeights = obs.map((o, i) => {
+      const predV = pass1.intercept + pass1.slope * o.hr;
+      const resid = o.vMPerMin - predV; // m/min (+ means faster than expected / fitter)
+      if (resid < -4) {
+        // Fatigued, hot, windy, or warmup-diluted run: softly down-weight downward pull
+        const scale = Math.abs(resid) / 10;
+        return baseWeights[i] / (1 + scale * scale);
+      }
+      if (resid > 20) {
+        // Extreme positive outlier (likely optical HR dropout or GPS glitch)
+        return baseWeights[i] * 0.15;
+      }
+      if (resid > 10) {
+        return baseWeights[i] * 0.55;
+      }
+      return baseWeights[i];
+    });
+    finalFit = fitOnce(robustWeights);
   }
-  return sorted[sorted.length - 1].value;
+
+  const vMax = Math.max(140, Math.min(430, finalFit.intercept + finalFit.slope * hrMax));
+  const rawVo2 = danielsVo2Cost(vMax);
+  const maxPaceFloor = obs.reduce((m, o) => Math.max(m, o.paceFloor), 0);
+  const vo2Max = Math.max(24, Math.min(86, Math.max(rawVo2, maxPaceFloor)));
+
+  return { intercept: finalFit.intercept, slope: finalFit.slope, vo2Max, maxPaceFloor };
 }
 
 /**
@@ -117,30 +189,27 @@ function classifyFitnessStatus(opts: {
 interface RunVo2Result {
   vo2: number;
   paceFloor: number;
+  vMPerMin: number;
+  avgHr: number | null;
   pctHrMax: number | null;
   weight: number;
   usedHr: boolean;
   heatAdjusted: boolean;
   isRace: boolean;
-  isHardSteady: boolean;
 }
 
 /**
- * Estimates VO2 max (mL/kg/min) for a single running session using:
- * - Runalyze's open-source velocity-extrapolation equation (no guessed HRrest needed!):
- *     %VO2max = exp((%HRmax - 1.00464) / 0.68275)
- *     vMax    = v / %VO2max
- *     VO2max  = -4.6 + 0.182258 * vMax + 0.000104 * vMax²
- *   Produces consistent VO2 max estimates across easy aerobic (~74% HRmax), tempo (~88%),
- *   and all-out race (~95% HRmax) paces, closely matching Firstbeat/Garmin estimates.
- * - Exact Daniels & Gilbert (1979) race-equivalent VDOT floor on every clean run so HR noise
- *   can NEVER pull a fast sustained run below what its pace physically proves.
- * - Strict Firstbeat intensity gate (>= 72% HRmax) so low-HR jogs and optical dropouts don't
- *   extrapolate wildly; excludes paused runs (elapsed/moving > 1.15) and steep hills (> 25 m/km).
+ * Extracts and validates clean (HR, flat-equivalent speed, Daniels paceFloor) telemetry
+ * for a single running session so the rolling Firstbeat linear regression can extrapolate
+ * it to HRmax (rather than scoring easy runs as "low VO2 max").
+ *
+ * Initial per-run VO2 estimate uses a resting-anchor extrapolation fallback and is refined
+ * during the timeline pass using the athlete's own learned (HR -> speed) regression slope.
  */
-function estimateRunVo2Max(
+function extractRunVo2Sample(
   act: FitnessInputActivity,
-  estHrMaxBpm: number
+  estHrMaxBpm: number,
+  hrRestPrior: number
 ): { result: RunVo2Result | null; excluded: boolean } {
   if (act.sport !== "running") return { result: null, excluded: false };
   const isRace = act.workoutType === 1;
@@ -197,86 +266,73 @@ function estimateRunVo2Max(
   const durWeight = Math.min(1.8, Math.max(0.7, durationMin / 35));
   const hasValidHr =
     act.avgHr != null && Number.isFinite(act.avgHr) && act.avgHr >= 105 && act.avgHr <= 220;
-  const pctHrMax = hasValidHr ? (act.avgHr as number) / estHrMaxBpm : null;
+  const avgHr = hasValidHr ? (act.avgHr as number) : null;
+  const pctHrMax = avgHr != null ? avgHr / estHrMaxBpm : null;
 
-  // For explicitly tagged Strava races: trust exact Daniels race VDOT as a lower bound,
-  // but if HR shows it was actually a casual/fun/paced race (< 88% HRmax), compute normal
-  // Runalyze estimate instead of letting a paced race drag VO2 max down!
-  if (isRace) {
-    let est = paceFloor;
-    if (pctHrMax != null && pctHrMax >= 0.72 && pctHrMax < 0.89) {
-      const pctVo2 = Math.exp((pctHrMax - 1.00464) / 0.68275);
-      const hrEst = danielsVo2Cost(vMPerMin / pctVo2);
-      if (Number.isFinite(hrEst)) {
-        est = Math.max(paceFloor, Math.min(86, hrEst));
-      }
+  // Reject obvious optical HR dropouts (< 62% HRmax) unless raw pace itself proves a high VDOT
+  if (pctHrMax != null && pctHrMax < 0.62) {
+    if (isRace || (paceFloor >= 44 && durationMin >= 18)) {
+      return {
+        result: {
+          vo2: paceFloor,
+          paceFloor,
+          vMPerMin,
+          avgHr: null,
+          pctHrMax,
+          weight: durWeight * (isRace ? 2.0 : 0.65),
+          usedHr: false,
+          heatAdjusted: false,
+          isRace,
+        },
+        excluded: false,
+      };
     }
+    return { result: null, excluded: true };
+  }
+
+  // Initial resting-anchor extrapolation estimate (replaced with athlete's learned regression slope in pass 2)
+  let initEst = paceFloor;
+  if (avgHr != null && pctHrMax != null) {
+    const clampedHr = Math.min(estHrMaxBpm * 0.99, avgHr);
+    const slope0 = Math.max(0.85, Math.min(3.2, vMPerMin / Math.max(55, clampedHr - hrRestPrior)));
+    const vMax0 = Math.max(140, Math.min(430, vMPerMin + slope0 * (estHrMaxBpm - clampedHr)));
+    initEst = Math.max(paceFloor, Math.min(86, danielsVo2Cost(vMax0)));
+  }
+
+  if (isRace) {
     return {
       result: {
-        vo2: Math.min(86, est),
+        vo2: Math.min(86, initEst),
         paceFloor,
+        vMPerMin,
+        avgHr: pctHrMax != null && pctHrMax >= 0.7 ? avgHr : null,
         pctHrMax,
-        weight: durWeight * 2.2,
-        usedHr: false,
+        weight: durWeight * 2.0,
+        usedHr: avgHr != null && pctHrMax != null && pctHrMax >= 0.7,
         heatAdjusted: false,
         isRace: true,
-        isHardSteady: pctHrMax != null ? pctHrMax >= 0.90 : true,
       },
       excluded: false,
     };
   }
 
-  if (pctHrMax != null) {
-    // Firstbeat intensity gate: ignore very easy recovery jogs (< 72% HRmax)
-    // unless raw pace itself proves a high VDOT floor (>= 44).
-    if (pctHrMax < 0.72) {
-      if (paceFloor >= 44 && durationMin >= 18) {
-        return {
-          result: {
-            vo2: paceFloor,
-            paceFloor,
-            pctHrMax,
-            weight: durWeight * 0.65,
-            usedHr: false,
-            heatAdjusted: false,
-            isRace: false,
-            isHardSteady: false,
-          },
-          excluded: false,
-        };
-      }
-      return { result: null, excluded: true };
-    }
-
-    // Clamp upper HR fraction to realistic sustainable ceiling (99% HRmax)
-    const clampedPctHr = Math.min(0.99, pctHrMax);
-    // Exact Runalyze open-source exponential mapping (%HRmax -> %VO2max)
-    const pctVo2 = Math.exp((clampedPctHr - 1.00464) / 0.68275);
-    const vMaxMPerMin = vMPerMin / pctVo2;
-    const hrVo2Est = danielsVo2Cost(vMaxMPerMin);
-
-    // Hard rule: HR noise can NEVER pull a fast sustained run below its true pace VDOT floor!
-    const est = Math.max(paceFloor, Math.min(86, hrVo2Est));
-    if (!Number.isFinite(est) || est < 24 || est > 86) {
-      return { result: null, excluded: true };
-    }
-
-    // Down-weight interval sessions (Strava workout_type === 3) since rest jogs dilute avg pace/HR
-    const workoutPenalty = act.workoutType === 3 ? 0.55 : 1.0;
-    // Slight preference for classic Firstbeat sweet-spot steady runs (76%–92% HRmax)
-    const zoneBonus = clampedPctHr >= 0.76 && clampedPctHr <= 0.92 ? 1.15 : 0.9;
-    const isHardSteady = clampedPctHr >= 0.85 && act.workoutType !== 3;
+  if (avgHr != null && pctHrMax != null) {
+    // Down-weight interval sessions (workout_type === 3) since rest jogs dilute avg pace/HR
+    const workoutPenalty = act.workoutType === 3 ? 0.45 : 1.0;
+    // Steady aerobic-to-threshold efforts (72%–94% HRmax) are cleanest for regression anchoring
+    const zoneBonus = pctHrMax >= 0.72 && pctHrMax <= 0.94 ? 1.15 : 0.85;
 
     return {
       result: {
-        vo2: est,
+        vo2: initEst,
         paceFloor,
+        vMPerMin,
+        avgHr,
         pctHrMax,
         weight: durWeight * workoutPenalty * zoneBonus,
         usedHr: true,
         heatAdjusted: false,
         isRace: false,
-        isHardSteady,
       },
       excluded: false,
     };
@@ -288,12 +344,13 @@ function estimateRunVo2Max(
       result: {
         vo2: paceFloor,
         paceFloor,
+        vMPerMin,
+        avgHr: null,
         pctHrMax: null,
         weight: durWeight * 0.65,
         usedHr: false,
         heatAdjusted: false,
         isRace: false,
-        isHardSteady: false,
       },
       excluded: false,
     };
@@ -342,7 +399,7 @@ function scoreActivityFitnessLoad(
   }
 
   const fitnessLoad = Math.round(Math.max(0, Math.min(360, rawLoad)));
-  const vo2Eval = estimateRunVo2Max(act, estHrMaxBpm);
+  const vo2Eval = extractRunVo2Sample(act, estHrMaxBpm, estHrRestBpm);
 
   return {
     point: {
@@ -408,20 +465,27 @@ export function computeFitnessReport(opts: {
   let estHrMaxBpm = avgHrFloorMax;
   let hrMaxSource: "strava_max" | "estimated" = "estimated";
   if (maxHrValues.length >= 3) {
-    // Reject a lone optical cadence-lock spike (> 12 bpm above 2nd-highest reading)
+    // Reject isolated optical cadence-lock spikes:
+    // With >= 10 runs, require at least 3 readings within 10 bpm of the top (stops 2 spikes from hijacking HRmax).
     const top1 = maxHrValues[maxHrValues.length - 1];
     const top2 = maxHrValues[maxHrValues.length - 2];
-    const cleanMax = top1 - top2 > 12 ? top2 : top1;
-    // Trust real Strava max_heartrate without artificially shaving 2% off it;
-    // only nudge up if an actual run's avgHr exceeded it.
+    let cleanMax = top1 - top2 > 12 ? top2 : top1;
+    if (maxHrValues.length >= 10) {
+      const top3 = maxHrValues[maxHrValues.length - 3];
+      if (top1 - top3 >= 8) {
+        cleanMax = top2 - top3 >= 8 ? top3 : top2;
+      }
+    }
+    // Trust clean Strava max_heartrate; only nudge up if an actual run's avgHr exceeded it.
     const highestAvgHr = hrValues.length > 0 ? Math.max(...hrValues) : 0;
     const chosen = Math.round(Math.max(168, Math.min(215, cleanMax)));
     estHrMaxBpm = highestAvgHr > chosen ? Math.round(Math.min(215, highestAvgHr + 2)) : chosen;
     hrMaxSource = "strava_max";
   }
 
-  // Conservative runner-fitness resting HR heuristic since Strava does not expose HRrest
-  const estHrRestBpm = medianRunSpeedMs >= 3.8 ? 48 : medianRunSpeedMs >= 3.35 ? 50 : 53;
+  // Gentle resting-HR baseline heuristic (only used as Bayesian slope prior when HR spread is narrow)
+  const estHrRestBpm =
+    medianRunSpeedMs >= 3.9 ? 46 : medianRunSpeedMs >= 3.45 ? 49 : medianRunSpeedMs >= 3.0 ? 52 : 55;
 
   const scoredItems = activities
     .filter((a) => a.dateIso >= warmupStartIso && a.dateIso <= endDateIso)
@@ -431,7 +495,7 @@ export function computeFitnessReport(opts: {
 
   const scoredActs = scoredItems.map((s) => s.point);
   const byDate = new Map<string, FitnessActivityPoint[]>();
-  const vo2ObsByDate = new Map<string, RunVo2Result[]>();
+  const vo2ObsByDate = new Map<string, Array<{ obs: RunVo2Result; point: FitnessActivityPoint }>>();
   let visibleVo2Excluded = 0;
 
   for (const item of scoredItems) {
@@ -442,8 +506,9 @@ export function computeFitnessReport(opts: {
 
     if (item.vo2Result) {
       const vList = vo2ObsByDate.get(act.dateIso);
-      if (vList) vList.push(item.vo2Result);
-      else vo2ObsByDate.set(act.dateIso, [item.vo2Result]);
+      const pair = { obs: item.vo2Result, point: act };
+      if (vList) vList.push(pair);
+      else vo2ObsByDate.set(act.dateIso, [pair]);
     } else if (item.vo2Excluded && act.dateIso >= startDateIso && act.dateIso <= endDateIso) {
       visibleVo2Excluded += 1;
     }
@@ -458,13 +523,25 @@ export function computeFitnessReport(opts: {
   }
   const seedDailyLoad = earlyLoadSum / Math.max(1, Math.min(28, windowDays + warmupDays));
 
-  // Seed initial VO2 max from the 75th percentile of the earliest qualifying runs
-  // (captures the runner's clean aerobic baseline without single-run noise)
+  // Seed VO2 max cleanly from the actual early Firstbeat regression estimate (no artificial inflation)
   const allVo2Sorted = scoredItems
     .filter((s) => s.vo2Result !== null)
     .sort((a, b) => a.point.dateIso.localeCompare(b.point.dateIso));
-  const seedVals = allVo2Sorted.slice(0, Math.min(10, allVo2Sorted.length)).map((s) => s.vo2Result!.vo2);
-  let vo2State: number | null = seedVals.length > 0 ? percentile(seedVals, 0.75) : null;
+  const earlyHrObs = allVo2Sorted
+    .slice(0, Math.min(10, allVo2Sorted.length))
+    .filter((s) => s.vo2Result!.avgHr != null)
+    .map((s) => ({
+      hr: s.vo2Result!.avgHr as number,
+      vMPerMin: s.vo2Result!.vMPerMin,
+      weight: s.vo2Result!.weight,
+      paceFloor: s.vo2Result!.paceFloor,
+    }));
+  let vo2State: number | null =
+    earlyHrObs.length > 0
+      ? fitFirstbeatRegression(earlyHrObs, estHrMaxBpm, estHrRestBpm).vo2Max
+      : allVo2Sorted.length > 0
+        ? allVo2Sorted[0].vo2Result!.vo2
+        : null;
   const vo2MinFloor = 28;
 
   const ctlAlpha = 1 - Math.exp(-1 / CTL_TAU_DAYS);
@@ -478,7 +555,13 @@ export function computeFitnessReport(opts: {
   let restStreakDays = 0;
   let lastActivityDateIso: string | null = null;
   const ctlHistory: number[] = [];
-  const recentVo2Buf: Array<{ offset: number; vo2: number; weight: number }> = [];
+  const regBuf: Array<{
+    offset: number;
+    hr: number;
+    vMPerMin: number;
+    weight: number;
+    paceFloor: number;
+  }> = [];
 
   const totalSimDays = windowDays + warmupDays;
   const timeline: FitnessDayPoint[] = [];
@@ -501,55 +584,78 @@ export function computeFitnessReport(opts: {
     ctlHistory.push(ctl);
     const prev28dCtl = ctlHistory.length >= 29 ? ctlHistory[ctlHistory.length - 29] : ctlHistory[0];
 
-    // Prune rolling 56-day VO2 buffer
-    while (recentVo2Buf.length > 0 && offset - recentVo2Buf[0].offset > VO2_WINDOW_DAYS) {
-      recentVo2Buf.shift();
+    // Prune rolling 70-day regression buffer
+    while (regBuf.length > 0 && offset - regBuf[0].offset > VO2_REG_WINDOW_DAYS) {
+      regBuf.shift();
     }
 
-    // Upper-envelope, fatigue-aware physiological VO2 max state update:
-    // - Whole-run Strava pace/HR noise is strongly one-sided downward (fatigue, warmups,
-    //   heat, wind, hills), so a time-weighted 82nd percentile isolates clean steady runs.
-    // - During heavy training/peak blocks (TSB < -5) or active CTL build (CTL rising vs 28d),
-    //   residual fatigue temporarily elevates HR at a given pace — down-weight fatigued runs
-    //   and do NOT let them pull VO2 max downward while Fitness is building or peaking.
-    // - During genuine detraining (rest > 10d, or rested lower-load runs consistently lower),
-    //   VO2 max eases downward alongside Fitness.
-    const dayVo2Obs = vo2ObsByDate.get(dateIso);
-    if (dayVo2Obs && dayVo2Obs.length > 0) {
-      const bestObs = dayVo2Obs.reduce((best, o) => (o.vo2 > best.vo2 ? o : best));
-      const fatigueWeight =
-        tsb < -12 ? 0.5 : tsb < -6 ? 0.75 : tsb >= -2 ? 1.1 : 1.0;
-      recentVo2Buf.push({
-        offset,
-        vo2: bestObs.vo2,
-        weight: bestObs.weight * fatigueWeight,
-      });
+    // Firstbeat-style multi-point extrapolation (pace vs HR -> HRmax):
+    // - Easy aerobic runs anchor the left side of the regression line instead of dragging VO2 down!
+    // - Fatigue-aware weighting down-weights runs logged under heavy strain (TSB < -6).
+    // - Robust pass-2 refit shields against warm/tired/interval downward outliers.
+    const dayPairs = vo2ObsByDate.get(dateIso);
+    if (dayPairs && dayPairs.length > 0) {
+      const fatigueWeight = tsb < -12 ? 0.55 : tsb < -6 ? 0.8 : tsb >= -2 ? 1.15 : 1.0;
 
-      const weightedItems = recentVo2Buf.map((e) => ({
-        value: e.vo2,
-        weight: e.weight * Math.exp(-(offset - e.offset) * vo2DecayRate),
-      }));
-      const envelopeTarget = weightedPercentile(weightedItems, 0.82);
+      let bestPaceFloor = 0;
+      let hasRace = false;
+      for (const { obs } of dayPairs) {
+        if (obs.paceFloor > bestPaceFloor) bestPaceFloor = obs.paceFloor;
+        if (obs.isRace) hasRace = true;
+        if (obs.avgHr != null) {
+          regBuf.push({
+            offset,
+            hr: Math.min(estHrMaxBpm * 0.99, obs.avgHr),
+            vMPerMin: obs.vMPerMin,
+            weight: obs.weight * fatigueWeight,
+            paceFloor: obs.paceFloor,
+          });
+        }
+      }
 
-      const isBuildingOrFatigued =
-        ctl >= 12 && (tsb < -5 || (prev28dCtl > 5 && ctl >= prev28dCtl * 1.01));
+      if (regBuf.length > 0) {
+        const weightedObs = regBuf.map((e) => ({
+          hr: e.hr,
+          vMPerMin: e.vMPerMin,
+          weight: e.weight * Math.exp(-(offset - e.offset) * vo2DecayRate),
+          paceFloor: e.paceFloor,
+        }));
+        const fit = fitFirstbeatRegression(weightedObs, estHrMaxBpm, estHrRestBpm);
 
-      if (vo2State === null) {
-        vo2State = envelopeTarget;
-      } else if (envelopeTarget > vo2State) {
-        vo2State = vo2State + (envelopeTarget - vo2State) * Math.min(0.45, vo2AlphaUp * 2.2);
-      } else if (!isBuildingOrFatigued && recentVo2Buf.length >= 6) {
-        // Only gently ease down when rested AND not actively building load
-        const dropAlpha =
-          prev28dCtl > 5 && ctl < prev28dCtl * 0.94 ? vo2AlphaDown * 1.35 : vo2AlphaDown * 0.7;
-        vo2State = Math.max(vo2MinFloor, vo2State + (envelopeTarget - vo2State) * dropAlpha);
+        // Update each activity's displayed extrapolated dot using today's learned athlete slope!
+        // This shows what VO2 max each run extrapolates to at 100% effort (HRmax).
+        for (const { obs, point } of dayPairs) {
+          if (obs.avgHr != null) {
+            const clampedHr = Math.min(estHrMaxBpm * 0.99, obs.avgHr);
+            const vMaxI = Math.max(140, Math.min(430, obs.vMPerMin + fit.slope * (estHrMaxBpm - clampedHr)));
+            const estI = Math.max(obs.paceFloor, Math.min(86, danielsVo2Cost(vMaxI)));
+            point.runVo2Est = Number(estI.toFixed(1));
+          } else {
+            point.runVo2Est = Number(obs.paceFloor.toFixed(1));
+          }
+        }
+
+        const isBuildingOrFatigued =
+          ctl >= 12 && (tsb < -5 || (prev28dCtl > 5 && ctl >= prev28dCtl * 1.01));
+
+        if (vo2State === null) {
+          vo2State = fit.vo2Max;
+        } else if (fit.vo2Max > vo2State) {
+          vo2State = vo2State + (fit.vo2Max - vo2State) * Math.min(0.45, vo2AlphaUp * 2.2);
+        } else if (!isBuildingOrFatigued && regBuf.length >= 6) {
+          const dropAlpha =
+            prev28dCtl > 5 && ctl < prev28dCtl * 0.94 ? vo2AlphaDown * 1.35 : vo2AlphaDown * 0.7;
+          vo2State = Math.max(vo2MinFloor, vo2State + (fit.vo2Max - vo2State) * dropAlpha);
+        }
       }
 
       // Unbreakable physics floor: VO2 max can never stay below what today's sustained pace proved
-      if (bestObs.isRace && bestObs.paceFloor > vo2State) {
-        vo2State = bestObs.paceFloor;
-      } else if (bestObs.paceFloor * 0.99 > vo2State) {
-        vo2State = bestObs.paceFloor * 0.99;
+      if (vo2State === null) {
+        vo2State = bestPaceFloor;
+      } else if (hasRace && bestPaceFloor > vo2State) {
+        vo2State = bestPaceFloor;
+      } else if (bestPaceFloor * 0.99 > vo2State) {
+        vo2State = bestPaceFloor * 0.99;
       }
     } else if (vo2State !== null && restStreakDays > VO2_DETRAIN_DELAY_DAYS) {
       vo2State = Math.max(vo2MinFloor, vo2State - VO2_DETRAIN_PER_DAY);
