@@ -578,7 +578,7 @@ async function runAcclimatizationJob(
           sport,
           dateIso,
           distanceKm: act.distanceKm,
-          durationMin,
+          durationMin: act.movingTimeS / 60,
           elapsedTimeS: act.elapsedTimeS ?? undefined,
           elevationGainM: act.elevationGainM,
           avgSpeedMs: act.avgSpeedMs,
@@ -973,7 +973,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       const isTrail = weekIdx % 5 === 2;
       name = isTrail ? `River Trail ${labelKm}K` : `Long Aerobic ${labelKm}K`;
       speedMs = (isTrail ? 3.18 : 3.38) + aerobicGain + Math.sin(offset * 0.7) * 0.05;
-      avgHr = Math.round(148 + (isTrail ? 4 : 0) + (offset % 4) + heatHrPenalty);
+      avgHr = Math.round(153 + (isTrail ? 4 : 0) + (offset % 4) + heatHrPenalty);
       maxHr = Math.min(193, avgHr + 15 + (offset % 4));
       elevationGainM = isTrail ? Math.round(distanceKm * 21) : Math.round(distanceKm * 6.5);
       avgCadence = isTrail ? 170 : 174;
@@ -988,7 +988,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       const labelKm = Math.round(distanceKm);
       name = isThreshold ? `Steady Tempo ${labelKm}K` : `Threshold ${labelKm}K`;
       speedMs = (isThreshold ? 3.94 : 4.06) + aerobicGain + Math.cos(offset * 0.9) * 0.05;
-      avgHr = Math.round((isThreshold ? 164 : 168) + (offset % 3) + heatHrPenalty);
+      avgHr = Math.round((isThreshold ? 168 : 172) + (offset % 3) + heatHrPenalty);
       maxHr = Math.min(194, avgHr + 13 + (offset % 3));
       elevationGainM = Math.round(distanceKm * 5.2);
       avgCadence = isThreshold ? 180 : 183;
@@ -1002,7 +1002,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       const labelKm = Math.round(distanceKm);
       name = `Morning Base ${labelKm}K`;
       speedMs = 3.42 + aerobicGain * 0.8 + Math.sin(offset * 1.1) * 0.05;
-      avgHr = Math.round(145 + (offset % 4) + heatHrPenalty);
+      avgHr = Math.round(151 + (offset % 4) + heatHrPenalty);
       maxHr = Math.min(190, avgHr + 13 + (offset % 3));
       elevationGainM = Math.round(distanceKm * 6.0);
       avgCadence = 175;
@@ -1016,7 +1016,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       const labelKm = Math.round(distanceKm);
       name = dayOfWeek === 4 ? `Easy Recovery ${labelKm}K` : `Shakeout Jog ${labelKm}K`;
       speedMs = 3.24 + aerobicGain * 0.65 + Math.cos(offset * 0.6) * 0.04;
-      avgHr = Math.round(138 + (offset % 4) + heatHrPenalty);
+      avgHr = Math.round(144 + (offset % 4) + heatHrPenalty);
       maxHr = Math.min(184, avgHr + 12 + (offset % 3));
       elevationGainM = Math.round(distanceKm * 4.5);
       avgCadence = 170;
@@ -1024,7 +1024,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       pauseFactor = 1.06;
     }
 
-    const durationMin = Math.max(18, Math.round((distanceKm * 1000) / speedMs / 60));
+    const durationMin = Math.max(18, (distanceKm * 1000) / speedMs / 60);
     const elapsedTimeS = Math.round(durationMin * 60 * pauseFactor);
 
     const thermalDose = computeSessionThermalDose({

@@ -1191,11 +1191,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     <strong className="text-[var(--black-ink)]">Condition</strong> is purely how
                     fresh your legs are today, based on your fitness, days since your last run, and
                     how hard that run was.{" "}
-                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> pairs
-                    exact Daniels-Gilbert pace VDOT (so a fast 10K always sets a hard physiological
-                    floor) with raw Swain heart-rate reserve on steady moderate-to-hard runs (≥65%
-                    HRR). Easy jogs never drag it down; only proven gains lift it and prolonged
-                    breaks gradually lower it.
+                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> uses the
+                    Runalyze %HRmax velocity-extrapolation model (≥72% HRmax, no guessed resting HR)
+                    anchored by an exact Daniels-Gilbert pace floor so fast runs never drop below
+                    what your speed proves. It tracks the upper envelope of your clean steady runs
+                    over time, ignoring tired/warmup dips and single optical HR spikes.
                   </p>
                 ) : (
                   <p>
