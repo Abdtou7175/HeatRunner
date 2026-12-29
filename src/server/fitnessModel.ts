@@ -477,6 +477,7 @@ export function computeFitnessReport(opts: {
   let atl = seedDailyLoad;
   let restStreakDays = 0;
   let lastActivityDateIso: string | null = null;
+  const ctlHistory: number[] = [];
   const recentVo2Buf: Array<{ offset: number; vo2: number; weight: number }> = [];
 
   const totalSimDays = windowDays + warmupDays;
@@ -497,20 +498,32 @@ export function computeFitnessReport(opts: {
     ctl = ctl + (dailyLoad - ctl) * ctlAlpha;
     atl = atl + (dailyLoad - atl) * atlAlpha;
     const tsb = ctl - atl;
+    ctlHistory.push(ctl);
+    const prev28dCtl = ctlHistory.length >= 29 ? ctlHistory[ctlHistory.length - 29] : ctlHistory[0];
 
     // Prune rolling 56-day VO2 buffer
     while (recentVo2Buf.length > 0 && offset - recentVo2Buf[0].offset > VO2_WINDOW_DAYS) {
       recentVo2Buf.shift();
     }
 
-    // Upper-envelope physiological VO2 max state update:
-    // Because whole-run Strava pace/HR noise is strongly one-sided downward (fatigue, warmups,
-    // heat, wind, hills), the time-weighted 82nd percentile of recent qualifying runs isolates
-    // the clean steady-state aerobic curve (ignoring single fluke highs AND tired/slow lows).
+    // Upper-envelope, fatigue-aware physiological VO2 max state update:
+    // - Whole-run Strava pace/HR noise is strongly one-sided downward (fatigue, warmups,
+    //   heat, wind, hills), so a time-weighted 82nd percentile isolates clean steady runs.
+    // - During heavy training/peak blocks (TSB < -5) or active CTL build (CTL rising vs 28d),
+    //   residual fatigue temporarily elevates HR at a given pace — down-weight fatigued runs
+    //   and do NOT let them pull VO2 max downward while Fitness is building or peaking.
+    // - During genuine detraining (rest > 10d, or rested lower-load runs consistently lower),
+    //   VO2 max eases downward alongside Fitness.
     const dayVo2Obs = vo2ObsByDate.get(dateIso);
     if (dayVo2Obs && dayVo2Obs.length > 0) {
       const bestObs = dayVo2Obs.reduce((best, o) => (o.vo2 > best.vo2 ? o : best));
-      recentVo2Buf.push({ offset, vo2: bestObs.vo2, weight: bestObs.weight });
+      const fatigueWeight =
+        tsb < -12 ? 0.5 : tsb < -6 ? 0.75 : tsb >= -2 ? 1.1 : 1.0;
+      recentVo2Buf.push({
+        offset,
+        vo2: bestObs.vo2,
+        weight: bestObs.weight * fatigueWeight,
+      });
 
       const weightedItems = recentVo2Buf.map((e) => ({
         value: e.vo2,
@@ -518,13 +531,18 @@ export function computeFitnessReport(opts: {
       }));
       const envelopeTarget = weightedPercentile(weightedItems, 0.82);
 
+      const isBuildingOrFatigued =
+        ctl >= 12 && (tsb < -5 || (prev28dCtl > 5 && ctl >= prev28dCtl * 1.01));
+
       if (vo2State === null) {
         vo2State = envelopeTarget;
       } else if (envelopeTarget > vo2State) {
         vo2State = vo2State + (envelopeTarget - vo2State) * Math.min(0.45, vo2AlphaUp * 2.2);
-      } else if (recentVo2Buf.length >= 5) {
-        // Only gently ease down when multiple recent runs consistently sit below current state
-        vo2State = Math.max(vo2MinFloor, vo2State + (envelopeTarget - vo2State) * vo2AlphaDown);
+      } else if (!isBuildingOrFatigued && recentVo2Buf.length >= 6) {
+        // Only gently ease down when rested AND not actively building load
+        const dropAlpha =
+          prev28dCtl > 5 && ctl < prev28dCtl * 0.94 ? vo2AlphaDown * 1.35 : vo2AlphaDown * 0.7;
+        vo2State = Math.max(vo2MinFloor, vo2State + (envelopeTarget - vo2State) * dropAlpha);
       }
 
       // Unbreakable physics floor: VO2 max can never stay below what today's sustained pace proved

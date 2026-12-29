@@ -1193,9 +1193,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     how hard that run was.{" "}
                     <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> uses the
                     Runalyze %HRmax velocity-extrapolation model (≥72% HRmax, no guessed resting HR)
-                    anchored by an exact Daniels-Gilbert pace floor so fast runs never drop below
-                    what your speed proves. It tracks the upper envelope of your clean steady runs
-                    over time, ignoring tired/warmup dips and single optical HR spikes.
+                    anchored by an exact Daniels-Gilbert pace floor. It tracks the upper envelope of
+                    clean steady runs and shields against heavy-block fatigue masking (so a hard
+                    peak build doesn't falsely pull VO2 max down), while only easing during true
+                    rest breaks or sustained lower-load drops.
                   </p>
                 ) : (
                   <p>

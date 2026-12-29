@@ -1755,8 +1755,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const [unrollLanes, setUnrollLanes] = useState<boolean>(false);
   const [colorMode, setColorMode] = useState<MapColorMode>("effort");
   const [splitLanes, setSplitLanes] = useState<boolean>(true);
-  const [showWindFlow, setShowWindFlow] = useState<boolean>(false);
-  const windFlowAutoEnabledRef = useRef<boolean>(false);
+  const showWindFlow = colorMode === "wind";
   const [hoveredSeg, setHoveredSeg] = useState<{
     seg: DisplaySegment;
     x: number;
@@ -3067,7 +3066,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         highlightProgress: 0,
       });
       setColorMode(r.prevColorMode);
-      setShowWindFlow(r.prevWindFlow);
       if (mapRef.current) {
         pushSegmentsToSources(mapRef.current);
         drawProjectedOverlay(mapRef.current);
@@ -3126,7 +3124,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     prevColorModeForMorphRef.current = "effort";
     colorModeRef.current = "effort";
     setColorMode("effort");
-    setShowWindFlow(false);
 
     const firstHl = replayHighlightsRef.current[0] ?? null;
     if (firstHl && firstHl.idx === 0) {
@@ -3512,7 +3509,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 };
 
                 setColorMode("effort");
-                setShowWindFlow(false);
                 setUnrollLanes(true);
               }
               return;
@@ -3521,7 +3517,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             if (colorModeRef.current !== "effort") {
               setColorMode("effort");
             }
-            setShowWindFlow(false);
           }
         } else {
           const prevIdx = r.progressIdx;
@@ -3553,7 +3548,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             if (colorModeRef.current !== hl.layer) {
               setColorMode(hl.layer);
             }
-            setShowWindFlow(hl.layer === "wind");
 
             if (hl.id === "finish") {
               const curSegs = analysisRef.current.segments;
@@ -3784,7 +3778,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     if (colorModeRef.current !== "effort") {
       setColorMode("effort");
     }
-    setShowWindFlow(false);
     setReplayState((prev) => ({ ...prev, highlight: null, highlightProgress: 0 }));
   };
 
@@ -3803,7 +3796,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     if (colorModeRef.current !== "effort") {
       setColorMode("effort");
     }
-    setShowWindFlow(false);
     if (mapRef.current) {
       pushSegmentsToSources(mapRef.current);
       drawProjectedOverlay(mapRef.current);
@@ -4290,15 +4282,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               title={tooltip}
               onClick={() => {
                 setColorMode(modeId);
-                if (modeId === "wind") {
-                  if (!showWindFlow) {
-                    windFlowAutoEnabledRef.current = true;
-                    setShowWindFlow(true);
-                  }
-                } else if (windFlowAutoEnabledRef.current || colorMode === "wind") {
-                  windFlowAutoEnabledRef.current = false;
-                  setShowWindFlow(false);
-                }
               }}
               className={`min-h-[34px] border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
                 colorMode === modeId
@@ -4312,28 +4295,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 sm:ml-auto sm:pl-3 sm:border-l sm:border-white/12">
-          <button
-            type="button"
-            aria-pressed={showWindFlow}
-            onClick={() => {
-              windFlowAutoEnabledRef.current = false;
-              setShowWindFlow((v) => !v);
-            }}
-            title="Toggle live directional wind streamlines on the map"
-            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
-              showWindFlow
-                ? "border-white/35 bg-white/[0.08] text-[var(--fixed-white)] font-semibold"
-                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--fixed-white)]"
-            }`}
-          >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
-                showWindFlow ? "bg-[#06b6d4]" : "bg-white/25"
-              }`}
-            />
-            <span>Wind Flow</span>
-          </button>
 
           <button
             type="button"
