@@ -537,6 +537,17 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
     return analyzeRouteGeometry(simData.segments, true);
   }, [simData]);
 
+  // Clear custom title & note whenever a different route is loaded
+  const routeKey = `${routeName}::${geometry ? Math.round(geometry.totalDistM) : 0}`;
+  const prevRouteKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (prevRouteKeyRef.current !== null && prevRouteKeyRef.current !== routeKey) {
+      setCustomTitle("");
+      setCustomSubtitle("");
+    }
+    prevRouteKeyRef.current = routeKey;
+  }, [routeKey]);
+
   const hotSpots = useMemo(() => {
     if (!simData?.segments.length) return null;
     return detectRouteHotSpots(simData.segments);
@@ -709,7 +720,6 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
     ctx.strokeRect(20, 20, W - 40, H - 40);
 
     const smartDist = formatSmartDistance(geometry.totalDistM);
-    const sportLabel = mode === "cycling" ? "Cycling" : "Running";
     const cadUnit = mode === "cycling" ? "rpm" : "spm";
 
     const metricDict: Record<
@@ -793,11 +803,10 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
     ctx.lineTo(W - pad, y);
     ctx.stroke();
 
-    // 2. Title & Subtitle
+    // 2. Title & Optional Custom Note (leave note space blank unless user types one)
     const defaultTitle = routeName.replace(/\s*\([^)]*km\)\s*$/i, "").trim() || "Activity Route";
     const displayTitle = customTitle.trim() || defaultTitle;
-    const defaultSub = `${smartDist.main} · ${sportLabel} · ${simData.summary.ele_gain_m} m elev gain`;
-    const displaySub = customSubtitle.trim() || defaultSub;
+    const displaySub = customSubtitle.trim();
 
     y += isWide ? 54 : 50;
     ctx.fillStyle = palette.ink;
@@ -810,9 +819,11 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
     ctx.fillText(truncateCanvasText(ctx, displayTitle, contentW), pad, y);
 
     y += 34;
-    ctx.fillStyle = palette.muted;
-    ctx.font = "600 22px 'JetBrains Mono', monospace";
-    ctx.fillText(truncateCanvasText(ctx, displaySub, contentW), pad, y);
+    if (displaySub) {
+      ctx.fillStyle = palette.muted;
+      ctx.font = "600 22px 'JetBrains Mono', monospace";
+      ctx.fillText(truncateCanvasText(ctx, displaySub, contentW), pad, y);
+    }
 
     // Helper: dark route map panel (grid + elevation ribbon + split route + markers + legend)
     const drawMapPanel = (mapX: number, mapY: number, mapW: number, mapH: number) => {
@@ -1660,7 +1671,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
                 type="text"
                 value={customSubtitle}
                 onChange={(e) => setCustomSubtitle(e.target.value)}
-                placeholder="Distance & sport"
+                placeholder="Optional note"
                 maxLength={56}
                 className="min-h-[34px] px-2.5 text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
               />

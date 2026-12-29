@@ -579,9 +579,13 @@ async function runAcclimatizationJob(
           dateIso,
           distanceKm: act.distanceKm,
           durationMin,
+          elapsedTimeS: act.elapsedTimeS ?? undefined,
           elevationGainM: act.elevationGainM,
           avgSpeedMs: act.avgSpeedMs,
           avgHr: act.avgHr,
+          maxHr: act.maxHr,
+          avgCadence: act.avgCadence,
+          workoutType: act.workoutType,
           wbgtC,
         });
       }
@@ -757,83 +761,271 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
   const warmupStartIso = addDaysIso(startDateIso, -WARMUP_DAYS);
   const totalDays = WINDOW_DAYS + WARMUP_DAYS;
 
-  const sampleNames = [
-    "Morning Base 10K",
-    "Steady Tempo Loop",
-    "Afternoon Waterfront Run",
-    "Long Aerobic Progression",
-    "Threshold 12K",
-    "Midday Park Repeats",
-    "Easy Recovery 8K",
-    "River Trail 15K",
-  ];
-
   const acts: AcclimatizationActivityPoint[] = [];
   const fitnessActs: FitnessInputActivity[] = [];
 
   for (let offset = 0; offset < totalDays; offset++) {
     const dateIso = addDaysIso(warmupStartIso, offset);
-    const dayOfWeek = offset % 7;
-    const isRunDay = dayOfWeek === 0 || dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 6;
-    if (!isRunDay) continue;
+    const daysFromEnd = totalDays - 1 - offset;
+    const dayOfWeek = offset % 7; // 0=Mon, 1=Tue, 2=Wed, 3=Thu, 4=Fri, 5=Sat, 6=Sun
+
+    // Macro-periodized 2-year training blocks so fitness & VO2 max show realistic
+    // builds, tapers, races, recovery weeks, detraining dips, and a grounded current phase
+    // (NOT permanently glued flat at 100% peak).
+    let volumeScale = 1.0;
+    let aerobicGain = 0; // progressive running efficiency shift (m/s at equal HR)
+    let isExtraEasyDay = false; // Tue/Thu bonus days during peak build weeks
+    let forcedWorkout:
+      | null
+      | {
+          name: string;
+          distanceKm: number;
+          speedMs: number;
+          avgHr: number;
+          maxHr: number;
+          elevM: number;
+          cadence: number;
+          workoutType: number;
+          pauseFactor?: number;
+        } = null;
+
+    if (daysFromEnd >= 640) {
+      // Year 1 base building
+      volumeScale = 0.72 + ((totalDays - daysFromEnd) / 220) * 0.14;
+      aerobicGain = -0.14 + ((totalDays - daysFromEnd) / 220) * 0.06;
+    } else if (daysFromEnd >= 530) {
+      // Year 1 Spring Half-Marathon build
+      const prog = (640 - daysFromEnd) / 110;
+      volumeScale = 0.88 + prog * 0.24;
+      aerobicGain = -0.06 + prog * 0.14;
+      isExtraEasyDay = dayOfWeek === 3 && prog > 0.35;
+    } else if (daysFromEnd >= 518) {
+      // Year 1 taper -> Spring Half Marathon
+      volumeScale = 0.62;
+      aerobicGain = 0.08;
+      if (daysFromEnd === 518) {
+        forcedWorkout = {
+          name: "Spring Half Marathon",
+          distanceKm: 21.1,
+          speedMs: 3.74,
+          avgHr: 171,
+          maxHr: 188,
+          elevM: 120,
+          cadence: 182,
+          workoutType: 1,
+          pauseFactor: 1.01,
+        };
+      }
+    } else if (daysFromEnd >= 506) {
+      // Post-race recovery week
+      volumeScale = 0.55;
+      aerobicGain = 0.04;
+    } else if (daysFromEnd >= 390) {
+      // Year 1 Summer heat training block
+      volumeScale = 0.86 + Math.sin(offset / 28) * 0.1;
+      aerobicGain = 0.04 + ((506 - daysFromEnd) / 120) * 0.06;
+      isExtraEasyDay = dayOfWeek === 3 && offset % 14 < 7;
+    } else if (daysFromEnd >= 377) {
+      // Year 1 autumn ankle rest / off-season break (13 days off -> visible detraining dip)
+      continue;
+    } else if (daysFromEnd >= 352) {
+      // Careful return to running
+      const prog = (377 - daysFromEnd) / 25;
+      volumeScale = 0.5 + prog * 0.28;
+      aerobicGain = -0.08 + prog * 0.06;
+    } else if (daysFromEnd >= 255) {
+      // Year 2 winter base rebuild
+      const prog = (352 - daysFromEnd) / 97;
+      volumeScale = 0.78 + prog * 0.2;
+      aerobicGain = -0.02 + prog * 0.12;
+      isExtraEasyDay = dayOfWeek === 3 && prog > 0.5;
+    } else if (daysFromEnd >= 165) {
+      // Year 2 spring peak build (10K PR cycle)
+      const prog = (255 - daysFromEnd) / 90;
+      volumeScale = 0.98 + prog * 0.22;
+      aerobicGain = 0.1 + prog * 0.1;
+      isExtraEasyDay = dayOfWeek === 3;
+      if (daysFromEnd === 170) {
+        forcedWorkout = {
+          name: "Spring 10K Race",
+          distanceKm: 10.0,
+          speedMs: 4.18,
+          avgHr: 176,
+          maxHr: 192,
+          elevM: 42,
+          cadence: 186,
+          workoutType: 1,
+          pauseFactor: 1.0,
+        };
+      }
+    } else if (daysFromEnd >= 130) {
+      // Solid summer endurance phase
+      volumeScale = 0.94 + Math.sin(offset / 21) * 0.08;
+      aerobicGain = 0.16;
+    } else if (daysFromEnd >= 117) {
+      // Mid-summer 12-day cool mountain trip (rapid plasma decay + VO2 dip)
+      if (daysFromEnd !== 123) continue;
+      forcedWorkout = {
+        name: "Mountain Shakeout 6K",
+        distanceKm: 6.2,
+        speedMs: 3.15,
+        avgHr: 141,
+        maxHr: 158,
+        elevM: 180,
+        cadence: 168,
+        workoutType: 0,
+        pauseFactor: 1.08,
+      };
+    } else if (daysFromEnd >= 56) {
+      // Year 2 autumn peak marathon/HM block (hits true all-time peak!)
+      const prog = (117 - daysFromEnd) / 61;
+      volumeScale = 0.88 + prog * 0.36;
+      aerobicGain = 0.08 + prog * 0.18;
+      isExtraEasyDay = dayOfWeek === 1 || (dayOfWeek === 3 && prog > 0.35);
+    } else if (daysFromEnd >= 45) {
+      // Autumn race taper
+      volumeScale = 0.65;
+      aerobicGain = 0.25;
+      if (daysFromEnd === 45) {
+        forcedWorkout = {
+          name: "Autumn Half Marathon",
+          distanceKm: 21.1,
+          speedMs: 3.96,
+          avgHr: 173,
+          maxHr: 191,
+          elevM: 95,
+          cadence: 184,
+          workoutType: 1,
+          pauseFactor: 1.01,
+        };
+      }
+    } else if (daysFromEnd >= 32) {
+      // Post-race recovery fortnight (clear drop off peak!)
+      volumeScale = 0.56;
+      aerobicGain = 0.18;
+    } else {
+      // Current grounded winter rebuild (~76-84% of peak CTL, NOT stuck flat at peak)
+      const prog = (32 - daysFromEnd) / 32;
+      volumeScale = 0.78 + prog * 0.12;
+      aerobicGain = 0.14 + prog * 0.04;
+      isExtraEasyDay = dayOfWeek === 3 && daysFromEnd <= 14;
+    }
+
+    // Periodic recovery down-week every 4th week
+    const weekIdx = Math.floor(offset / 7);
+    if (!forcedWorkout && weekIdx % 4 === 3 && daysFromEnd > 32) {
+      volumeScale *= 0.78;
+    }
+
+    const isCoreRunDay = dayOfWeek === 0 || dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 6;
+    if (!forcedWorkout && !isCoreRunDay && !isExtraEasyDay) continue;
 
     // Derive true calendar day-of-year so northern-hemisphere summer peaks occur in Jun-Sep
-    // across both years, with realistic cool spells and heatwaves.
     const month = Number(dateIso.slice(5, 7));
     const day = Number(dateIso.slice(8, 10));
     const dayOfYear = (month - 1) * 30.4375 + day;
-    // Peak seasonal warmth centered around late July (day ~208)
     const seasonCos = Math.cos(((dayOfYear - 208) / 365.25) * 2 * Math.PI);
     const jitter = Math.sin(offset * 1.37) * 1.8 + Math.cos(offset * 0.43) * 1.1;
 
-    // Base WBGT ranges from ~9.5 C in mid-winter to ~27.8 C in peak summer
     let wbgtC = 18.4 + seasonCos * 9.2 + jitter;
-
-    // Year-2 slightly warmer August heatwave + a 12-day cool mountain trip in mid-summer
-    const daysFromEnd = totalDays - 1 - offset;
-    if (daysFromEnd >= 115 && daysFromEnd <= 129) {
-      // Mid-summer cool travel dip to clearly show rapid plasma decay vs slower thermo decay
-      wbgtC -= 9.5;
-    } else if (daysFromEnd >= 60 && daysFromEnd <= 82) {
-      // Late-summer heatwave
-      wbgtC += 3.2;
-    } else if (daysFromEnd >= 480 && daysFromEnd <= 505) {
-      // Prior-year summer peak
+    if (daysFromEnd >= 115 && daysFromEnd <= 130) {
+      wbgtC -= 9.2;
+    } else if (daysFromEnd >= 60 && daysFromEnd <= 84) {
+      wbgtC += 3.1;
+    } else if (daysFromEnd >= 475 && daysFromEnd <= 502) {
       wbgtC += 2.6;
-    } else if (daysFromEnd >= 10 && daysFromEnd <= 24) {
-      // Occasional warm midday run in recent weeks so demo sits in an informative mid-range
-      if (offset % 14 === 0 || offset % 14 === 6) {
-        wbgtC = Math.max(wbgtC, 23.6);
-      }
+    } else if (daysFromEnd >= 8 && daysFromEnd <= 22 && (offset % 14 === 0 || offset % 14 === 6)) {
+      wbgtC = Math.max(wbgtC, 22.8);
     }
 
     wbgtC = Number(Math.max(6.5, Math.min(31.8, wbgtC)).toFixed(1));
-    const airTempC = Number(Math.max(7.5, Math.min(37.5, wbgtC + 2.8 + Math.max(0, seasonCos) * 2.2)).toFixed(1));
+    const airTempC = Number(
+      Math.max(7.5, Math.min(37.5, wbgtC + 2.8 + Math.max(0, seasonCos) * 2.2)).toFixed(1)
+    );
+    // Thermal cardiac drift applied to simulated HR so our heat-adjustment engine proves realistic
+    const heatHrPenalty = wbgtC >= 20 ? Math.min(8.5, (wbgtC - 20) * 0.6) : 0;
 
-    const isLongRun = dayOfWeek === 6;
-    const isTempoDay = dayOfWeek === 2 && offset % 14 === 2;
-    const distanceKm = isLongRun
-      ? Number((14.0 + (offset % 5) * 1.4).toFixed(1))
-      : isTempoDay
-        ? Number((11.5 + (offset % 3)).toFixed(1))
-        : Number((7.2 + (offset % 4) * 1.3).toFixed(1));
-    const speedMs = isLongRun
-      ? 3.32 + (offset % 2) * 0.1
-      : isTempoDay
-        ? 3.92 + (offset % 3) * 0.1
-        : 3.45 + (offset % 3) * 0.12;
-    const durationMin = Math.round((distanceKm * 1000) / speedMs / 60);
-    const avgHr = isLongRun
-      ? 150 + (offset % 5)
-      : isTempoDay
-        ? 166 + (offset % 6)
-        : 140 + (offset % 5);
-    const elevationGainM = isLongRun ? 140 + (offset % 6) * 25 : isTempoDay ? 65 : 40 + (offset % 4) * 15;
+    let name: string;
+    let distanceKm: number;
+    let speedMs: number;
+    let avgHr: number;
+    let maxHr: number;
+    let elevationGainM: number;
+    let avgCadence: number;
+    let workoutType: number;
+    let pauseFactor = 1.03;
 
-    // Realistic training-block dip during the mid-summer travel gap to illustrate detraining
-    if (daysFromEnd >= 115 && daysFromEnd <= 125 && !isLongRun) {
-      continue;
+    if (forcedWorkout) {
+      name = forcedWorkout.name;
+      distanceKm = forcedWorkout.distanceKm;
+      speedMs = forcedWorkout.speedMs;
+      avgHr = Math.round(forcedWorkout.avgHr + heatHrPenalty * 0.5);
+      maxHr = forcedWorkout.maxHr;
+      elevationGainM = forcedWorkout.elevM;
+      avgCadence = forcedWorkout.cadence;
+      workoutType = forcedWorkout.workoutType;
+      pauseFactor = forcedWorkout.pauseFactor ?? 1.02;
+    } else if (dayOfWeek === 6) {
+      // Weekend Long Run — label strictly matches rounded km distance
+      const rawLongKm = (14.5 + (weekIdx % 3) * 2.2) * Math.min(1.18, Math.max(0.62, volumeScale));
+      distanceKm = Number(Math.max(10.0, Math.min(22.4, rawLongKm)).toFixed(1));
+      const labelKm = Math.round(distanceKm);
+      const isTrail = weekIdx % 5 === 2;
+      name = isTrail ? `River Trail ${labelKm}K` : `Long Aerobic ${labelKm}K`;
+      speedMs = (isTrail ? 3.18 : 3.38) + aerobicGain + Math.sin(offset * 0.7) * 0.05;
+      avgHr = Math.round(148 + (isTrail ? 4 : 0) + (offset % 4) + heatHrPenalty);
+      maxHr = Math.min(193, avgHr + 15 + (offset % 4));
+      elevationGainM = isTrail ? Math.round(distanceKm * 21) : Math.round(distanceKm * 6.5);
+      avgCadence = isTrail ? 170 : 174;
+      workoutType = 2; // Strava long run
+      pauseFactor = isTrail ? 1.07 : 1.04;
+    } else if (dayOfWeek === 2) {
+      // Mid-week Quality Session (Tempo / Threshold)
+      const isThreshold = weekIdx % 2 === 0;
+      distanceKm = isThreshold
+        ? Number((9.6 + (weekIdx % 3) * 0.9).toFixed(1))
+        : Number((10.8 + (weekIdx % 2) * 1.1).toFixed(1));
+      const labelKm = Math.round(distanceKm);
+      name = isThreshold ? `Steady Tempo ${labelKm}K` : `Threshold ${labelKm}K`;
+      speedMs = (isThreshold ? 3.78 : 3.88) + aerobicGain + Math.cos(offset * 0.9) * 0.06;
+      avgHr = Math.round((isThreshold ? 164 : 168) + (offset % 4) + heatHrPenalty);
+      maxHr = Math.min(194, avgHr + 13 + (offset % 3));
+      elevationGainM = Math.round(distanceKm * 5.2);
+      avgCadence = isThreshold ? 180 : 183;
+      workoutType = 3; // Strava workout
+      pauseFactor = 1.03;
+    } else if (dayOfWeek === 0) {
+      // Monday Aerobic Base Run
+      distanceKm = Number(
+        Math.max(7.2, Math.min(12.2, 9.6 * Math.min(1.18, Math.max(0.75, volumeScale)))).toFixed(1)
+      );
+      const labelKm = Math.round(distanceKm);
+      name = `Morning Base ${labelKm}K`;
+      speedMs = 3.42 + aerobicGain * 0.8 + Math.sin(offset * 1.1) * 0.05;
+      avgHr = Math.round(145 + (offset % 4) + heatHrPenalty);
+      maxHr = Math.min(190, avgHr + 13 + (offset % 3));
+      elevationGainM = Math.round(distanceKm * 6.0);
+      avgCadence = 175;
+      workoutType = 0;
+      pauseFactor = 1.05;
+    } else {
+      // Easy Recovery (Fri / Tue / Thu bonus days)
+      distanceKm = Number(
+        Math.max(5.2, Math.min(8.6, 6.8 * Math.min(1.15, Math.max(0.75, volumeScale)))).toFixed(1)
+      );
+      const labelKm = Math.round(distanceKm);
+      name = dayOfWeek === 4 ? `Easy Recovery ${labelKm}K` : `Shakeout Jog ${labelKm}K`;
+      speedMs = 3.24 + aerobicGain * 0.65 + Math.cos(offset * 0.6) * 0.04;
+      avgHr = Math.round(138 + (offset % 4) + heatHrPenalty);
+      maxHr = Math.min(184, avgHr + 12 + (offset % 3));
+      elevationGainM = Math.round(distanceKm * 4.5);
+      avgCadence = 170;
+      workoutType = 0;
+      pauseFactor = 1.06;
     }
+
+    const durationMin = Math.max(18, Math.round((distanceKm * 1000) / speedMs / 60));
+    const elapsedTimeS = Math.round(durationMin * 60 * pauseFactor);
 
     const thermalDose = computeSessionThermalDose({
       wbgtC,
@@ -846,7 +1038,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
 
     acts.push({
       id: `sample-${offset}`,
-      name: sampleNames[offset % sampleNames.length],
+      name,
       sport: "running",
       dateIso,
       distanceKm,
@@ -860,14 +1052,18 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
 
     fitnessActs.push({
       id: `sample-${offset}`,
-      name: sampleNames[offset % sampleNames.length],
+      name,
       sport: "running",
       dateIso,
       distanceKm,
       durationMin,
+      elapsedTimeS,
       elevationGainM,
       avgSpeedMs: speedMs,
       avgHr,
+      maxHr,
+      avgCadence,
+      workoutType,
       wbgtC,
     });
   }

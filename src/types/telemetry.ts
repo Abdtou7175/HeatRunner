@@ -237,12 +237,19 @@ export interface FitnessActivityPoint {
   dateIso: string;
   distanceKm: number;
   durationMin: number;
+  elapsedTimeS?: number;
   elevationGainM: number;
   avgHr: number | null;
+  maxHr?: number | null;
+  avgCadence?: number | null;
+  workoutType?: number | null; // Strava: 1=race, 2=long run, 3=workout
   wbgtC: number;
   fitnessLoad: number; // TRIMP-equivalent physiological training impulse
   stimulusBand: FitnessStimulusBand;
   loadSource: "hr" | "pace";
+  runVo2Est?: number | null;
+  vo2HeatAdjusted?: boolean;
+  vo2IsRace?: boolean;
 }
 
 export interface FitnessDayPoint {
@@ -250,6 +257,7 @@ export interface FitnessDayPoint {
   ctl: number; // 42-day Banister chronic training load (slow-building fitness)
   atl: number; // 7-day acute training load (fast-response strain / plasma responsiveness)
   tsb: number; // ctl - atl (training stress balance / freshness)
+  vo2Max?: number | null; // Smoothed physiological VO2 max estimate (mL/kg/min)
   dailyLoad: number;
   restStreakDays: number;
   activities: FitnessActivityPoint[];
@@ -263,6 +271,7 @@ export interface FitnessReport {
     atlHalfLifeDays: number;
     hrLoadSharePct: number;
     estHrMaxBpm: number;
+    hrMaxSource?: "strava_max" | "estimated";
   };
   current: {
     ctl: number;
@@ -272,6 +281,17 @@ export interface FitnessReport {
     status: FitnessStatus;
     restStreakDays: number;
     lastActivityDateIso: string | null;
+  };
+  vo2?: {
+    current: number | null;
+    delta42d: number | null;
+    peak: number | null;
+    peakDateIso: string | null;
+    sampleCount: number;
+    heatAdjustedCount: number;
+    raceCount: number;
+    excludedCount: number;
+    method: "hr_heat_adj" | "pace_est" | "none";
   };
   totals: {
     runsCount: number;

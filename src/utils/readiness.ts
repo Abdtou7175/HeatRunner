@@ -65,7 +65,7 @@ export function getReadinessMeta(
       : {
           label: "Fresh",
           shortHint: "Good day to push",
-          toneClass: "text-[#15803d]",
+          toneClass: "text-[#15803d] dark:text-[#4ade80]",
           badgeBgClass: "bg-[#15803d]",
           badgeTextClass: "text-[var(--white)]",
         };
@@ -91,7 +91,7 @@ export function getReadinessMeta(
     return {
       label: "Tired",
       shortHint: "Working hard — go easy",
-      toneClass: "text-[#b45309]",
+      toneClass: "text-[#b45309] dark:text-[#f59e0b]",
       badgeBgClass: "bg-[#b45309]",
       badgeTextClass: "text-[var(--white)]",
     };
@@ -99,7 +99,7 @@ export function getReadinessMeta(
   return {
     label: "Very tired",
     shortHint: "Take a rest day",
-    toneClass: "text-[#b91c1c]",
+    toneClass: "text-[#b91c1c] dark:text-[#f87171]",
     badgeBgClass: "bg-[#b91c1c]",
     badgeTextClass: "text-[var(--white)]",
   };

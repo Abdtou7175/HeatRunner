@@ -7,7 +7,6 @@ import type {
   AcclimatizationSyncProgress,
   FitnessActivityPoint,
   FitnessDayPoint,
-  FitnessStatus,
   FitnessStimulusBand,
   HeatAcclimatizationReport,
   HeatStressBand,
@@ -15,6 +14,12 @@ import type {
 import { useIsMobile } from "../hooks/useIsMobile";
 import { getTodayLocalIso } from "../utils/timezone";
 import { getReadinessMeta } from "../utils/readiness";
+import {
+  classifyVo2Category,
+  computeVo2Axis,
+  getReadinessScalePct,
+  getVo2ScalePct,
+} from "../utils/vo2max";
 
 export interface FitnessSummarySnapshot {
   ctl: number;
@@ -142,21 +147,6 @@ function fitnessBandLabel(band: FitnessStimulusBand): string {
       return "Base";
     default:
       return "Easy";
-  }
-}
-
-function fitnessStatusToneClass(status: FitnessStatus): string {
-  switch (status) {
-    case "Peak Form":
-      return "text-[var(--orange-safety)]";
-    case "Building":
-      return "text-[var(--cobalt)]";
-    case "Maintaining":
-      return "text-[var(--black-ink)]";
-    case "Detraining":
-      return "text-[var(--grey-dark)]";
-    default:
-      return "text-[var(--grey-mid)]";
   }
 }
 
@@ -527,6 +517,30 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   }, [fitnessWindowStats.peakCtl]);
   const fitnessYAxisMax = fitnessAxis.max;
 
+  const vo2Summary = useMemo(() => {
+    if (!fitnessReport?.vo2 || fitnessReport.vo2.current == null) {
+      return null;
+    }
+    const current = fitnessReport.vo2.current;
+    const { category, toneClass } = classifyVo2Category(current);
+    return {
+      current,
+      delta42d: fitnessReport.vo2.delta42d,
+      peak: fitnessReport.vo2.peak,
+      peakDateIso: fitnessReport.vo2.peakDateIso,
+      sampleCount: fitnessReport.vo2.sampleCount,
+      heatAdjustedCount: fitnessReport.vo2.heatAdjustedCount,
+      raceCount: fitnessReport.vo2.raceCount,
+      excludedCount: fitnessReport.vo2.excludedCount,
+      method: fitnessReport.vo2.method,
+      hrMaxSource: fitnessReport.model.hrMaxSource ?? "estimated",
+      estHrMaxBpm: fitnessReport.model.estHrMaxBpm,
+      category,
+      toneClass,
+      scalePct: getVo2ScalePct(current),
+    };
+  }, [fitnessReport]);
+
   const activeFitnessDay = useMemo<FitnessDayPoint | null>(() => {
     if (visibleFitnessDays.length === 0) return null;
     if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visibleFitnessDays.length) {
@@ -819,6 +833,100 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     return { x, yC };
   }, [hoverIdx, visibleFitnessDays, fitnessYAxisMax, plotW, plotH, PAD_L, PAD_T]);
 
+  const VO2_H = isMobile ? 185 : 175;
+  const vo2PlotH = VO2_H - PAD_T - PAD_B;
+
+  const vo2ChartGeometry = useMemo(() => {
+    const n = visibleFitnessDays.length;
+    const validCurveVals = visibleFitnessDays
+      .map((d) => d.vo2Max)
+      .filter((v): v is number => v != null && Number.isFinite(v));
+
+    if (n < 2 || validCurveVals.length < 2) {
+      return {
+        hasData: false,
+        axis: { min: 40, max: 60, ticks: [40, 45, 50, 55, 60] },
+        linePath: "",
+        areaPath: "",
+        rawDots: [] as Array<{ x: number; y: number; idx: number; isRace: boolean; heatAdj: boolean }>,
+        xTicks: [] as Array<{ x: number; label: string }>,
+        hoverPoint: null as null | { x: number; y: number },
+      };
+    }
+
+    let minVal = Math.min(...validCurveVals);
+    let maxVal = Math.max(...validCurveVals);
+    for (const d of visibleFitnessDays) {
+      for (const a of d.activities) {
+        if (a.runVo2Est != null && a.runVo2Est >= minVal - 4 && a.runVo2Est <= maxVal + 4) {
+          if (a.runVo2Est < minVal) minVal = a.runVo2Est;
+          if (a.runVo2Est > maxVal) maxVal = a.runVo2Est;
+        }
+      }
+    }
+
+    const axis = computeVo2Axis(minVal, maxVal);
+    const span = Math.max(1, axis.max - axis.min);
+    const xOf = (i: number) => PAD_L + (i / (n - 1)) * plotW;
+    const yOf = (val: number) =>
+      PAD_T + vo2PlotH - (Math.max(0, Math.min(span, val - axis.min)) / span) * vo2PlotH;
+
+    const linePts: string[] = [];
+    let firstX: number | null = null;
+    let lastX: number | null = null;
+    const rawDots: Array<{ x: number; y: number; idx: number; isRace: boolean; heatAdj: boolean }> = [];
+
+    for (let i = 0; i < n; i++) {
+      const d = visibleFitnessDays[i];
+      const x = xOf(i);
+      if (d.vo2Max != null && Number.isFinite(d.vo2Max)) {
+        const y = yOf(d.vo2Max);
+        linePts.push(`${firstX === null ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+        if (firstX === null) firstX = x;
+        lastX = x;
+      }
+      for (const a of d.activities) {
+        if (a.runVo2Est != null && Number.isFinite(a.runVo2Est)) {
+          // Only render anchor dots that fall within a reasonable band around the chart axis
+          if (a.runVo2Est >= axis.min && a.runVo2Est <= axis.max) {
+            rawDots.push({
+              x,
+              y: yOf(a.runVo2Est),
+              idx: i,
+              isRace: Boolean(a.vo2IsRace),
+              heatAdj: Boolean(a.vo2HeatAdjusted),
+            });
+          }
+        }
+      }
+    }
+
+    const linePath = linePts.join(" ");
+    const baseBottom = (PAD_T + vo2PlotH).toFixed(1);
+    const areaPath =
+      linePath && firstX !== null && lastX !== null
+        ? `${linePath} L${lastX.toFixed(1)},${baseBottom} L${firstX.toFixed(1)},${baseBottom} Z`
+        : "";
+
+    let hoverPoint: { x: number; y: number } | null = null;
+    if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
+      const hd = visibleFitnessDays[hoverIdx];
+      if (hd.vo2Max != null && Number.isFinite(hd.vo2Max)) {
+        hoverPoint = { x: xOf(hoverIdx), y: yOf(hd.vo2Max) };
+      }
+    }
+
+    return {
+      hasData: Boolean(linePath),
+      axis,
+      linePath,
+      areaPath,
+      rawDots,
+      xTicks: fitnessChartGeometry.xTicks,
+      hoverPoint,
+    };
+  }, [visibleFitnessDays, fitnessChartGeometry.xTicks, hoverIdx, plotW, vo2PlotH, PAD_L, PAD_T]);
+
   const fitnessBandRows: Array<{
     key: FitnessStimulusBand;
     label: string;
@@ -952,11 +1060,13 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 {viewMode === "fitness" ? (
                   <p>
                     Uses the <strong className="text-[var(--black-ink)]">Banister impulse-response</strong>{" "}
-                    model on your outdoor Strava log: heart-rate reserve TRIMP (or relative pace and
-                    grade when HR is missing) feeds a slow{" "}
-                    <strong className="text-[var(--black-ink)]">42-day Fitness (CTL)</strong> curve
-                    and fast <strong className="text-[var(--black-ink)]">7-day Acute (ATL)</strong>{" "}
-                    curve. Half-life is ~29 days for aerobic fitness and ~5 days for acute load.
+                    model on your outdoor Strava log (42-day aerobic fitness, 7-day acute fatigue) to
+                    classify readiness.{" "}
+                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> pairs
+                    Daniels-Gilbert pace cost with Swain heart-rate reserve anchored to your Strava{" "}
+                    <code className="text-[10px]">max_heartrate</code>, adjusts warm runs for cardiac
+                    drift using WBGT, filters stop-and-go and steep trail runs, and smooths gains over
+                    ~6–8 weeks.
                   </p>
                 ) : (
                   <p>
@@ -1477,8 +1587,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         fitnessReport &&
         (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
           <div className="mt-5 sm:mt-6">
-            {/* Open 2-Score Hero Row — Form/Readiness & Current Fitness, zero boxes */}
-            <div className="pb-5 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-0 border-b border-[var(--black-ink)]/12">
+            {/* Open 2-Score Hero Row — Readiness + Harmonious Scale | Est. VO2 max + Harmonious Scale */}
+            <div className="pb-5 grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-0 border-b border-[var(--panel-border)]">
               {(() => {
                 const readiness = getReadinessMeta(
                   fitnessReport.current.tsb,
@@ -1488,50 +1598,145 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     peakCtl: fitnessWindowStats.peakCtl,
                   }
                 );
+                const readinessPct = getReadinessScalePct(fitnessReport.current.tsb);
                 return (
-                  <div className="sm:pr-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <span
-                        className={`font-display text-3xl sm:text-[38px] font-extrabold tracking-tight leading-none ${readiness.toneClass}`}
-                      >
-                        {readiness.label}
-                      </span>
-                      <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] leading-snug">
-                        {readiness.shortHint}
+                  <div className="md:pr-8 flex flex-col justify-between gap-3">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                        <span className="font-display text-3xl sm:text-[36px] font-extrabold tracking-tight leading-none text-[var(--black-ink)]">
+                          {readiness.label}
+                        </span>
+                        <span className="text-[11px] text-[var(--grey-mid)] leading-snug">
+                          {readiness.shortHint}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                        {isDemo ? "Demo feel" : "How you feel"}
                       </span>
                     </div>
-                    <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">
-                      {isDemo ? "Demo feel" : "How you feel"}
-                    </span>
+
+                    {/* Harmonious Readiness Scale with Current Position Arrow */}
+                    <div className="pt-0.5">
+                      <div className="relative h-2.5 w-full" aria-hidden="true">
+                        <div
+                          className="absolute top-0 -translate-x-1/2 flex flex-col items-center transition-all duration-300"
+                          style={{ left: `${readinessPct}%` }}
+                        >
+                          <span className="w-0 h-0 border-x-[4.5px] border-t-[6px] border-x-transparent border-t-[var(--black-ink)]" />
+                        </div>
+                      </div>
+                      <div
+                        className="relative h-2 w-full overflow-hidden"
+                        role="img"
+                        aria-label={`Readiness scale showing ${readiness.label}`}
+                        style={{
+                          background:
+                            "linear-gradient(90deg, #5d6068 0%, #83868e 26%, #b8b2a2 52%, #d9915d 78%, #dc5829 100%)",
+                        }}
+                      >
+                        {[14, 36, 64, 86].map((tick) => (
+                          <span
+                            key={tick}
+                            className="absolute top-0 bottom-0 w-px bg-[var(--white)]/65"
+                            style={{ left: `${tick}%` }}
+                            aria-hidden="true"
+                          />
+                        ))}
+                        <span
+                          className="absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-[var(--black-ink)] transition-all duration-300"
+                          style={{ left: `${readinessPct}%` }}
+                        />
+                      </div>
+                      <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                        <span>Tired</span>
+                        <span>Steady</span>
+                        <span>Fresh</span>
+                        <span>Peaking</span>
+                      </div>
+                    </div>
                   </div>
                 );
               })()}
 
-              <div className="pt-4 border-t border-[var(--black-ink)]/12 sm:pt-0 sm:border-t-0 sm:border-l sm:border-[var(--black-ink)]/12 sm:pl-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                  <span className="font-display text-4xl sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
-                    {fitnessReport.current.ctl.toFixed(1)}
+              {/* Estimated VO2 Max + Harmonious Scale */}
+              <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:pl-8 flex flex-col justify-between gap-3">
+                <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                    <span className="font-display text-3xl sm:text-[36px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                      {vo2Summary ? vo2Summary.current.toFixed(1) : "--"}
+                    </span>
+                    {vo2Summary ? (
+                      <span className={`text-xs font-bold leading-snug ${vo2Summary.toneClass}`}>
+                        {vo2Summary.category}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-[var(--grey-mid)]">Needs outdoor runs</span>
+                    )}
+                    {vo2Summary?.delta42d != null && Math.abs(vo2Summary.delta42d) >= 0.2 && (
+                      <span className="text-[11px] text-[var(--grey-mid)] tabular-nums">
+                        {vo2Summary.delta42d > 0
+                          ? `+${vo2Summary.delta42d.toFixed(1)}`
+                          : vo2Summary.delta42d.toFixed(1)}{" "}
+                        vs 6w
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                    {isDemo ? "Demo VO2 max" : "Est. VO2 max"}
                   </span>
-                  <div className="flex flex-col">
-                    <span
-                      className={`text-xs sm:text-[13px] font-bold leading-snug ${fitnessStatusToneClass(
-                        fitnessReport.current.status
-                      )}`}
-                    >
-                      {fitnessReport.current.status}
+                </div>
+
+                <div className="pt-0.5">
+                  <div className="relative h-2.5 w-full" aria-hidden="true">
+                    {vo2Summary && (
+                      <div
+                        className="absolute top-0 -translate-x-1/2 flex flex-col items-center transition-all duration-300"
+                        style={{ left: `${vo2Summary.scalePct}%` }}
+                      >
+                        <span className="w-0 h-0 border-x-[4.5px] border-t-[6px] border-x-transparent border-t-[var(--black-ink)]" />
+                      </div>
+                    )}
+                  </div>
+                  <div
+                    className="relative h-2 w-full overflow-hidden"
+                    role="img"
+                    aria-label={
+                      vo2Summary
+                        ? `VO2 max scale showing ${vo2Summary.current.toFixed(1)} (${vo2Summary.category})`
+                        : "VO2 max scale unavailable"
+                    }
+                    style={{
+                      background:
+                        "linear-gradient(90deg, #525965 0%, #737b87 28%, #a6a8a2 52%, #c99d6e 76%, #dc5829 100%)",
+                    }}
+                  >
+                    {[25, 45, 62.5, 80].map((tick) => (
+                      <span
+                        key={tick}
+                        className="absolute top-0 bottom-0 w-px bg-[var(--white)]/65"
+                        style={{ left: `${tick}%` }}
+                        aria-hidden="true"
+                      />
+                    ))}
+                    {vo2Summary && (
+                      <span
+                        className="absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-[var(--black-ink)] transition-all duration-300"
+                        style={{ left: `${vo2Summary.scalePct}%` }}
+                      />
+                    )}
+                  </div>
+                  <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                    <span>30 · Fair</span>
+                    <span>
+                      {vo2Summary?.heatAdjustedCount
+                        ? "Heat-adj."
+                        : vo2Summary?.method === "pace_est"
+                          ? "Pace est."
+                          : "48 · Very good"}
                     </span>
-                    <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
-                      {fitnessReport.current.delta7dCtl > 0
-                        ? `+${fitnessReport.current.delta7dCtl.toFixed(1)} past 7d`
-                        : fitnessReport.current.delta7dCtl < 0
-                          ? `${fitnessReport.current.delta7dCtl.toFixed(1)} past 7d`
-                          : "Steady over 7d"}
-                    </span>
+                    <span>62+ · Superior</span>
                   </div>
                 </div>
-                <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">
-                  {isDemo ? "Demo fitness" : "Current fitness"}
-                </span>
               </div>
             </div>
 
@@ -1809,8 +2014,193 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             </div>
 
+            {/* VO2 Max Over Time Chart — synced to range window & day hover scrub */}
+            {vo2ChartGeometry.hasData && (
+              <div className="mt-6 pt-5 border-t border-[var(--panel-border)]">
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1.5 pb-1.5">
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
+                    <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
+                      VO2 max over time
+                    </h3>
+                    {activeFitnessDay && activeFitnessDay.vo2Max != null && (
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs tabular-nums">
+                        <strong className="text-[var(--black-ink)]">
+                          {formatShortDate(activeFitnessDay.dateIso, showYearInDates)}
+                        </strong>
+                        <span className="text-[var(--orange-safety)] font-bold">
+                          {activeFitnessDay.vo2Max.toFixed(1)} mL/kg/min
+                        </span>
+                        {(() => {
+                          const anchor = activeFitnessDay.activities.find(
+                            (a) => a.runVo2Est != null
+                          );
+                          if (!anchor) return null;
+                          return (
+                            <span className="text-[11px] text-[var(--grey-mid)] truncate max-w-full">
+                              Run est. <strong className="text-[var(--black-ink)]">{anchor.runVo2Est!.toFixed(1)}</strong>
+                              {anchor.vo2IsRace ? " · race" : anchor.vo2HeatAdjusted ? " · heat-adj." : ""}
+                            </span>
+                          );
+                        })()}
+                      </div>
+                    )}
+                  </div>
+                  {vo2Summary && (
+                    <span className="text-[11px] text-[var(--grey-mid)] tabular-nums whitespace-nowrap shrink-0">
+                      {vo2Summary.hrMaxSource === "strava_max"
+                        ? `HRmax ${vo2Summary.estHrMaxBpm} bpm`
+                        : `Est. HRmax ${vo2Summary.estHrMaxBpm} bpm`}
+                      {vo2Summary.sampleCount > 0
+                        ? ` · ${vo2Summary.sampleCount} qualifying`
+                        : ""}
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-1.5 w-full overflow-hidden">
+                  <svg
+                    viewBox={`0 0 ${W} ${VO2_H}`}
+                    className="w-full h-auto block select-none cursor-crosshair touch-pan-y"
+                    onPointerDown={handlePointerDown}
+                    onPointerMove={handlePointerMove}
+                    onTouchMove={handleTouchMove}
+                    onMouseLeave={() => {
+                      if (!isMobile) setHoverIdx(null);
+                    }}
+                    role="img"
+                    aria-label="VO2 max over time chart"
+                  >
+                    <defs>
+                      <linearGradient id="vo2AreaFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#e86231" stopOpacity="0.18" />
+                        <stop offset="100%" stopColor="#e86231" stopOpacity="0.01" />
+                      </linearGradient>
+                    </defs>
+
+                    {/* Horizontal Gridlines & Y-Axis Labels */}
+                    {vo2ChartGeometry.axis.ticks.map((val, tIdx) => {
+                      const span = Math.max(1, vo2ChartGeometry.axis.max - vo2ChartGeometry.axis.min);
+                      const frac = (val - vo2ChartGeometry.axis.min) / span;
+                      const y = PAD_T + vo2PlotH - frac * vo2PlotH;
+                      return (
+                        <g key={`vo2-tick-${val}`}>
+                          <line
+                            x1={PAD_L}
+                            x2={W - PAD_R}
+                            y1={y}
+                            y2={y}
+                            stroke="var(--black-ink)"
+                            strokeOpacity={tIdx === 0 ? 0.5 : 0.14}
+                            strokeWidth={tIdx === 0 ? 1.2 : 1}
+                            strokeDasharray={tIdx === 0 ? undefined : "3 3"}
+                          />
+                          <text
+                            x={PAD_L - 6}
+                            y={y + 3.5}
+                            textAnchor="end"
+                            fontSize={isMobile ? "10.5" : "10"}
+                            fill="var(--grey-dark)"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {val}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Subtle raw qualifying run anchor dots behind the smooth physiological curve */}
+                    {vo2ChartGeometry.rawDots.map((dot, dIdx) => (
+                      <circle
+                        key={`vo2-dot-${dot.idx}-${dIdx}`}
+                        cx={dot.x}
+                        cy={dot.y}
+                        r={dot.isRace ? (isMobile ? "4" : "3.6") : isMobile ? "2.6" : "2.3"}
+                        fill={dot.isRace ? "var(--orange-safety)" : "var(--grey-dark)"}
+                        fillOpacity={
+                          hoverIdx === dot.idx
+                            ? 0.95
+                            : dot.isRace
+                              ? 0.85
+                              : 0.32
+                        }
+                        stroke={dot.isRace ? "var(--white)" : "none"}
+                        strokeWidth={dot.isRace ? "1" : "0"}
+                      />
+                    ))}
+
+                    {/* Smooth VO2 max curve */}
+                    {vo2ChartGeometry.linePath && (
+                      <>
+                        <path d={vo2ChartGeometry.areaPath} fill="url(#vo2AreaFill)" />
+                        <path
+                          d={vo2ChartGeometry.linePath}
+                          fill="none"
+                          stroke="#e86231"
+                          strokeWidth={isMobile ? "2.2" : range === "730" ? "2" : "2.4"}
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+                      </>
+                    )}
+
+                    {/* X-Axis Labels */}
+                    {vo2ChartGeometry.xTicks.map((t, idx, arr) => {
+                      const isFirst = idx === 0;
+                      const isNearRight = idx === arr.length - 1 && W - PAD_R - t.x < 28;
+                      const anchor = isFirst ? "start" : isNearRight ? "end" : "middle";
+                      return (
+                        <g key={`vo2-x-${t.label}-${idx}`}>
+                          <line
+                            x1={t.x}
+                            x2={t.x}
+                            y1={PAD_T + vo2PlotH}
+                            y2={PAD_T + vo2PlotH + 5}
+                            stroke="var(--black-ink)"
+                            strokeOpacity="0.4"
+                          />
+                          <text
+                            x={t.x}
+                            y={VO2_H - 7}
+                            textAnchor={anchor}
+                            fontSize="10.5"
+                            fill="var(--grey-dark)"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {t.label}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Interactive Crosshair Probe */}
+                    {vo2ChartGeometry.hoverPoint && (
+                      <g pointerEvents="none">
+                        <line
+                          x1={vo2ChartGeometry.hoverPoint.x}
+                          x2={vo2ChartGeometry.hoverPoint.x}
+                          y1={PAD_T}
+                          y2={PAD_T + vo2PlotH}
+                          stroke="var(--black-ink)"
+                          strokeWidth="1.1"
+                          strokeDasharray="2 2"
+                        />
+                        <circle
+                          cx={vo2ChartGeometry.hoverPoint.x}
+                          cy={vo2ChartGeometry.hoverPoint.y}
+                          r={isMobile ? "4.6" : "4.2"}
+                          fill="var(--orange-safety)"
+                          stroke="var(--black-ink)"
+                          strokeWidth="1.5"
+                        />
+                      </g>
+                    )}
+                  </svg>
+                </div>
+              </div>
+            )}
+
             {/* Open Stimulus Breakdown — full width, zero nested boxes */}
-            <div className="mt-6 pt-6 border-t border-[var(--black-ink)]/15">
+            <div className="mt-6 pt-5 border-t border-[var(--panel-border)]">
               <div className="flex items-baseline justify-between gap-2 pb-2.5">
                 <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
                   Training stimulus

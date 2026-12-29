@@ -15,6 +15,10 @@ export interface StravaLightweightActivity {
   startLat: number | null;
   startLon: number | null;
   avgHr: number | null;
+  maxHr: number | null;
+  elapsedTimeS: number | null;
+  avgCadence: number | null;
+  workoutType: number | null;
 }
 
 export interface StravaModalActivityItem {
@@ -159,6 +163,29 @@ export function normalizeStravaList(
         Number.isFinite(a.average_heartrate) &&
         a.average_heartrate > 40
           ? Math.round(a.average_heartrate)
+          : null,
+      maxHr:
+        typeof a.max_heartrate === "number" &&
+        Number.isFinite(a.max_heartrate) &&
+        a.max_heartrate >= 110 &&
+        a.max_heartrate <= 230
+          ? Math.round(a.max_heartrate)
+          : null,
+      elapsedTimeS:
+        typeof a.elapsed_time === "number" &&
+        Number.isFinite(a.elapsed_time) &&
+        a.elapsed_time >= movingS
+          ? Math.round(a.elapsed_time)
+          : Math.round(movingS),
+      avgCadence:
+        typeof a.average_cadence === "number" &&
+        Number.isFinite(a.average_cadence) &&
+        a.average_cadence > 30
+          ? Number(a.average_cadence.toFixed(1))
+          : null,
+      workoutType:
+        typeof a.workout_type === "number" && Number.isFinite(a.workout_type)
+          ? Math.round(a.workout_type)
           : null,
     });
   }
