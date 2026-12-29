@@ -1191,12 +1191,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     <strong className="text-[var(--black-ink)]">Condition</strong> is purely how
                     fresh your legs are today, based on your fitness, days since your last run, and
                     how hard that run was.{" "}
-                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> fits a
-                    robust Firstbeat-style line across your runs (heart rate vs. flat pace,
-                    including easy runs ≥62% HRmax) and extrapolates it to your max heart rate—so
-                    every run estimates full-effort capacity rather than scoring easy days low.
-                    Anchored by a Daniels-Gilbert pace floor and shielded from heavy-block fatigue
-                    masking.
+                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> extrapolates
+                    each run&apos;s heart rate and flat pace to your max heart rate, strips isolated
+                    outlier spikes with no nearby peers, and draws a smooth upper-envelope curve
+                    along your clean runs—calm during sparse periods and responsive both up and down
+                    during active blocks.
                   </p>
                 ) : (
                   <p>

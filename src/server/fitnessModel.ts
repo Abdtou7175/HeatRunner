@@ -13,20 +13,18 @@ const ATL_TAU_DAYS = 7; // fast acute strain / rapid plasma-volume responsivenes
 const CTL_HALF_LIFE_DAYS = Number((CTL_TAU_DAYS * Math.LN2).toFixed(1)); // ~29.1 days
 const ATL_HALF_LIFE_DAYS = Number((ATL_TAU_DAYS * Math.LN2).toFixed(1)); // ~4.9 days
 
-// VO2 max state kinetics — Firstbeat-inspired robust upper-band extrapolation:
-// - Learns the athlete's own (HR -> flat-equivalent speed) slope across a 70-day rolling window
-//   (including steady aerobic runs >= 68% HRmax so easy runs anchor the slope without lowering VO2).
-// - Uses the IQR-trimmed 80th percentile of efficiency residuals (v - slope * HR) instead of the
-//   mean line so tired/hot/warmup runs below the line never drag VO2 max down, while isolated
-//   optical HR/GPS spikes (e.g. 68-70 on sparse early history) are cleanly rejected.
-// - Couples confidence & responsiveness to chronic training load (CTL) and sample density:
-//   sparse early data cannot spike wildly; active building blocks lift cleanly without fatigue dips.
-const VO2_REG_WINDOW_DAYS = 70;
-const VO2_HALF_LIFE_DAYS = 35;
-const VO2_TAU_UP_DAYS = 14;
-const VO2_TAU_DOWN_DAYS = 45;
-const VO2_DETRAIN_DELAY_DAYS = 10;
-const VO2_DETRAIN_PER_DAY = 0.06; // mL/kg/min/day after delay (capped to realistic floor)
+// VO2 max curve parameters — isolated-spike rejection + smooth zero-phase upper-envelope curve:
+// - Keeps the athlete's learned (HR -> flat speed) regression slope to extrapolate every run.
+// - Rejects isolated high-end glitch spikes (single outliers or optical HR pairs) relative to
+//   their local neighborhood while keeping real peak clusters supported by peer runs.
+// - Tracks the clean upper envelope smoothly both up and down with zero phase lag (calm
+//   62nd-percentile anchor during sparse gaps, ramping up to ~94th percentile during dense blocks).
+const VO2_REG_WINDOW_DAYS = 42;
+const VO2_HALF_LIFE_DAYS = 18;
+const VO2_KERNEL_SIGMA_DAYS = 17;
+const VO2_SMOOTH_SIGMA_DAYS = 14;
+const VO2_SPARSE_PERCENTILE = 0.62;
+const VO2_DENSE_PERCENTILE = 0.94;
 
 // Normalization divisor so steady aerobic running (HRR ~ 0.72) yields ~1.0 load pt/min
 const BANISTER_REF_HRR = 0.72;
@@ -65,6 +63,15 @@ function percentile(values: number[], p: number): number {
   return sorted[idx];
 }
 
+function percentileLinear(values: number[], p: number): number {
+  if (values.length === 0) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const pos = (sorted.length - 1) * Math.max(0, Math.min(1, p));
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
 function weightedPercentile(items: Array<{ value: number; weight: number }>, p: number): number {
   if (items.length === 0) return 0;
   const sorted = items.slice().sort((a, b) => a.value - b.value);
@@ -72,11 +79,117 @@ function weightedPercentile(items: Array<{ value: number; weight: number }>, p: 
   if (totalW <= 0) return sorted[sorted.length - 1].value;
   const target = totalW * Math.max(0, Math.min(1, p));
   let acc = 0;
-  for (const x of sorted) {
-    acc += x.weight;
-    if (acc >= target) return x.value;
+  for (let i = 0; i < sorted.length; i++) {
+    const prevAcc = acc;
+    acc += sorted[i].weight;
+    if (acc >= target) {
+      if (i === 0) return sorted[0].value;
+      const frac = (target - prevAcc) / Math.max(1e-6, sorted[i].weight);
+      return sorted[i - 1].value + (sorted[i].value - sorted[i - 1].value) * Math.min(1, Math.max(0, frac));
+    }
   }
   return sorted[sorted.length - 1].value;
+}
+
+/**
+ * Computes a smooth, zero-phase outlier-trimmed upper-envelope curve from per-run VO2 dots:
+ * 1. Drops isolated high spikes (lone glitches or small HR-dropout pairs) lacking peer support.
+ * 2. Evaluates a Gaussian-weighted rolling upper percentile each day (calm during sparse gaps,
+ *    tracking the clean upper edge during active training blocks both up and down).
+ * 3. Applies a light symmetric Gaussian smoothing pass so the curve glides fluidly without lag.
+ */
+function computeVo2EnvelopeCurve(
+  dots: Array<{ dayOffset: number; value: number }>,
+  totalDays: number
+): Array<number | null> {
+  if (dots.length === 0 || totalDays <= 0) {
+    return new Array<number | null>(Math.max(0, totalDays)).fill(null);
+  }
+
+  // Stage 1: isolated high-end spike rejection using local neighborhood peers
+  const clean = dots.filter((p, idx) => {
+    if (dots.length < 5) return true;
+    const neighbors = dots
+      .map((q, j) => ({ j, dist: Math.abs(q.dayOffset - p.dayOffset), v: q.value }))
+      .filter((x) => x.j !== idx)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 11)
+      .map((x) => x.v)
+      .sort((a, b) => a - b);
+
+    const med = percentileLinear(neighbors, 0.5);
+    const q1 = percentileLinear(neighbors, 0.25);
+    const q3 = percentileLinear(neighbors, 0.75);
+    const iqr = Math.max(3.5, q3 - q1);
+    const top2 = neighbors.length >= 2 ? neighbors[neighbors.length - 2] : neighbors[0];
+    const top3 = neighbors.length >= 3 ? neighbors[neighbors.length - 3] : top2;
+
+    if ((p.value > top2 + 4.5 && p.value > med + 6.5) || (p.value > top3 + 7.5 && p.value > q3 + 1.5 * iqr)) {
+      return false;
+    }
+    if (p.value > med + 16) return false;
+    return true;
+  });
+
+  const activeDots = clean.length > 0 ? clean : dots;
+
+  // Stage 2: daily rolling adaptive upper-envelope target
+  const raw = new Array<number>(totalDays);
+  const inv2SigmaSq = 0.5 / (VO2_KERNEL_SIGMA_DAYS * VO2_KERNEL_SIGMA_DAYS);
+  const maxKernelDist = VO2_KERNEL_SIGMA_DAYS * 3.1;
+
+  for (let t = 0; t < totalDays; t++) {
+    const items: Array<{ value: number; weight: number }> = [];
+    let density = 0;
+    for (let i = 0; i < activeDots.length; i++) {
+      const dt = t - activeDots[i].dayOffset;
+      if (Math.abs(dt) > maxKernelDist) continue;
+      const w = Math.exp(-(dt * dt) * inv2SigmaSq);
+      if (w > 0.01) {
+        items.push({ value: activeDots[i].value, weight: w });
+        density += w;
+      }
+    }
+
+    const near = activeDots
+      .slice()
+      .sort((a, b) => Math.abs(a.dayOffset - t) - Math.abs(b.dayOffset - t))
+      .slice(0, Math.min(6, activeDots.length))
+      .map((x) => x.value);
+    const sparseAnchor = percentileLinear(near, VO2_SPARSE_PERCENTILE);
+
+    if (items.length === 0 || density < 0.75) {
+      raw[t] = sparseAnchor;
+    } else {
+      const p =
+        VO2_SPARSE_PERCENTILE +
+        Math.min(1, Math.max(0, (density - 1.2) / 3.0)) *
+          (VO2_DENSE_PERCENTILE - VO2_SPARSE_PERCENTILE);
+      const denseVal = weightedPercentile(items, p);
+      const blend = Math.min(1, Math.max(0, (density - 0.75) / 1.5));
+      raw[t] = sparseAnchor * (1 - blend) + denseVal * blend;
+    }
+  }
+
+  // Stage 3: symmetric zero-phase Gaussian smoothing pass
+  const smooth = new Array<number | null>(totalDays);
+  const rad = Math.ceil(VO2_SMOOTH_SIGMA_DAYS * 3);
+  const inv2SmoothSq = 0.5 / (VO2_SMOOTH_SIGMA_DAYS * VO2_SMOOTH_SIGMA_DAYS);
+  for (let t = 0; t < totalDays; t++) {
+    let num = 0;
+    let den = 0;
+    const lo = Math.max(0, t - rad);
+    const hi = Math.min(totalDays - 1, t + rad);
+    for (let u = lo; u <= hi; u++) {
+      const d = t - u;
+      const w = Math.exp(-(d * d) * inv2SmoothSq);
+      num += raw[u] * w;
+      den += w;
+    }
+    smooth[t] = den > 0 ? Math.max(24, Math.min(86, num / den)) : null;
+  }
+
+  return smooth;
 }
 
 /**
@@ -139,14 +252,14 @@ function fitFirstbeatRegression(
     const vals = interceptItems.map((x) => x.value).sort((a, b) => a - b);
     const q1 = percentile(vals, 0.25);
     const q3 = percentile(vals, 0.75);
-    const iqr = Math.max(12, q3 - q1);
-    const upperFence = q3 + 1.5 * iqr;
+    const iqr = Math.max(8, q3 - q1);
+    const upperFence = q3 + 1.25 * iqr;
     const filtered = interceptItems.filter((x) => x.value <= upperFence);
     if (filtered.length >= 3) cleanItems = filtered;
   }
 
-  // Upper steady-state band: 80th percentile when well-sampled (>= 5 runs), median when sparse!
-  const targetP = cleanItems.length >= 6 ? 0.8 : cleanItems.length >= 4 ? 0.65 : 0.5;
+  // Smooth upper-edge target: 88th percentile when well-sampled (>= 5 runs), median when sparse
+  const targetP = cleanItems.length >= 5 ? 0.88 : cleanItems.length >= 4 ? 0.72 : 0.5;
   const intercept = weightedPercentile(
     cleanItems.map((x) => ({ value: x.value, weight: x.weight })),
     targetP
@@ -155,7 +268,7 @@ function fitFirstbeatRegression(
   const vMax = Math.max(140, Math.min(430, intercept + slope * hrMax));
   const rawVo2 = danielsVo2Cost(vMax);
   const maxPaceFloor = obs.reduce((m, o) => Math.max(m, o.paceFloor), 0);
-  const vo2Max = Math.max(24, Math.min(86, Math.max(rawVo2, maxPaceFloor)));
+  const vo2Max = Math.max(24, Math.min(86, rawVo2));
 
   return { intercept, slope, vo2Max, maxPaceFloor };
 }
@@ -534,27 +647,33 @@ export function computeFitnessReport(opts: {
   }
   const seedDailyLoad = earlyLoadSum / Math.max(1, Math.min(28, windowDays + warmupDays));
 
-  // Seed VO2 max conservatively from the MEDIAN of early runs (totally immune to 68/70 glitches!)
+  // Baseline VO2 anchor (median of earliest IQR-trimmed runs) solely to stop extreme
+  // initial optical HR glitches (e.g., 68-70) from skewing the learned (HR -> speed) slope.
   const allVo2Sorted = scoredItems
     .filter((s) => s.vo2Result !== null)
     .sort((a, b) => a.point.dateIso.localeCompare(b.point.dateIso));
-  const earlyVals = allVo2Sorted
-    .slice(0, Math.min(12, allVo2Sorted.length))
-    .map((s) => s.vo2Result!.vo2);
-  let vo2State: number | null = earlyVals.length > 0 ? percentile(earlyVals, 0.5) : null;
-  const vo2MinFloor = 28;
+  const rawEarlyVals = allVo2Sorted
+    .slice(0, Math.min(10, allVo2Sorted.length))
+    .map((s) => s.vo2Result!.vo2)
+    .sort((a, b) => a - b);
+  let earlyTrimmed = rawEarlyVals;
+  if (rawEarlyVals.length >= 4) {
+    const q1 = percentile(rawEarlyVals, 0.25);
+    const q3 = percentile(rawEarlyVals, 0.75);
+    const iqr = Math.max(4, q3 - q1);
+    const filt = rawEarlyVals.filter((v) => v <= q3 + 1.2 * iqr);
+    if (filt.length >= 2) earlyTrimmed = filt;
+  }
+  const slopeRefVo2: number | null = earlyTrimmed.length > 0 ? percentile(earlyTrimmed, 0.5) : null;
 
   const ctlAlpha = 1 - Math.exp(-1 / CTL_TAU_DAYS);
   const atlAlpha = 1 - Math.exp(-1 / ATL_TAU_DAYS);
-  const vo2AlphaUp = 1 - Math.exp(-1 / VO2_TAU_UP_DAYS);
-  const vo2AlphaDown = 1 - Math.exp(-1 / VO2_TAU_DOWN_DAYS);
   const vo2DecayRate = Math.LN2 / VO2_HALF_LIFE_DAYS;
 
   let ctl = seedDailyLoad;
   let atl = seedDailyLoad;
   let restStreakDays = 0;
   let lastActivityDateIso: string | null = null;
-  const ctlHistory: number[] = [];
   const regBuf: Array<{
     offset: number;
     hr: number;
@@ -562,6 +681,7 @@ export function computeFitnessReport(opts: {
     weight: number;
     paceFloor: number;
   }> = [];
+  const extractedVo2Dots: Array<{ dayOffset: number; value: number }> = [];
 
   const totalSimDays = windowDays + warmupDays;
   const timeline: FitnessDayPoint[] = [];
@@ -581,96 +701,58 @@ export function computeFitnessReport(opts: {
     ctl = ctl + (dailyLoad - ctl) * ctlAlpha;
     atl = atl + (dailyLoad - atl) * atlAlpha;
     const tsb = ctl - atl;
-    ctlHistory.push(ctl);
-    const prev28dCtl = ctlHistory.length >= 29 ? ctlHistory[ctlHistory.length - 29] : ctlHistory[0];
 
-    // Prune rolling 70-day regression buffer
-    while (regBuf.length > 0 && offset - regBuf[0].offset > VO2_REG_WINDOW_DAYS) {
+    // Keep rolling slope window (retain last 4 clean runs across sparse gaps)
+    while (regBuf.length > 4 && offset - regBuf[0].offset > VO2_REG_WINDOW_DAYS) {
       regBuf.shift();
     }
 
-    // Firstbeat-style multi-point extrapolation (pace vs HR -> HRmax):
-    // - Easy aerobic runs anchor the left side of the regression line instead of dragging VO2 down!
-    // - Fatigue-aware weighting down-weights runs logged under heavy strain (TSB < -6).
-    // - Robust pass-2 refit shields against warm/tired/interval downward outliers.
+    // Pass 1: estimate each run's extrapolated VO2 dot using the athlete's learned (HR -> speed) slope.
+    // All valid run dots are kept for chart display; isolated glitches are excluded from the slope fit.
     const dayPairs = vo2ObsByDate.get(dateIso);
     if (dayPairs && dayPairs.length > 0) {
-      const fatigueWeight = tsb < -12 ? 0.55 : tsb < -6 ? 0.8 : tsb >= -2 ? 1.15 : 1.0;
-
-      let bestPaceFloor = 0;
-      let hasRace = false;
       for (const { obs } of dayPairs) {
-        if (obs.paceFloor > bestPaceFloor) bestPaceFloor = obs.paceFloor;
-        if (obs.isRace) hasRace = true;
         if (obs.avgHr != null) {
+          if (slopeRefVo2 != null && obs.vo2 > slopeRefVo2 + 14) {
+            continue;
+          }
           regBuf.push({
             offset,
             hr: Math.min(estHrMaxBpm * 0.99, obs.avgHr),
             vMPerMin: obs.vMPerMin,
-            weight: obs.weight * fatigueWeight,
+            weight: obs.weight,
             paceFloor: obs.paceFloor,
           });
         }
       }
 
+      let learnedSlope: number | null = null;
       if (regBuf.length > 0) {
-        const weightedObs = regBuf.map((e) => ({
+        const slopeObs = regBuf.filter((e) => offset - e.offset <= 90);
+        const fitObs = (slopeObs.length >= 2 ? slopeObs : regBuf).map((e) => ({
           hr: e.hr,
           vMPerMin: e.vMPerMin,
           weight: e.weight * Math.exp(-(offset - e.offset) * vo2DecayRate),
           paceFloor: e.paceFloor,
         }));
-        const fit = fitFirstbeatRegression(weightedObs, estHrMaxBpm, estHrRestBpm);
-
-        // Update each activity's displayed extrapolated dot using today's learned athlete slope!
-        // This shows what VO2 max each run extrapolates to at 100% effort (HRmax).
-        for (const { obs, point } of dayPairs) {
-          if (obs.avgHr != null) {
-            const clampedHr = Math.min(estHrMaxBpm * 0.99, obs.avgHr);
-            const vMaxI = Math.max(140, Math.min(430, obs.vMPerMin + fit.slope * (estHrMaxBpm - clampedHr)));
-            const estI = Math.max(obs.paceFloor, Math.min(86, danielsVo2Cost(vMaxI)));
-            point.runVo2Est = Number(estI.toFixed(1));
-          } else {
-            point.runVo2Est = Number(obs.paceFloor.toFixed(1));
-          }
-        }
-
-        const isBuildingOrFatigued =
-          ctl >= 12 && (tsb < -5 || (prev28dCtl > 5 && ctl >= prev28dCtl * 1.01));
-
-        // Sample-density confidence factor: when history is sparse (< 5 runs in 70 days,
-        // like early low-mileage months), heavily damp single-run jumps so 1-2 optical glitches
-        // can NEVER launch VO2 max to 60+!
-        const confidence = Math.min(1.0, Math.max(0.18, (regBuf.length - 1) / 5));
-
-        if (vo2State === null) {
-          vo2State = fit.vo2Max;
-        } else if (fit.vo2Max > vo2State) {
-          // Guard sparse-window spikes: cap non-race single-step upward target delta when < 5 runs
-          const cappedTarget =
-            regBuf.length < 5 && !hasRace
-              ? Math.min(vo2State + 2.5, fit.vo2Max)
-              : fit.vo2Max;
-          const upAlpha =
-            (ctl >= prev28dCtl * 1.01 ? vo2AlphaUp * 2.8 : vo2AlphaUp * 2.1) * confidence;
-          vo2State = vo2State + (cappedTarget - vo2State) * Math.min(0.45, upAlpha);
-        } else if (!isBuildingOrFatigued && regBuf.length >= 6) {
-          const dropAlpha =
-            prev28dCtl > 5 && ctl < prev28dCtl * 0.94 ? vo2AlphaDown * 1.35 : vo2AlphaDown * 0.7;
-          vo2State = Math.max(vo2MinFloor, vo2State + (fit.vo2Max - vo2State) * dropAlpha);
-        }
+        learnedSlope = fitFirstbeatRegression(fitObs, estHrMaxBpm, estHrRestBpm).slope;
       }
 
-      // Unbreakable physics floor: VO2 max can never stay below what today's sustained pace proved
-      if (vo2State === null) {
-        vo2State = bestPaceFloor;
-      } else if (hasRace && bestPaceFloor > vo2State) {
-        vo2State = bestPaceFloor;
-      } else if (bestPaceFloor * 0.99 > vo2State) {
-        vo2State = bestPaceFloor * 0.99;
+      for (const { obs, point } of dayPairs) {
+        let estVal: number;
+        if (obs.avgHr != null && learnedSlope != null) {
+          const clampedHr = Math.min(estHrMaxBpm * 0.99, obs.avgHr);
+          const vMaxI = Math.max(140, Math.min(430, obs.vMPerMin + learnedSlope * (estHrMaxBpm - clampedHr)));
+          estVal = Math.max(obs.paceFloor, Math.min(86, danielsVo2Cost(vMaxI)));
+        } else if (obs.avgHr != null) {
+          estVal = obs.vo2;
+        } else {
+          estVal = obs.paceFloor;
+        }
+        const rounded = Number(estVal.toFixed(1));
+        point.runVo2Est = rounded;
+        extractedVo2Dots.push({ dayOffset: offset, value: estVal });
       }
-    } else if (vo2State !== null && restStreakDays > VO2_DETRAIN_DELAY_DAYS) {
-      vo2State = Math.max(vo2MinFloor, vo2State - VO2_DETRAIN_PER_DAY);
     }
 
     if (offset >= warmupDays) {
@@ -679,12 +761,19 @@ export function computeFitnessReport(opts: {
         ctl: Number(ctl.toFixed(1)),
         atl: Number(atl.toFixed(1)),
         tsb: Number(tsb.toFixed(1)),
-        vo2Max: vo2State !== null ? Number(vo2State.toFixed(1)) : null,
+        vo2Max: null,
         dailyLoad: Math.round(dailyLoad),
         restStreakDays,
         activities: dayActs,
       });
     }
+  }
+
+  // Pass 2: compute the smooth, zero-phase outlier-trimmed upper-envelope curve over all run dots
+  const vo2Curve = computeVo2EnvelopeCurve(extractedVo2Dots, totalSimDays);
+  for (let i = 0; i < timeline.length; i++) {
+    const val = vo2Curve[warmupDays + i];
+    timeline[i].vo2Max = val !== null ? Number(val.toFixed(1)) : null;
   }
 
   const visibleActs = scoredActs.filter(
