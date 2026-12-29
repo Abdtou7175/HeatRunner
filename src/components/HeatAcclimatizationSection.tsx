@@ -1191,10 +1191,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     <strong className="text-[var(--black-ink)]">Condition</strong> is purely how
                     fresh your legs are today, based on your fitness, days since your last run, and
                     how hard that run was.{" "}
-                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> uses
-                    Daniels-Gilbert oxygen cost with Swain heart-rate reserve (and exact VDOT for
-                    Strava races), filters out paused, hilly, and overly easy runs, adjusts warm
-                    runs for heat cardiac drift, and smooths steady gains over ~6–8 weeks.
+                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> pairs
+                    exact Daniels-Gilbert pace VDOT (so a fast 10K always sets a hard physiological
+                    floor) with raw Swain heart-rate reserve on steady moderate-to-hard runs (≥65%
+                    HRR). Easy jogs never drag it down; only proven gains lift it and prolonged
+                    breaks gradually lower it.
                   </p>
                 ) : (
                   <p>
@@ -2217,11 +2218,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     role="group"
                     aria-label="VO2 max timeline window"
                   >
-                    {vo2Summary && (
-                      <span className="hidden sm:inline text-[var(--grey-mid)] mr-1 whitespace-nowrap">
-                        HRmax {vo2Summary.estHrMaxBpm}
-                      </span>
-                    )}
                     {([
                       { id: "730", label: "2Y" },
                       { id: "365", label: "1Y" },
