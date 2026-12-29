@@ -987,8 +987,8 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
         : Number((10.8 + (weekIdx % 2) * 1.1).toFixed(1));
       const labelKm = Math.round(distanceKm);
       name = isThreshold ? `Steady Tempo ${labelKm}K` : `Threshold ${labelKm}K`;
-      speedMs = (isThreshold ? 3.78 : 3.88) + aerobicGain + Math.cos(offset * 0.9) * 0.06;
-      avgHr = Math.round((isThreshold ? 164 : 168) + (offset % 4) + heatHrPenalty);
+      speedMs = (isThreshold ? 3.94 : 4.06) + aerobicGain + Math.cos(offset * 0.9) * 0.05;
+      avgHr = Math.round((isThreshold ? 164 : 168) + (offset % 3) + heatHrPenalty);
       maxHr = Math.min(194, avgHr + 13 + (offset % 3));
       elevationGainM = Math.round(distanceKm * 5.2);
       avgCadence = isThreshold ? 180 : 183;

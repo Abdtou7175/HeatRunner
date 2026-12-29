@@ -13,11 +13,10 @@ import type {
 } from "../types/telemetry";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { getTodayLocalIso } from "../utils/timezone";
-import { getReadinessMeta } from "../utils/readiness";
+import { getConditionMeta, getFitnessPeakMeta } from "../utils/readiness";
 import {
   classifyVo2Category,
   computeVo2Axis,
-  getReadinessScalePct,
   getVo2ScalePct,
 } from "../utils/vo2max";
 
@@ -195,8 +194,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
   const [viewMode, setViewMode] = useState<"heat" | "fitness">("fitness");
   const [range, setRange] = useState<RangeWindow>("180");
+  const [vo2Range, setVo2Range] = useState<"730" | "365" | "180">("180");
   const isMobile = useIsMobile();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [vo2HoverIdx, setVo2HoverIdx] = useState<number | null>(null);
   const [showScoreInfo, setShowScoreInfo] = useState(false);
 
   const scoreInfoRef = useRef<HTMLDivElement | null>(null);
@@ -541,6 +542,54 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     };
   }, [fitnessReport]);
 
+  const fitnessHeroMeta = useMemo(() => {
+    if (!fitnessReport) return null;
+    const tl = fitnessReport.timeline;
+    // Prior peak excludes the last 7 days so pushing past your old max clearly shows "New peak"
+    const priorCutoff = Math.max(1, tl.length - 7);
+    let priorPeakCtl = 0;
+    for (let i = 0; i < priorCutoff; i++) {
+      if (tl[i].ctl > priorPeakCtl) priorPeakCtl = tl[i].ctl;
+    }
+    return getFitnessPeakMeta({
+      ctl: fitnessReport.current.ctl,
+      priorPeakCtl,
+      delta7dCtl: fitnessReport.current.delta7dCtl,
+    });
+  }, [fitnessReport]);
+
+  // Helper to find the most recent activity load and days since that run as of any timeline index
+  const getLastRunInfoAtIndex = useCallback((timeline: FitnessDayPoint[], idx: number) => {
+    for (let i = idx; i >= 0; i--) {
+      const day = timeline[i];
+      if (day.activities.length > 0) {
+        const dayLoad = day.activities.reduce((sum, a) => sum + a.fitnessLoad, 0);
+        return {
+          lastRunLoad: dayLoad,
+          daysSinceLastRun: idx - i,
+          lastRunName: day.activities
+            .slice()
+            .sort((a, b) => b.fitnessLoad - a.fitnessLoad)[0].name,
+        };
+      }
+    }
+    return { lastRunLoad: null, daysSinceLastRun: null, lastRunName: null };
+  }, []);
+
+  const conditionHeroMeta = useMemo(() => {
+    if (!fitnessReport || fitnessReport.timeline.length === 0) return null;
+    const lastIdx = fitnessReport.timeline.length - 1;
+    const lastRun = getLastRunInfoAtIndex(fitnessReport.timeline, lastIdx);
+    return getConditionMeta({
+      ctl: fitnessReport.current.ctl,
+      atl: fitnessReport.current.atl,
+      tsb: fitnessReport.current.tsb,
+      restStreakDays: fitnessReport.current.restStreakDays,
+      lastRunLoad: lastRun.lastRunLoad,
+      daysSinceLastRun: lastRun.daysSinceLastRun,
+    });
+  }, [fitnessReport, getLastRunInfoAtIndex]);
+
   const activeFitnessDay = useMemo<FitnessDayPoint | null>(() => {
     if (visibleFitnessDays.length === 0) return null;
     if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visibleFitnessDays.length) {
@@ -548,6 +597,24 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     }
     return visibleFitnessDays[visibleFitnessDays.length - 1];
   }, [visibleFitnessDays, hoverIdx]);
+
+  const activeDayCondition = useMemo(() => {
+    if (visibleFitnessDays.length === 0) return null;
+    const idx =
+      hoverIdx !== null && hoverIdx >= 0 && hoverIdx < visibleFitnessDays.length
+        ? hoverIdx
+        : visibleFitnessDays.length - 1;
+    const d = visibleFitnessDays[idx];
+    const lastRun = getLastRunInfoAtIndex(visibleFitnessDays, idx);
+    return getConditionMeta({
+      ctl: d.ctl,
+      atl: d.atl,
+      tsb: d.tsb,
+      restStreakDays: d.restStreakDays,
+      lastRunLoad: lastRun.lastRunLoad,
+      daysSinceLastRun: lastRun.daysSinceLastRun,
+    });
+  }, [visibleFitnessDays, hoverIdx, getLastRunInfoAtIndex]);
 
   // Responsive SVG chart geometry so mobile text stays readable and desktop fits cleanly in one viewport
   const W = isMobile ? 360 : 1120;
@@ -833,12 +900,39 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     return { x, yC };
   }, [hoverIdx, visibleFitnessDays, fitnessYAxisMax, plotW, plotH, PAD_L, PAD_T]);
 
+  const visibleVo2Days = useMemo<FitnessDayPoint[]>(() => {
+    if (!fitnessReport) return [];
+    const count = Number(vo2Range);
+    if (fitnessReport.timeline.length <= count) return fitnessReport.timeline;
+    return fitnessReport.timeline.slice(fitnessReport.timeline.length - count);
+  }, [fitnessReport, vo2Range]);
+
+  const activeVo2Day = useMemo<FitnessDayPoint | null>(() => {
+    if (visibleVo2Days.length === 0) return null;
+    if (vo2HoverIdx !== null && vo2HoverIdx >= 0 && vo2HoverIdx < visibleVo2Days.length) {
+      return visibleVo2Days[vo2HoverIdx];
+    }
+    return visibleVo2Days[visibleVo2Days.length - 1];
+  }, [visibleVo2Days, vo2HoverIdx]);
+
+  const showYearInVo2Dates = vo2Range === "730" || vo2Range === "365";
+
+  const updateVo2HoverFromClientX = (clientX: number, svgEl: SVGSVGElement) => {
+    if (visibleVo2Days.length < 2) return;
+    const rect = svgEl.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const relX = ((clientX - rect.left) / rect.width) * W;
+    const frac = Math.max(0, Math.min(1, (relX - PAD_L) / plotW));
+    const idx = Math.round(frac * (visibleVo2Days.length - 1));
+    setVo2HoverIdx(idx);
+  };
+
   const VO2_H = isMobile ? 185 : 175;
   const vo2PlotH = VO2_H - PAD_T - PAD_B;
 
   const vo2ChartGeometry = useMemo(() => {
-    const n = visibleFitnessDays.length;
-    const validCurveVals = visibleFitnessDays
+    const n = visibleVo2Days.length;
+    const validCurveVals = visibleVo2Days
       .map((d) => d.vo2Max)
       .filter((v): v is number => v != null && Number.isFinite(v));
 
@@ -856,7 +950,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
     let minVal = Math.min(...validCurveVals);
     let maxVal = Math.max(...validCurveVals);
-    for (const d of visibleFitnessDays) {
+    for (const d of visibleVo2Days) {
       for (const a of d.activities) {
         if (a.runVo2Est != null && a.runVo2Est >= minVal - 4 && a.runVo2Est <= maxVal + 4) {
           if (a.runVo2Est < minVal) minVal = a.runVo2Est;
@@ -877,7 +971,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const rawDots: Array<{ x: number; y: number; idx: number; isRace: boolean; heatAdj: boolean }> = [];
 
     for (let i = 0; i < n; i++) {
-      const d = visibleFitnessDays[i];
+      const d = visibleVo2Days[i];
       const x = xOf(i);
       if (d.vo2Max != null && Number.isFinite(d.vo2Max)) {
         const y = yOf(d.vo2Max);
@@ -887,7 +981,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       }
       for (const a of d.activities) {
         if (a.runVo2Est != null && Number.isFinite(a.runVo2Est)) {
-          // Only render anchor dots that fall within a reasonable band around the chart axis
           if (a.runVo2Est >= axis.min && a.runVo2Est <= axis.max) {
             rawDots.push({
               x,
@@ -908,11 +1001,44 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         ? `${linePath} L${lastX.toFixed(1)},${baseBottom} L${firstX.toFixed(1)},${baseBottom} Z`
         : "";
 
+    const xTicks: Array<{ x: number; label: string }> = [];
+    const minGapPx = isMobile
+      ? vo2Range === "730"
+        ? 76
+        : 66
+      : vo2Range === "730"
+        ? 86
+        : vo2Range === "365"
+          ? 68
+          : 64;
+    let lastMonth = "";
+    let lastYear = "";
+    for (let i = 0; i < n; i++) {
+      const iso = visibleVo2Days[i].dateIso;
+      const ym = iso.slice(0, 7);
+      if (ym !== lastMonth) {
+        lastMonth = ym;
+        const x = xOf(i);
+        if (i === 0 || x - (xTicks[xTicks.length - 1]?.x ?? -999) >= minGapPx) {
+          const yr = iso.slice(2, 4);
+          const mNum = Number(ym.slice(5, 7));
+          const mLabel = MONTH_SHORT[Math.max(0, Math.min(11, mNum - 1))];
+          const includeYr =
+            vo2Range === "730" || (vo2Range === "365" && (yr !== lastYear || i === 0));
+          lastYear = yr;
+          xTicks.push({
+            x,
+            label: includeYr ? `${mLabel} '${yr}` : mLabel,
+          });
+        }
+      }
+    }
+
     let hoverPoint: { x: number; y: number } | null = null;
-    if (hoverIdx !== null && hoverIdx >= 0 && hoverIdx < n) {
-      const hd = visibleFitnessDays[hoverIdx];
+    if (vo2HoverIdx !== null && vo2HoverIdx >= 0 && vo2HoverIdx < n) {
+      const hd = visibleVo2Days[vo2HoverIdx];
       if (hd.vo2Max != null && Number.isFinite(hd.vo2Max)) {
-        hoverPoint = { x: xOf(hoverIdx), y: yOf(hd.vo2Max) };
+        hoverPoint = { x: xOf(vo2HoverIdx), y: yOf(hd.vo2Max) };
       }
     }
 
@@ -922,10 +1048,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       linePath,
       areaPath,
       rawDots,
-      xTicks: fitnessChartGeometry.xTicks,
+      xTicks,
       hoverPoint,
     };
-  }, [visibleFitnessDays, fitnessChartGeometry.xTicks, hoverIdx, plotW, vo2PlotH, PAD_L, PAD_T]);
+  }, [visibleVo2Days, vo2Range, vo2HoverIdx, isMobile, plotW, vo2PlotH, PAD_L, PAD_T]);
 
   const fitnessBandRows: Array<{
     key: FitnessStimulusBand;
@@ -1059,14 +1185,16 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </div>
                 {viewMode === "fitness" ? (
                   <p>
-                    Uses the <strong className="text-[var(--black-ink)]">Banister impulse-response</strong>{" "}
-                    model on your outdoor Strava log (42-day aerobic fitness, 7-day acute fatigue) to
-                    classify readiness.{" "}
-                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> pairs
-                    Daniels-Gilbert pace cost with Swain heart-rate reserve anchored to your Strava{" "}
-                    <code className="text-[10px]">max_heartrate</code>, adjusts warm runs for cardiac
-                    drift using WBGT, filters stop-and-go and steep trail runs, and smooths gains over
-                    ~6–8 weeks.
+                    <strong className="text-[var(--black-ink)]">Fitness</strong> compares your
+                    42-day aerobic base against your prior all-time best (crossing past your old max
+                    reads <em>New peak</em>).{" "}
+                    <strong className="text-[var(--black-ink)]">Condition</strong> is purely how
+                    fresh your legs are today, based on your fitness, days since your last run, and
+                    how hard that run was.{" "}
+                    <strong className="text-[var(--black-ink)]">Est. VO2 max</strong> uses
+                    Daniels-Gilbert oxygen cost with Swain heart-rate reserve (and exact VDOT for
+                    Strava races), filters out paused, hilly, and overly easy runs, adjusts warm
+                    runs for heat cardiac drift, and smooths steady gains over ~6–8 weeks.
                   </p>
                 ) : (
                   <p>
@@ -1587,82 +1715,134 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         fitnessReport &&
         (report.source === "sample" || report.totals.weatherMatchedSessions > 0) && (
           <div className="mt-5 sm:mt-6">
-            {/* Open 2-Score Hero Row — Readiness + Harmonious Scale | Est. VO2 max + Harmonious Scale */}
-            <div className="pb-5 grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-0 border-b border-[var(--panel-border)]">
-              {(() => {
-                const readiness = getReadinessMeta(
-                  fitnessReport.current.tsb,
-                  fitnessReport.current.restStreakDays,
-                  {
-                    ctl: fitnessReport.current.ctl,
-                    peakCtl: fitnessWindowStats.peakCtl,
-                  }
-                );
-                const readinessPct = getReadinessScalePct(fitnessReport.current.tsb);
-                return (
-                  <div className="md:pr-8 flex flex-col justify-between gap-3">
-                    <div className="flex items-baseline justify-between gap-3">
-                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                        <span className="font-display text-3xl sm:text-[36px] font-extrabold tracking-tight leading-none text-[var(--black-ink)]">
-                          {readiness.label}
-                        </span>
-                        <span className="text-[11px] text-[var(--grey-mid)] leading-snug">
-                          {readiness.shortHint}
-                        </span>
-                      </div>
-                      <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
-                        {isDemo ? "Demo feel" : "How you feel"}
+            {/* Open 3-Score Hero Row — Fitness (vs prior peak) | Condition (today's freshness) | Est. VO2 max */}
+            <div className="pb-5 grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-0 border-b border-[var(--panel-border)]">
+              {/* 1. Long-term FITNESS vs prior best */}
+              {fitnessHeroMeta && (
+                <div className="md:pr-7 flex flex-col justify-between gap-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                      <span
+                        className={`font-display text-3xl sm:text-[34px] font-extrabold tracking-tight leading-none ${
+                          fitnessHeroMeta.isNewPeak
+                            ? "text-[var(--orange-safety)]"
+                            : "text-[var(--black-ink)]"
+                        }`}
+                      >
+                        {fitnessHeroMeta.label}
+                      </span>
+                      <span className="text-[11px] text-[var(--grey-mid)] leading-snug tabular-nums">
+                        {fitnessHeroMeta.pctOfPriorPeak}% of best
                       </span>
                     </div>
+                    <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                      {isDemo ? "Demo fitness" : "Fitness"}
+                    </span>
+                  </div>
 
-                    {/* Harmonious Readiness Scale with Current Position Arrow */}
-                    <div className="pt-0.5">
-                      <div className="relative h-2.5 w-full" aria-hidden="true">
-                        <div
-                          className="absolute top-0 -translate-x-1/2 flex flex-col items-center transition-all duration-300"
-                          style={{ left: `${readinessPct}%` }}
-                        >
-                          <span className="w-0 h-0 border-x-[4.5px] border-t-[6px] border-x-transparent border-t-[var(--black-ink)]" />
-                        </div>
-                      </div>
+                  {/* Fitness Scale: 0% -> Best (tick at 84%) -> New peak zone (84–100%) */}
+                  <div className="pt-0.5">
+                    <div className="relative h-2.5 w-full" aria-hidden="true">
                       <div
-                        className="relative h-2 w-full overflow-hidden"
-                        role="img"
-                        aria-label={`Readiness scale showing ${readiness.label}`}
-                        style={{
-                          background:
-                            "linear-gradient(90deg, #5d6068 0%, #83868e 26%, #b8b2a2 52%, #d9915d 78%, #dc5829 100%)",
-                        }}
+                        className="absolute top-0 -translate-x-1/2 flex flex-col items-center transition-all duration-300"
+                        style={{ left: `${fitnessHeroMeta.scalePct}%` }}
                       >
-                        {[14, 36, 64, 86].map((tick) => (
-                          <span
-                            key={tick}
-                            className="absolute top-0 bottom-0 w-px bg-[var(--white)]/65"
-                            style={{ left: `${tick}%` }}
-                            aria-hidden="true"
-                          />
-                        ))}
-                        <span
-                          className="absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-[var(--black-ink)] transition-all duration-300"
-                          style={{ left: `${readinessPct}%` }}
-                        />
-                      </div>
-                      <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
-                        <span>Tired</span>
-                        <span>Steady</span>
-                        <span>Fresh</span>
-                        <span>Peaking</span>
+                        <span className="w-0 h-0 border-x-[4.5px] border-t-[6px] border-x-transparent border-t-[var(--black-ink)]" />
                       </div>
                     </div>
+                    <div
+                      className="relative h-2 w-full overflow-hidden"
+                      role="img"
+                      aria-label={`Fitness scale showing ${fitnessHeroMeta.label} at ${fitnessHeroMeta.pctOfPriorPeak}% of prior best`}
+                      style={{
+                        background:
+                          "linear-gradient(90deg, #5d6068 0%, #83868e 35%, #b8b2a2 62%, #d9915d 84%, #dc5829 100%)",
+                      }}
+                    >
+                      <span
+                        className="absolute top-0 bottom-0 w-[1.5px] -translate-x-1/2 bg-[var(--white)]/90"
+                        style={{ left: "84%" }}
+                        aria-hidden="true"
+                      />
+                      <span
+                        className="absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-[var(--black-ink)] transition-all duration-300"
+                        style={{ left: `${fitnessHeroMeta.scalePct}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 relative flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                      <span>{fitnessHeroMeta.shortHint}</span>
+                      <span>Best · New peak</span>
+                    </div>
                   </div>
-                );
-              })()}
+                </div>
+              )}
 
-              {/* Estimated VO2 Max + Harmonious Scale */}
-              <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:pl-8 flex flex-col justify-between gap-3">
+              {/* 2. Daily CONDITION (Tired -> Steady -> Fresh -> Fully ready) */}
+              {conditionHeroMeta && (
+                <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:px-7 flex flex-col justify-between gap-3">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
+                      <span
+                        className={`font-display text-3xl sm:text-[34px] font-extrabold tracking-tight leading-none ${conditionHeroMeta.toneClass}`}
+                      >
+                        {conditionHeroMeta.label}
+                      </span>
+                      <span className="text-[11px] text-[var(--grey-mid)] leading-snug">
+                        {conditionHeroMeta.shortHint}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                      Condition
+                    </span>
+                  </div>
+
+                  {/* Harmonious Condition Scale with Current Position Arrow */}
+                  <div className="pt-0.5">
+                    <div className="relative h-2.5 w-full" aria-hidden="true">
+                      <div
+                        className="absolute top-0 -translate-x-1/2 flex flex-col items-center transition-all duration-300"
+                        style={{ left: `${conditionHeroMeta.scalePct}%` }}
+                      >
+                        <span className="w-0 h-0 border-x-[4.5px] border-t-[6px] border-x-transparent border-t-[var(--black-ink)]" />
+                      </div>
+                    </div>
+                    <div
+                      className="relative h-2 w-full overflow-hidden"
+                      role="img"
+                      aria-label={`Condition scale showing ${conditionHeroMeta.label}`}
+                      style={{
+                        background:
+                          "linear-gradient(90deg, #5d6068 0%, #83868e 26%, #b8b2a2 52%, #d9915d 78%, #dc5829 100%)",
+                      }}
+                    >
+                      {[22, 42, 64, 82].map((tick) => (
+                        <span
+                          key={tick}
+                          className="absolute top-0 bottom-0 w-px bg-[var(--white)]/65"
+                          style={{ left: `${tick}%` }}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      <span
+                        className="absolute top-0 bottom-0 w-[2px] -translate-x-1/2 bg-[var(--black-ink)] transition-all duration-300"
+                        style={{ left: `${conditionHeroMeta.scalePct}%` }}
+                      />
+                    </div>
+                    <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                      <span>Tired</span>
+                      <span>Steady</span>
+                      <span>Fresh</span>
+                      <span>Ready</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* 3. Estimated VO2 Max + Clean Numeric Scale */}
+              <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:pl-7 flex flex-col justify-between gap-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                    <span className="font-display text-3xl sm:text-[36px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                    <span className="font-display text-3xl sm:text-[34px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                       {vo2Summary ? vo2Summary.current.toFixed(1) : "--"}
                     </span>
                     {vo2Summary ? (
@@ -1726,15 +1906,9 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     )}
                   </div>
                   <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
-                    <span>30 · Fair</span>
-                    <span>
-                      {vo2Summary?.heatAdjustedCount
-                        ? "Heat-adj."
-                        : vo2Summary?.method === "pace_est"
-                          ? "Pace est."
-                          : "48 · Very good"}
-                    </span>
-                    <span>62+ · Superior</span>
+                    <span>30</span>
+                    <span>50</span>
+                    <span>70</span>
                   </div>
                 </div>
               </div>
@@ -1764,16 +1938,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       {activeFitnessDay.ctl.toFixed(1)} fitness
                     </span>
                     <span className="text-[var(--grey-dark)] font-semibold shrink-0">
-                      {
-                        getReadinessMeta(
-                          activeFitnessDay.tsb,
-                          activeFitnessDay.restStreakDays,
-                          {
-                            ctl: activeFitnessDay.ctl,
-                            peakCtl: fitnessWindowStats.peakCtl,
-                          }
-                        ).label
-                      }
+                      {activeDayCondition?.label ?? "--"}
                     </span>
                     <span className="text-[11px] text-[var(--grey-mid)] leading-snug truncate max-w-full">
                       {activeFitnessDay.activities.length > 0 ? (
@@ -2014,58 +2179,90 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             </div>
 
-            {/* VO2 Max Over Time Chart — synced to range window & day hover scrub */}
+            {/* VO2 Max Over Time Chart — independent discreet 2Y / 1Y / 6M window */}
             {vo2ChartGeometry.hasData && (
               <div className="mt-6 pt-5 border-t border-[var(--panel-border)]">
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1.5 pb-1.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pb-1.5">
                   <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 min-w-0">
                     <h3 className="font-display text-sm font-extrabold text-[var(--black-ink)]">
                       VO2 max over time
                     </h3>
-                    {activeFitnessDay && activeFitnessDay.vo2Max != null && (
+                    {activeVo2Day && activeVo2Day.vo2Max != null && (
                       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs tabular-nums">
                         <strong className="text-[var(--black-ink)]">
-                          {formatShortDate(activeFitnessDay.dateIso, showYearInDates)}
+                          {formatShortDate(activeVo2Day.dateIso, showYearInVo2Dates)}
                         </strong>
                         <span className="text-[var(--orange-safety)] font-bold">
-                          {activeFitnessDay.vo2Max.toFixed(1)} mL/kg/min
+                          {activeVo2Day.vo2Max.toFixed(1)} mL/kg/min
                         </span>
                         {(() => {
-                          const anchor = activeFitnessDay.activities.find(
+                          const anchor = activeVo2Day.activities.find(
                             (a) => a.runVo2Est != null
                           );
                           if (!anchor) return null;
                           return (
                             <span className="text-[11px] text-[var(--grey-mid)] truncate max-w-full">
                               Run est. <strong className="text-[var(--black-ink)]">{anchor.runVo2Est!.toFixed(1)}</strong>
-                              {anchor.vo2IsRace ? " · race" : anchor.vo2HeatAdjusted ? " · heat-adj." : ""}
+                              {anchor.vo2IsRace ? " · race" : ""}
                             </span>
                           );
                         })()}
                       </div>
                     )}
                   </div>
-                  {vo2Summary && (
-                    <span className="text-[11px] text-[var(--grey-mid)] tabular-nums whitespace-nowrap shrink-0">
-                      {vo2Summary.hrMaxSource === "strava_max"
-                        ? `HRmax ${vo2Summary.estHrMaxBpm} bpm`
-                        : `Est. HRmax ${vo2Summary.estHrMaxBpm} bpm`}
-                      {vo2Summary.sampleCount > 0
-                        ? ` · ${vo2Summary.sampleCount} qualifying`
-                        : ""}
-                    </span>
-                  )}
+
+                  {/* Discreet inline 2Y / 1Y / 6M selector */}
+                  <div
+                    className="inline-flex items-center gap-2 shrink-0 text-[10px] sm:text-[11px] tabular-nums"
+                    role="group"
+                    aria-label="VO2 max timeline window"
+                  >
+                    {vo2Summary && (
+                      <span className="hidden sm:inline text-[var(--grey-mid)] mr-1 whitespace-nowrap">
+                        HRmax {vo2Summary.estHrMaxBpm}
+                      </span>
+                    )}
+                    {([
+                      { id: "730", label: "2Y" },
+                      { id: "365", label: "1Y" },
+                      { id: "180", label: "6M" },
+                    ] as const).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setVo2Range(opt.id);
+                          setVo2HoverIdx(null);
+                        }}
+                        aria-pressed={vo2Range === opt.id}
+                        className={`px-0.5 pb-0.5 cursor-pointer whitespace-nowrap border-b transition-colors ${
+                          vo2Range === opt.id
+                            ? "border-[var(--black-ink)] text-[var(--black-ink)] font-bold"
+                            : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
 
                 <div className="mt-1.5 w-full overflow-hidden">
                   <svg
                     viewBox={`0 0 ${W} ${VO2_H}`}
                     className="w-full h-auto block select-none cursor-crosshair touch-pan-y"
-                    onPointerDown={handlePointerDown}
-                    onPointerMove={handlePointerMove}
-                    onTouchMove={handleTouchMove}
+                    onPointerDown={(e) => updateVo2HoverFromClientX(e.clientX, e.currentTarget)}
+                    onPointerMove={(e) => {
+                      if (e.pointerType === "touch" && e.buttons === 0) return;
+                      updateVo2HoverFromClientX(e.clientX, e.currentTarget);
+                    }}
+                    onTouchMove={(e) => {
+                      const touch = e.touches[0];
+                      if (!touch) return;
+                      updateVo2HoverFromClientX(touch.clientX, e.currentTarget);
+                    }}
                     onMouseLeave={() => {
-                      if (!isMobile) setHoverIdx(null);
+                      if (!isMobile) setVo2HoverIdx(null);
                     }}
                     role="img"
                     aria-label="VO2 max over time chart"
@@ -2117,7 +2314,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         r={dot.isRace ? (isMobile ? "4" : "3.6") : isMobile ? "2.6" : "2.3"}
                         fill={dot.isRace ? "var(--orange-safety)" : "var(--grey-dark)"}
                         fillOpacity={
-                          hoverIdx === dot.idx
+                          vo2HoverIdx === dot.idx
                             ? 0.95
                             : dot.isRace
                               ? 0.85
@@ -2136,7 +2333,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           d={vo2ChartGeometry.linePath}
                           fill="none"
                           stroke="#e86231"
-                          strokeWidth={isMobile ? "2.2" : range === "730" ? "2" : "2.4"}
+                          strokeWidth={isMobile ? "2.2" : vo2Range === "730" ? "2" : "2.4"}
                           strokeLinejoin="round"
                           strokeLinecap="round"
                         />

@@ -20,7 +20,8 @@ const VO2_TAU_DOWN_DAYS = 45;
 const VO2_DETRAIN_DELAY_DAYS = 10;
 const VO2_DETRAIN_PER_DAY = 0.085; // mL/kg/min/day after delay (capped to realistic floor)
 
-const REST_HR_BPM = 55;
+const VO2_REST_ML_KG_MIN = 3.5; // 1 MET resting oxygen consumption (Swain et al. 1994 %VO2R)
+
 // Normalization divisor so steady aerobic running (HRR ~ 0.72) yields ~1.0 load pt/min
 const BANISTER_REF_HRR = 0.72;
 const BANISTER_REF_FACTOR = BANISTER_REF_HRR * 0.64 * Math.exp(1.92 * BANISTER_REF_HRR);
@@ -58,17 +59,28 @@ function percentile(values: number[], p: number): number {
   return sorted[idx];
 }
 
-function weightedMedian(items: Array<{ value: number; weight: number }>): number {
+function weightedPercentile(
+  items: Array<{ value: number; weight: number }>,
+  q: number
+): number {
   if (items.length === 0) return 0;
   const sorted = items.slice().sort((a, b) => a.value - b.value);
   const totalWeight = sorted.reduce((s, i) => s + i.weight, 0);
-  if (totalWeight <= 0) return sorted[Math.floor(sorted.length / 2)].value;
+  if (totalWeight <= 0) return sorted[Math.floor(sorted.length * q)].value;
   let acc = 0;
   for (const item of sorted) {
     acc += item.weight;
-    if (acc >= totalWeight * 0.5) return item.value;
+    if (acc >= totalWeight * q) return item.value;
   }
   return sorted[sorted.length - 1].value;
+}
+
+/**
+ * Exact Daniels & Gilbert (1979) sustainable fraction of VO2 max for an all-out race of duration t (minutes).
+ */
+function danielsRaceFraction(durationMin: number): number {
+  const t = Math.max(4, Math.min(300, durationMin));
+  return 0.8 + 0.1894393 * Math.exp(-0.012778 * t) + 0.2989558 * Math.exp(-0.1932605 * t);
 }
 
 function classifyStimulusBand(load: number): FitnessStimulusBand {
@@ -103,16 +115,17 @@ interface RunVo2Result {
 
 /**
  * Estimates VO2 max (mL/kg/min) for a single running session using:
- * - Daniels & Gilbert (1979) submaximal oxygen cost of running
- * - Swain et al. (1994) %HRR -> %VO2max mapping anchored to real Strava max_heartrate
- * - Strict Firstbeat-style quality filters: excludes stop-and-go pauses (elapsed/moving > 1.25),
- *   steep trail slogs (> 35 m/km gain), very short non-race jogs, and overly easy recovery shuffles
- * - Thermal cardiac-drift adjustment using HeatRunner's real WBGT when >= 20°C
- * - 2.5x weighting for Strava races (workout_type === 1)
+ * - Daniels & Gilbert (1979) oxygen cost of running & exact race VDOT equation for races
+ * - Swain et al. (1994) %HRR = %VO2R (VO2max = 3.5 + (VO2cost - 3.5) / %HRR) when HR is present
+ * - Strict Firstbeat-style steady-run quality filters: excludes stop-and-go pauses (elapsed/moving > 1.16),
+ *   steep trail climbs (> 25 m/km gain), very short non-race jogs (< 3 km / 15 min), and ultra-easy recovery shuffles
+ * - Thermal cardiac-drift correction using HeatRunner's real WBGT when >= 20°C
+ * - 2.5x weighting for Strava races (workout_type === 1), using Daniels race VDOT blended with HR
  */
 function estimateRunVo2Max(
   act: FitnessInputActivity,
-  estHrMaxBpm: number
+  estHrMaxBpm: number,
+  estHrRestBpm: number
 ): { result: RunVo2Result | null; excluded: boolean } {
   if (act.sport !== "running") return { result: null, excluded: false };
   const isRace = act.workoutType === 1;
@@ -122,34 +135,34 @@ function estimateRunVo2Max(
   if (isRace) {
     if (distanceKm < 1.5 || durationMin < 5) return { result: null, excluded: true };
   } else {
-    if (distanceKm < 2.5 || durationMin < 12) return { result: null, excluded: true };
+    if (distanceKm < 3.0 || durationMin < 15) return { result: null, excluded: true };
   }
 
-  // Filter stop-and-go paused sessions using Strava elapsed_time vs moving_time
+  // Filter stop-and-go paused runs using Strava elapsed_time vs moving_time
   const movingTimeS = durationMin * 60;
   if (
     !isRace &&
     act.elapsedTimeS != null &&
     Number.isFinite(act.elapsedTimeS) &&
     movingTimeS > 0 &&
-    act.elapsedTimeS / movingTimeS > 1.25
+    act.elapsedTimeS / movingTimeS > 1.16
   ) {
     return { result: null, excluded: true };
   }
 
-  // Filter steep trail runs where flat-ground VO2 cost equations break down
+  // Filter steep/hilly runs where whole-run average pace & HR diverge from flat economy
   const elevGainM = Math.max(0, act.elevationGainM);
   const elevPerKm = distanceKm > 0.5 ? elevGainM / distanceKm : 0;
-  if (elevPerKm > 35) {
+  if (elevPerKm > 25) {
     return { result: null, excluded: true };
   }
 
-  // Mild rolling-hill grade equivalent for road/gentle trail runs (<= 35 m/km)
-  const flatEqMeters = distanceKm * 1000 + Math.min(600, elevGainM * 4.5);
+  // Mild rolling-hill grade equivalent for road runs (<= 25 m/km)
+  const flatEqMeters = distanceKm * 1000 + Math.min(450, elevGainM * 4.5);
   const vMPerMin = flatEqMeters / Math.max(1, durationMin);
 
-  // Exclude walking/cooldowns (< 130 m/min ~ 7:41/km) and GPS anomalies (> 365 m/min)
-  if (vMPerMin < 130 || vMPerMin > 365) {
+  // Exclude walking/cooldowns (< 135 m/min ~ 7:24/km) and GPS anomalies (> 365 m/min)
+  if (vMPerMin < 135 || vMPerMin > 365) {
     return { result: null, excluded: true };
   }
 
@@ -162,28 +175,42 @@ function estimateRunVo2Max(
   const durWeight = Math.min(1.9, Math.max(0.65, durationMin / 35));
   const raceWeight = isRace ? 2.5 : 1.0;
 
+  // For Strava races (workout_type === 1), compute exact Daniels-Gilbert race VDOT directly
+  const raceVdot = isRace ? vo2Cost / danielsRaceFraction(durationMin) : null;
+
   if (act.avgHr != null && Number.isFinite(act.avgHr) && act.avgHr >= 105 && act.avgHr <= 220) {
     const heatAdjusted = act.wbgtC >= 20;
-    const hrDriftBpm = heatAdjusted ? Math.min(9.5, (act.wbgtC - 20) * 0.65) : 0;
+    const hrDriftBpm = heatAdjusted ? Math.min(10, (act.wbgtC - 20) * 0.65) : 0;
     const adjHr = act.avgHr - hrDriftBpm;
-    const hrSpan = Math.max(90, estHrMaxBpm - REST_HR_BPM);
-    const rawHrr = (adjHr - REST_HR_BPM) / hrSpan;
+    const hrSpan = Math.max(95, estHrMaxBpm - estHrRestBpm);
+    const rawHrr = (adjHr - estHrRestBpm) / hrSpan;
 
-    // Exclude ultra-easy recovery shuffles where sympathetic noise overwhelms the HR/VO2 slope
-    if (!isRace && rawHrr < 0.56) {
+    // Exclude ultra-easy recovery shuffles where sympathetic HR noise overwhelms the curve
+    if (!isRace && rawHrr < 0.58) {
       return { result: null, excluded: true };
     }
 
-    const hrr = Math.max(0.56, Math.min(0.98, rawHrr));
-    const est = vo2Cost / hrr;
-    if (!Number.isFinite(est) || est < 26 || est > 84) {
+    const hrr = Math.max(0.58, Math.min(0.98, rawHrr));
+    // Correct Swain et al. (1994) reserve equation: %HRR = %VO2R = (VO2cost - 3.5) / (VO2max - 3.5)
+    const hrVo2Est = VO2_REST_ML_KG_MIN + (vo2Cost - VO2_REST_ML_KG_MIN) / hrr;
+    const combinedEst =
+      raceVdot != null && Number.isFinite(raceVdot) && raceVdot >= 26 && raceVdot <= 86
+        ? raceVdot * 0.65 + hrVo2Est * 0.35
+        : hrVo2Est;
+
+    if (!Number.isFinite(combinedEst) || combinedEst < 26 || combinedEst > 85) {
       return { result: null, excluded: true };
     }
+
+    // Slightly downweight interval-flagged workouts (Strava workout_type === 3) because rest jogs
+    // inside a single Strava file artificially depress average speed while HR stays elevated.
+    const workoutPenalty = act.workoutType === 3 ? 0.72 : 1.0;
     const heatConfidence = heatAdjusted ? 0.9 : 1.0;
+
     return {
       result: {
-        vo2: est,
-        weight: durWeight * raceWeight * heatConfidence,
+        vo2: combinedEst,
+        weight: durWeight * raceWeight * workoutPenalty * heatConfidence,
         usedHr: true,
         heatAdjusted,
         isRace,
@@ -192,26 +219,15 @@ function estimateRunVo2Max(
     };
   }
 
-  // Fallback without HR: only use races or sustained steady efforts (>= 4 km)
-  if (isRace || (distanceKm >= 4 && vMPerMin >= 165)) {
-    let fracVo2 = 0.79;
-    if (isRace) {
-      if (distanceKm <= 6.5) fracVo2 = 0.94;
-      else if (distanceKm <= 12.5) fracVo2 = 0.89;
-      else if (distanceKm <= 23) fracVo2 = 0.84;
-      else fracVo2 = 0.79;
-    }
-    const est = vo2Cost / fracVo2;
-    if (!Number.isFinite(est) || est < 26 || est > 82) {
-      return { result: null, excluded: true };
-    }
+  // Fallback without HR: only use races (exact Daniels VDOT)
+  if (raceVdot != null && Number.isFinite(raceVdot) && raceVdot >= 26 && raceVdot <= 85) {
     return {
       result: {
-        vo2: est,
-        weight: durWeight * raceWeight * 0.55,
+        vo2: raceVdot,
+        weight: durWeight * raceWeight * 0.75,
         usedHr: false,
         heatAdjusted: false,
-        isRace,
+        isRace: true,
       },
       excluded: false,
     };
@@ -228,6 +244,7 @@ function estimateRunVo2Max(
 function scoreActivityFitnessLoad(
   act: FitnessInputActivity,
   estHrMaxBpm: number,
+  estHrRestBpm: number,
   medianRunSpeedMs: number,
   medianRideSpeedMs: number
 ): { point: FitnessActivityPoint; vo2Result: RunVo2Result | null; vo2Excluded: boolean } {
@@ -244,10 +261,9 @@ function scoreActivityFitnessLoad(
     loadSource = "hr";
     const hrr = Math.max(
       0.28,
-      Math.min(1.02, (act.avgHr - REST_HR_BPM) / Math.max(85, estHrMaxBpm - REST_HR_BPM))
+      Math.min(1.02, (act.avgHr - estHrRestBpm) / Math.max(85, estHrMaxBpm - estHrRestBpm))
     );
     const banisterFactor = (hrr * 0.64 * Math.exp(1.92 * hrr)) / BANISTER_REF_FACTOR;
-    // Cycling typically accrues slightly less eccentric muscular load per minute than running
     const sportScale = act.sport === "cycling" ? 0.78 : 1.0;
     rawLoad = durationMin * banisterFactor * hillFactor * sportScale;
   } else {
@@ -255,14 +271,13 @@ function scoreActivityFitnessLoad(
     const refSpeed = act.sport === "cycling" ? medianRideSpeedMs : medianRunSpeedMs;
     const speedRatio = refSpeed > 0.5 ? act.avgSpeedMs / refSpeed : 1.0;
     const intensity = Math.max(0.58, Math.min(1.55, Math.pow(speedRatio, 1.35)));
-    // Without HR, add a modest thermal cardiovascular strain factor on hot days
     const heatFactor = act.wbgtC >= 23 ? 1 + Math.min(0.08, (act.wbgtC - 23) * 0.012) : 1.0;
     const sportScale = act.sport === "cycling" ? 0.72 : 0.92;
     rawLoad = durationMin * intensity * hillFactor * heatFactor * sportScale;
   }
 
   const fitnessLoad = Math.round(Math.max(0, Math.min(360, rawLoad)));
-  const vo2Eval = estimateRunVo2Max(act, estHrMaxBpm);
+  const vo2Eval = estimateRunVo2Max(act, estHrMaxBpm, estHrRestBpm);
 
   return {
     point: {
@@ -302,23 +317,14 @@ export function computeFitnessReport(opts: {
   const startDateIso = addDaysIso(endDateIso, -(windowDays - 1));
   const warmupStartIso = addDaysIso(startDateIso, -warmupDays);
 
-  // Calibrate HR ceiling strictly from real Strava max_heartrate whenever >= 3 sessions report it
+  // Calibrate HR ceiling from real Strava max_heartrate, guarded against easy-only logs
+  // where max_heartrate never reached true peak.
   const maxHrValues = activities
     .map((a) => a.maxHr)
     .filter((v): v is number => v != null && Number.isFinite(v) && v >= 140 && v <= 225);
   const hrValues = activities
     .map((a) => a.avgHr)
     .filter((v): v is number => v != null && Number.isFinite(v) && v >= 100 && v <= 220);
-
-  let estHrMaxBpm = 188;
-  let hrMaxSource: "strava_max" | "estimated" = "estimated";
-  if (maxHrValues.length >= 3) {
-    estHrMaxBpm = Math.round(Math.max(168, Math.min(215, percentile(maxHrValues, 0.98))));
-    hrMaxSource = "strava_max";
-  } else if (hrValues.length >= 5) {
-    estHrMaxBpm = Math.round(Math.max(176, Math.min(204, percentile(hrValues, 0.96) * 1.1)));
-    hrMaxSource = "estimated";
-  }
 
   const runSpeeds = activities
     .filter((a) => a.sport === "running" && a.avgSpeedMs >= 1.5 && a.avgSpeedMs <= 7.0)
@@ -329,9 +335,31 @@ export function computeFitnessReport(opts: {
   const medianRunSpeedMs = runSpeeds.length >= 3 ? percentile(runSpeeds, 0.5) : 3.2;
   const medianRideSpeedMs = rideSpeeds.length >= 3 ? percentile(rideSpeeds, 0.5) : 7.5;
 
+  const avgHrFloorMax =
+    hrValues.length >= 5
+      ? Math.round(Math.max(176, Math.min(206, percentile(hrValues, 0.96) * 1.1)))
+      : 188;
+
+  let estHrMaxBpm = avgHrFloorMax;
+  let hrMaxSource: "strava_max" | "estimated" = "estimated";
+  if (maxHrValues.length >= 3) {
+    const rawP98 = Math.round(Math.max(168, Math.min(214, percentile(maxHrValues, 0.98))));
+    // Ensure recorded max HR isn't unrealistically low compared to the runner's sustained avg HRs
+    estHrMaxBpm =
+      hrValues.length >= 5 && rawP98 < percentile(hrValues, 0.98) + 8
+        ? Math.max(rawP98, avgHrFloorMax)
+        : rawP98;
+    hrMaxSource = "strava_max";
+  }
+
+  // Since Strava does not expose resting HR, use a conservative runner-fitness heuristic (48–54 bpm)
+  const estHrRestBpm = medianRunSpeedMs >= 3.8 ? 48 : medianRunSpeedMs >= 3.35 ? 50 : 53;
+
   const scoredItems = activities
     .filter((a) => a.dateIso >= warmupStartIso && a.dateIso <= endDateIso)
-    .map((a) => scoreActivityFitnessLoad(a, estHrMaxBpm, medianRunSpeedMs, medianRideSpeedMs));
+    .map((a) =>
+      scoreActivityFitnessLoad(a, estHrMaxBpm, estHrRestBpm, medianRunSpeedMs, medianRideSpeedMs)
+    );
 
   const scoredActs = scoredItems.map((s) => s.point);
   const byDate = new Map<string, FitnessActivityPoint[]>();
@@ -362,14 +390,16 @@ export function computeFitnessReport(opts: {
   }
   const seedDailyLoad = earlyLoadSum / Math.max(1, Math.min(28, windowDays + warmupDays));
 
-  // Seed initial smoothed VO2 max from the athlete's earliest qualifying observations
+  // Build initial steady-state VO2 max anchor from the athlete's earliest qualifying runs
+  // using a trimmed 70th percentile (p70) so whole-run warmup/stop/fatigue drag doesn't bias low,
+  // while the top 5% are excluded to guard against GPS glitches.
   const allVo2Sorted = scoredItems
     .filter((s) => s.vo2Result !== null)
     .sort((a, b) => a.point.dateIso.localeCompare(b.point.dateIso));
   const seedPool = allVo2Sorted
-    .slice(0, Math.min(12, allVo2Sorted.length))
+    .slice(0, Math.min(18, allVo2Sorted.length))
     .map((s) => ({ value: s.vo2Result!.vo2, weight: s.vo2Result!.weight }));
-  let vo2State: number | null = seedPool.length > 0 ? weightedMedian(seedPool) : null;
+  let vo2State: number | null = seedPool.length > 0 ? weightedPercentile(seedPool, 0.7) : null;
   const vo2Floor = vo2State != null ? Math.max(30, vo2State * 0.82) : 30;
 
   const ctlAlpha = 1 - Math.exp(-1 / CTL_TAU_DAYS);
@@ -381,6 +411,9 @@ export function computeFitnessReport(opts: {
   let atl = seedDailyLoad;
   let restStreakDays = 0;
   let lastActivityDateIso: string | null = null;
+
+  // Rolling 45-day observation buffer for trimmed steady-efficiency tracking
+  const recentVo2Buf: Array<{ offset: number; value: number; weight: number }> = [];
 
   const totalSimDays = windowDays + warmupDays;
   const timeline: FitnessDayPoint[] = [];
@@ -401,24 +434,40 @@ export function computeFitnessReport(opts: {
     atl = atl + (dailyLoad - atl) * atlAlpha;
     const tsb = ctl - atl;
 
-    // Update smooth physiological VO2 max state
+    // Push today's qualifying observations into rolling buffer & drop stale (> 45d) entries
     const dayVo2Obs = vo2ObsByDate.get(dateIso);
     if (dayVo2Obs && dayVo2Obs.length > 0) {
-      const obsWeight = dayVo2Obs.reduce((s, o) => s + o.weight, 0);
-      const obsValue =
-        dayVo2Obs.reduce((s, o) => s + o.vo2 * o.weight, 0) / Math.max(0.01, obsWeight);
-      if (vo2State === null) {
-        vo2State = obsValue;
+      for (const o of dayVo2Obs) {
+        recentVo2Buf.push({ offset, value: o.vo2, weight: o.weight });
+      }
+    }
+    while (recentVo2Buf.length > 0 && offset - recentVo2Buf[0].offset > 45) {
+      recentVo2Buf.shift();
+    }
+
+    if (dayVo2Obs && dayVo2Obs.length > 0) {
+      // Compute trimmed upper-efficiency target (p70 after rejecting top 5% spikes when n >= 6)
+      let targetVal: number;
+      if (recentVo2Buf.length >= 6) {
+        const vals = recentVo2Buf.map((r) => r.value).sort((a, b) => a - b);
+        const cap = vals[Math.min(vals.length - 1, Math.floor(vals.length * 0.95))];
+        const trimmed = recentVo2Buf.filter((r) => r.value <= cap);
+        targetVal = weightedPercentile(trimmed.length > 0 ? trimmed : recentVo2Buf, 0.7);
       } else {
-        // Weight stronger observations (races, long tempos) up to 2.2x more strongly
+        targetVal = weightedPercentile(recentVo2Buf, 0.65);
+      }
+
+      if (vo2State === null) {
+        vo2State = targetVal;
+      } else {
+        const obsWeight = dayVo2Obs.reduce((s, o) => s + o.weight, 0);
         const effectiveAlpha =
-          obsValue >= vo2State
-            ? Math.min(0.28, vo2AlphaUp * Math.min(2.6, Math.max(0.85, obsWeight)))
-            : Math.min(0.2, vo2AlphaDown * Math.min(2.2, Math.max(0.75, obsWeight)));
-        vo2State = vo2State + (obsValue - vo2State) * effectiveAlpha;
+          targetVal >= vo2State
+            ? Math.min(0.22, vo2AlphaUp * Math.min(2.6, Math.max(0.9, obsWeight)))
+            : Math.min(0.16, vo2AlphaDown * Math.min(2.0, Math.max(0.8, obsWeight)));
+        vo2State = vo2State + (targetVal - vo2State) * effectiveAlpha;
       }
     } else if (vo2State !== null && restStreakDays > VO2_DETRAIN_DELAY_DAYS) {
-      // Prolonged inactivity leads to central stroke-volume detraining after ~10 days
       vo2State = Math.max(vo2Floor, vo2State - VO2_DETRAIN_PER_DAY);
     }
 
