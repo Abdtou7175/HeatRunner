@@ -1469,7 +1469,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
   };
 
   const btnClass = (active: boolean) =>
-    `min-h-[34px] px-2.5 text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
+    `min-h-[42px] sm:min-h-[34px] px-2.5 text-xs sm:text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors ${
       active
         ? "bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] shadow-[inset_0_-2px_0_var(--orange-vivid)]"
         : "text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
@@ -1488,17 +1488,17 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
   return (
     <section
       id="sec-share-card"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
+      className="col-span-12 scroll-mt-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
       aria-label="Shareable summary card"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)]/15 pb-3">
-        <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
+        <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Shareable summary card
         </h2>
         <button
           type="button"
           onClick={handleReset}
-          className="inline-flex items-center gap-1.5 text-[11px] font-bold text-[var(--grey-mid)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
+          className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1.5 text-xs sm:text-[11px] font-bold text-[var(--grey-mid)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Reset</span>
@@ -1533,7 +1533,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
             aria-label="Preview of shareable HeatRunner summary image. Drag stat cards to rearrange them."
           />
           {activeMetrics.length > 1 && (
-            <p className="mt-3 text-[11px] text-[var(--grey-mid)]">
+            <p className="hidden sm:block mt-3 text-[11px] text-[var(--grey-mid)]">
               Drag stats on the preview or below to rearrange
             </p>
           )}
@@ -1541,42 +1541,45 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
 
         {/* Customization & Export Controls */}
         <div className="lg:col-span-5 flex flex-col gap-4">
-          <div className="flex items-center gap-2 text-xs font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)]/15 pb-2.5">
+          <div className="hidden sm:flex items-center gap-2 text-xs font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)]/15 pb-2.5">
             <Share2 className="w-4 h-4 text-[var(--orange-safety)]" strokeWidth={2.2} />
             <span>Customize card</span>
           </div>
 
           {/* Format */}
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-[var(--grey-mid)]">Format</span>
+          <div className="flex flex-col gap-1.5 sm:gap-1">
+            <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Format</span>
             <div className="grid grid-cols-3 border border-[var(--input-border)] divide-x divide-[var(--panel-border)] bg-[var(--surface-sub)]">
               <button
                 type="button"
                 onClick={() => setFormat("square")}
                 className={btnClass(format === "square")}
               >
-                Square 1:1
+                <span className="sm:hidden">1:1</span>
+                <span className="hidden sm:inline">Square 1:1</span>
               </button>
               <button
                 type="button"
                 onClick={() => setFormat("story")}
                 className={btnClass(format === "story")}
               >
-                Story 9:16
+                <span className="sm:hidden">9:16</span>
+                <span className="hidden sm:inline">Story 9:16</span>
               </button>
               <button
                 type="button"
                 onClick={() => setFormat("wide")}
                 className={btnClass(format === "wide")}
               >
-                Wide 16:9
+                <span className="sm:hidden">16:9</span>
+                <span className="hidden sm:inline">Wide 16:9</span>
               </button>
             </div>
           </div>
 
           {/* Route Color Map Layer */}
-          <div className="flex flex-col gap-1">
-            <span className="text-[11px] text-[var(--grey-mid)]">Route map</span>
+          <div className="flex flex-col gap-1.5 sm:gap-1">
+            <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Route map</span>
             <div className="grid grid-cols-5 border border-[var(--input-border)] divide-x divide-[var(--panel-border)] bg-[var(--surface-sub)]">
               {colorOptions.map((opt) => (
                 <button
@@ -1584,7 +1587,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
                   type="button"
                   disabled={opt.disabled}
                   onClick={() => setColorMode(opt.id)}
-                  className={`${btnClass(effectiveColorMode === opt.id)} px-1.5 disabled:opacity-35 disabled:cursor-not-allowed`}
+                  className={`${btnClass(effectiveColorMode === opt.id)} px-1 sm:px-1.5 disabled:opacity-35 disabled:cursor-not-allowed`}
                 >
                   {opt.label}
                 </button>
@@ -1593,10 +1596,10 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           </div>
 
           {/* Draggable & Toggleable Stat Chips */}
-          <div className="flex flex-col gap-1.5 pt-1 border-t border-[var(--black-ink)]/10">
+          <div className="flex flex-col gap-2 sm:gap-1.5 pt-2 sm:pt-1 border-t border-[var(--black-ink)]/10">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[var(--grey-mid)]">Stats shown</span>
-              <span className="text-[10px] text-[var(--grey-mid)]">Drag to reorder</span>
+              <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Stats shown</span>
+              <span className="hidden sm:inline text-[10px] text-[var(--grey-mid)]">Drag to reorder</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {orderedAvailableMetrics.map((key) => {
@@ -1634,7 +1637,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
                     }}
                     onClick={() => toggleMetric(key)}
                     aria-pressed={active}
-                    className={`min-h-[32px] pl-1.5 pr-2.5 inline-flex items-center gap-1 text-[11px] font-bold border cursor-grab active:cursor-grabbing whitespace-nowrap transition-all ${
+                    className={`min-h-[40px] sm:min-h-[32px] px-3 sm:pl-1.5 sm:pr-2.5 inline-flex items-center gap-1 text-xs sm:text-[11px] font-bold border cursor-grab active:cursor-grabbing whitespace-nowrap transition-all ${
                       active
                         ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
                         : "border-[var(--panel-border)] bg-[var(--white)] text-[var(--grey-dark)] hover:border-[var(--input-border)] hover:text-[var(--black-ink)]"
@@ -1643,7 +1646,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
                     }`}
                   >
                     <GripVertical
-                      className={`w-3 h-3 shrink-0 ${active ? "text-white/60" : "text-[var(--grey-mid)]"}`}
+                      className={`hidden sm:block w-3 h-3 shrink-0 ${active ? "text-white/60" : "text-[var(--grey-mid)]"}`}
                     />
                     <span>{metricLabel(key)}</span>
                   </button>
@@ -1653,37 +1656,37 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
           </div>
 
           {/* Optional Custom Title & Subtitle */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 border-t border-[var(--black-ink)]/10">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-2.5 pt-2 sm:pt-1 border-t border-[var(--black-ink)]/10">
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--grey-mid)]">Custom title</span>
+              <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Custom title</span>
               <input
                 type="text"
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
                 placeholder={routeName.replace(/\s*\([^)]*km\)\s*$/i, "").trim() || "Route name"}
                 maxLength={48}
-                className="min-h-[34px] px-2.5 text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
+                className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 text-[16px] sm:text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--grey-mid)]">Custom note</span>
+              <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Custom note</span>
               <input
                 type="text"
                 value={customSubtitle}
                 onChange={(e) => setCustomSubtitle(e.target.value)}
                 placeholder="Optional note"
                 maxLength={56}
-                className="min-h-[34px] px-2.5 text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
+                className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 text-[16px] sm:text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
               />
             </label>
           </div>
 
           {/* Export Actions */}
-          <div className="pt-3 border-t border-[var(--panel-border)] flex flex-col gap-2">
+          <div className="pt-3 border-t border-[var(--panel-border)] flex flex-col gap-2.5 sm:gap-2">
             <button
               type="button"
               onClick={handleDownloadPng}
-              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 border border-[var(--panel-border)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-4 py-2.5 text-sm font-bold cursor-pointer whitespace-nowrap transition-colors"
+              className="w-full min-h-[48px] sm:min-h-[44px] inline-flex items-center justify-center gap-2 border border-[var(--panel-border)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-4 py-2.5 text-[15px] sm:text-sm font-bold cursor-pointer whitespace-nowrap transition-colors"
             >
               {downloadStatus ? (
                 <>
@@ -1703,7 +1706,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
             <button
               type="button"
               onClick={handleCopyPng}
-              className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors"
+              className="w-full min-h-[44px] sm:min-h-[40px] inline-flex items-center justify-center gap-2 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-4 py-2 text-sm sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors"
             >
               {copyStatus === "Image copied!" ? (
                 <Check className="w-4 h-4 text-[#15803d]" strokeWidth={2.5} />

@@ -15,7 +15,7 @@ const DESKTOP_SECTIONS: Array<{
   Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
   { id: "route", label: "Route", targetId: null, Icon: MapIcon },
-  { id: "acclim", label: "Acclim", targetId: "sec-heat-acclimatization", Icon: Flame },
+  { id: "acclim", label: "Fitness", targetId: "sec-heat-acclimatization", Icon: Flame },
   { id: "insights", label: "Insights", targetId: "sec-telemetry-channels", Icon: Activity },
   { id: "share", label: "Share", targetId: "sec-share-card", Icon: Share2 },
 ];
@@ -85,7 +85,7 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
   };
 
   return (
-    <header className="md:sticky md:top-0 md:z-30 bg-[var(--top-bar-bg)] border-b border-[var(--top-bar-border)] px-4 py-2.5 md:px-8 md:py-0 md:h-12 flex items-center justify-between gap-4 md:gap-6">
+    <header className="sticky top-0 z-30 bg-[var(--top-bar-bg)] border-b border-[var(--top-bar-border)] px-4 h-12 md:px-8 flex items-center justify-between gap-3 md:gap-6">
       <div className="flex items-center gap-x-2.5 min-w-0">
         <span
           className="hidden dark:inline-block h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]"
@@ -94,7 +94,7 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
         <button
           type="button"
           onClick={() => handleJump("route", null)}
-          className="font-display font-extrabold text-base md:text-lg tracking-tight text-[var(--top-bar-ink)] leading-tight whitespace-nowrap shrink-0 cursor-pointer"
+          className="font-display font-extrabold text-lg tracking-tight text-[var(--top-bar-ink)] leading-tight whitespace-nowrap shrink-0 cursor-pointer"
         >
           HeatRunner
         </button>
@@ -132,9 +132,9 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
       </div>
 
       {/* Mobile route label + compact eclipse toggle */}
-      <div className="md:hidden flex items-center gap-2 min-w-0">
+      <div className="md:hidden flex items-center gap-2.5 min-w-0">
         {shortRoute && (
-          <span className="font-mono-tech text-[11px] font-bold text-[var(--top-bar-muted)] truncate max-w-[42vw] text-right">
+          <span className="font-mono-tech text-xs font-bold text-[var(--top-bar-muted)] truncate max-w-[44vw] text-right">
             {shortRoute}
           </span>
         )}

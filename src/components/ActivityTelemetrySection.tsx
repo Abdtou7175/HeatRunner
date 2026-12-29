@@ -377,10 +377,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   const isMultiOverlay = channelCount >= 3;
 
   const chartW = isMobile ? 360 : 940;
-  const padL = isMobile ? 46 : 68;
-  const padR = isMobile ? (hasMultiAxis ? 46 : 12) : hasMultiAxis ? 68 : 20;
+  const padL = isMobile ? 50 : 68;
+  const padR = isMobile ? (hasMultiAxis ? 50 : 12) : hasMultiAxis ? 68 : 20;
   const padTop = 16;
-  const padBot = 28;
+  const padBot = 30;
   const innerW = chartW - padL - padR;
   const innerH = isMobile ? 205 : isMultiOverlay ? 296 : 272;
   const chartH = padTop + innerH + padBot;
@@ -475,13 +475,13 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   return (
     <section
       id="sec-telemetry-channels"
-      className="col-span-12 flex flex-col bg-[var(--white)]"
+      className="col-span-12 scroll-mt-12 flex flex-col bg-[var(--white)]"
       aria-label="Activity Telemetry Overlay"
     >
       {/* FULL-WIDTH SEAMLESS EFFORT INSIGHTS + OVERVIEW */}
       <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-5 font-mono-tech border-b border-[var(--black-ink)]/12">
         <div className="border-b border-[var(--black-ink)]/15 pb-3 flex justify-between items-center gap-3">
-          <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
+          <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
             Effort insights
           </h2>
           <button
@@ -489,7 +489,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             onClick={() => fetchOverview(true)}
             disabled={overviewLoading}
             title="Regenerate overview"
-            className="inline-flex items-center gap-1.5 border border-[var(--black-ink)]/20 bg-[var(--white)] hover:border-[var(--black-ink)]/55 px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
+            className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 border border-[var(--black-ink)]/20 bg-[var(--white)] hover:border-[var(--black-ink)]/55 px-3 py-1.5 text-xs font-bold text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
             <span>Refresh</span>
@@ -498,9 +498,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
 
         {/* Open Overview: bold 2–3 line headline + single data-anchored paragraph, zero box */}
         <div className="max-w-4xl">
-          <div className="text-[11px] font-bold text-[var(--orange-safety)] mb-2">
-            Overview
-          </div>
 
           {overviewLoading && !overview ? (
             <div
@@ -540,11 +537,11 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                 overviewLoading ? "opacity-55" : "opacity-100"
               }`}
             >
-              <p className="font-display text-[15px] sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
+              <p className="font-display text-lg sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
                 {overview.headline}
               </p>
               {overview.body && (
-                <p className="text-[12.5px] sm:text-[13.5px] leading-relaxed text-[#222220]">
+                <p className="text-[15px] sm:text-[13.5px] leading-relaxed text-[#222220]">
                   {overview.body}
                 </p>
               )}
@@ -574,12 +571,12 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   disabled={!ch.available}
                   onClick={() => toggleChannel(ch.key)}
                   aria-pressed={active}
-                  className={`min-h-[34px] sm:min-h-[30px] px-2.5 border font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 ${
+                  className={`min-h-[40px] sm:min-h-[30px] px-3.5 sm:px-2.5 border font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors items-center gap-1.5 ${
                     !ch.available
-                      ? "border-white/10 text-[#989a9b] opacity-35 cursor-not-allowed"
+                      ? "hidden sm:flex border-white/10 text-[#989a9b] opacity-35 cursor-not-allowed"
                       : active
-                        ? "bg-white/[0.06] text-[var(--fixed-white)] cursor-pointer"
-                        : "border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--fixed-white)] cursor-pointer"
+                        ? "flex bg-white/[0.06] text-[var(--fixed-white)] cursor-pointer"
+                        : "flex border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--fixed-white)] cursor-pointer"
                   }`}
                   style={active ? { borderColor: ch.color } : undefined}
                 >
@@ -604,10 +601,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             const val = ch.getVal(activeIdx);
             return (
               <div key={ch.key}>
-                <span className="block text-[10px] text-[#989a9b]">
+                <span className="block text-xs sm:text-[10px] text-[#989a9b]">
                   {ch.label} {hoverIdx !== null ? `@ ${activeKm} km` : "range"}
                 </span>
-                <strong className="text-xs sm:text-sm" style={{ color: ch.color }}>
+                <strong className="text-base sm:text-sm" style={{ color: ch.color }}>
                   {hoverIdx !== null
                     ? val != null
                       ? ch.formatVal(val)
@@ -713,7 +710,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                           textAnchor={anchor}
                           fill={ch.color}
                           fillOpacity="0.92"
-                          fontSize={isMobile ? "9.5" : "9.5"}
+                          fontSize={isMobile ? "12" : "9.5"}
                           fontFamily="JetBrains Mono, monospace"
                         >
                           {compactText}
@@ -831,7 +828,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                 y={chartH - 8}
                 textAnchor={frac === 0 ? "start" : frac === 1 ? "end" : "middle"}
                 fill="#b4b6b8"
-                fontSize="10"
+                fontSize={isMobile ? "12" : "10"}
                 fontFamily="JetBrains Mono, monospace"
               >
                 {(frac * totalKm).toFixed(1)} km
@@ -869,10 +866,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           )}
         </div>
 
-        <div className="pt-3 border-t border-white/10 flex flex-wrap justify-between sm:justify-end items-center gap-2 font-mono-tech text-[11px] text-[#b4b6b8] tabular-nums">
-          {isMobile && (
-            <span className="text-[10px] text-[#8a8c8e]">Slide graph to scrub</span>
-          )}
+        <div className="pt-3 border-t border-white/10 flex flex-wrap justify-between sm:justify-end items-center gap-2 font-mono-tech text-xs sm:text-[11px] text-[#b4b6b8] tabular-nums">
           <span>
             Air <strong className="text-[var(--fixed-white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
             <strong className="text-[var(--fixed-white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}

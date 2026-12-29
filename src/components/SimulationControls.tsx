@@ -77,17 +77,17 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
       aria-label="Simulation Parameters"
     >
       {/* Mobile-only compact unboxed summary strip + bordered expand toggle */}
-      <div className="md:hidden flex flex-col gap-3">
+      <div className="md:hidden flex flex-col gap-3.5">
         <div className="grid grid-cols-2 divide-x divide-[var(--black-ink)]/12 font-mono-tech tabular-nums">
           <div className="pr-4">
-            <span className="block text-[11px] text-[var(--grey-mid)]">Peak perceived</span>
-            <strong className="mt-1 block font-display text-2xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+            <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak perceived</span>
+            <strong className="mt-1 block font-display text-[32px] font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
               {summary ? `${summary.peak_wbgt_c.toFixed(1)}°C` : "--°C"}
             </strong>
           </div>
           <div className="pl-4">
-            <span className="block text-[11px] text-[var(--grey-mid)]">Peak air temp</span>
-            <strong className="mt-1 block font-display text-2xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+            <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak air</span>
+            <strong className="mt-1 block font-display text-[32px] font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
               {summary ? `${summary.ta_max_c.toFixed(1)}°C` : "--°C"}
             </strong>
           </div>
@@ -97,20 +97,20 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           type="button"
           onClick={() => setMobileExpanded((v) => !v)}
           aria-expanded={mobileExpanded}
-          className="w-full min-h-[44px] border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 px-3.5 py-2.5 flex items-center justify-between gap-2 font-mono-tech text-xs cursor-pointer transition-colors"
+          className="w-full min-h-[48px] border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 px-4 py-3 flex items-center justify-between gap-2 font-mono-tech text-[13px] cursor-pointer transition-colors"
         >
           <span className="flex items-center gap-2 min-w-0 truncate tabular-nums">
-            <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--orange-safety)] shrink-0" />
+            <SlidersHorizontal className="w-4 h-4 text-[var(--orange-safety)] shrink-0" />
             <span className="font-bold text-[var(--black-ink)] truncate">
-              {dateIso} · {formatHourClock(startHour)} · {formatPaceOrSpeed(targetSpeedMs, mode)}
+              {formatHourClock(startHour)} · {formatPaceOrSpeed(targetSpeedMs, mode)}
             </span>
           </span>
-          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[var(--orange-safety)] shrink-0 whitespace-nowrap">
+          <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--orange-safety)] shrink-0 whitespace-nowrap">
             <span>{mobileExpanded ? "Done" : "Adjust"}</span>
             {mobileExpanded ? (
-              <ChevronUp className="w-3.5 h-3.5" />
+              <ChevronUp className="w-4 h-4" />
             ) : (
-              <ChevronDown className="w-3.5 h-3.5" />
+              <ChevronDown className="w-4 h-4" />
             )}
           </span>
         </button>
@@ -152,7 +152,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     ? `Revert to original activity date (${originalDateIso})`
                     : "Active route has no embedded activity date"
                 }
-                className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors ${
+                className={`min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors ${
                   !originalDateIso
                     ? "border-[var(--black-ink)]/12 bg-[var(--white)]/50 text-[var(--grey-mid)]/60 cursor-not-allowed"
                     : dateIso === originalDateIso
@@ -178,7 +178,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     key={label as string}
                     type="button"
                     onClick={() => onDateChange(target)}
-                    className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
+                    className={`min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 font-mono-tech text-xs sm:text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
                       active
                         ? offsetNum > 0
                           ? "border-[var(--cobalt)] bg-[var(--cobalt)] text-[var(--fixed-white)] dark:text-[var(--fixed-black)]"
@@ -207,7 +207,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 {tzLabel}
               </span>
             </div>
-            <div className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+            <div className="font-display text-3xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
               {formatHourClock(startHour)}
             </div>
             <div className="flex flex-col gap-1.5">
@@ -222,20 +222,20 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 onMouseUp={onStartHourCommit}
                 onTouchEnd={onStartHourCommit}
                 onKeyUp={onStartHourCommit}
-                className="w-full h-7 sm:h-5 accent-[var(--black-ink)] cursor-pointer"
+                className="w-full h-8 sm:h-5 accent-[var(--black-ink)] cursor-pointer"
               />
-              <div className="flex justify-between font-mono-tech text-[10px] text-[var(--grey-mid)] tabular-nums">
+              <div className="flex justify-between font-mono-tech text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
                 <span>00:00</span>
-                <span>06:00</span>
+                <span className="hidden sm:inline">06:00</span>
                 <span>12:00</span>
-                <span>18:00</span>
+                <span className="hidden sm:inline">18:00</span>
                 <span>23:30</span>
               </div>
             </div>
           </div>
 
           <div className="pt-5 border-t border-[var(--black-ink)]/12 md:pt-0 md:border-t-0 md:border-l md:border-[var(--black-ink)]/12 md:pl-8 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-3 min-h-[22px]">
+            <div className="flex items-center justify-between gap-3 min-h-[24px]">
               <label className="font-mono-tech text-xs font-bold text-[var(--grey-dark)]" htmlFor="target-pace">
                 {mode === "running" ? "Target pace" : "Target speed"}
               </label>
@@ -243,21 +243,17 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 <button
                   type="button"
                   onClick={onMatchRecordedPace}
-                  className="border border-[var(--orange-safety)]/60 bg-[var(--white)] hover:bg-[var(--orange-safety)] hover:text-[var(--fixed-black)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--orange-safety)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  className="min-h-[34px] sm:min-h-0 border border-[var(--orange-safety)]/60 bg-[var(--white)] hover:bg-[var(--orange-safety)] hover:text-[var(--fixed-black)] px-3 sm:px-2 py-1 sm:py-0.5 font-mono-tech text-xs sm:text-[10px] font-bold text-[var(--orange-safety)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 >
                   Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
                 </button>
               ) : hasRecordedPace && simData ? (
-                <span className="font-mono-tech text-[11px] text-[var(--grey-mid)] tabular-nums">
+                <span className="font-mono-tech text-xs sm:text-[11px] text-[var(--grey-mid)] tabular-nums">
                   {simData.summary.pace_scale_factor.toFixed(2)}× recorded
                 </span>
-              ) : (
-                <span className="font-mono-tech text-[11px] text-[var(--grey-mid)]">
-                  {mode === "cycling" ? "Cycling" : "Running"}
-                </span>
-              )}
+              ) : null}
             </div>
-            <div className="font-display text-2xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+            <div className="font-display text-3xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
               {formatPaceOrSpeed(targetSpeedMs, mode)}
             </div>
             <div className="flex flex-col gap-1.5">
@@ -275,9 +271,9 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 onMouseUp={onTargetSpeedCommit}
                 onTouchEnd={onTargetSpeedCommit}
                 onKeyUp={onTargetSpeedCommit}
-                className="w-full h-7 sm:h-5 accent-[var(--black-ink)] cursor-pointer"
+                className="w-full h-8 sm:h-5 accent-[var(--black-ink)] cursor-pointer"
               />
-              <div className="flex justify-between font-mono-tech text-[10px] text-[var(--grey-mid)] tabular-nums">
+              <div className="flex justify-between font-mono-tech text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
                 <span>{mode === "running" ? "3:30 /km" : "18 km/h"}</span>
                 <span>{mode === "running" ? "7:00 /km" : "45 km/h"}</span>
               </div>

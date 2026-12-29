@@ -1,12 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Activity,
   CheckCircle2,
-  Flame,
   Link2,
-  Map as MapIcon,
   Route,
-  Share2,
   Upload,
 } from "lucide-react";
 import { ActivityTelemetrySection } from "./components/ActivityTelemetrySection";
@@ -29,7 +25,6 @@ import {
 } from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
 import { TrueEffortPaceSection } from "./components/TrueEffortPaceSection";
-import { useIsMobile } from "./hooks/useIsMobile";
 import type {
   DisciplineMode,
   EnrichResponse,
@@ -45,8 +40,6 @@ import {
 } from "./utils/routeLibrary";
 import { getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
 
-type MobileTab = "route" | "insights" | "acclim" | "share";
-
 function shouldAutoUseMetar(dIso: string): boolean {
   const todayIso = getTodayLocalIso();
   const deltaDays = Math.round(
@@ -56,8 +49,6 @@ function shouldAutoUseMetar(dIso: string): boolean {
 }
 
 export default function App() {
-  const isMobile = useIsMobile();
-  const [mobileTab, setMobileTab] = useState<MobileTab>("route");
   const [routeName, setRouteName] = useState("Loading Demo Route...");
   const [segments, setSegments] = useState<RouteSegment[]>([]);
   const [dateIso, setDateIso] = useState(() => getTodayLocalIso());
@@ -182,16 +173,6 @@ export default function App() {
     [fetchSimulation]
   );
 
-  const handleSwitchMobileTab = useCallback((tab: MobileTab) => {
-    setMobileTab(tab);
-    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-    if (tab === "route") {
-      requestAnimationFrame(() => {
-        window.dispatchEvent(new Event("resize"));
-      });
-    }
-  }, []);
-
   const handlePreviewStartHour = useCallback(
     async (targetHr: number) => {
       if (segments.length < 2) return;
@@ -199,18 +180,10 @@ export default function App() {
       const prevHour = startHour;
       const prevSim = simData;
 
-      if (isMobile) {
-        setMobileTab("route");
-        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-        requestAnimationFrame(() => {
-          window.dispatchEvent(new Event("resize"));
-        });
-      } else {
-        // Scroll smoothly up to the map so the user sees the current map first
-        document
-          .getElementById("sec-viewport")
-          ?.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
+      // Scroll smoothly up to the map so the user sees the current map first
+      document
+        .getElementById("sec-viewport")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
 
       if (!prevSim) {
         setStartHour(targetHr);
@@ -273,7 +246,6 @@ export default function App() {
       dateIso,
       enrichData,
       fetchSimulation,
-      isMobile,
       massKg,
       mode,
       runSimulation,
@@ -665,7 +637,7 @@ export default function App() {
     if (!file || !workerRef.current) return;
     setActiveStravaActivity(null);
     setIsLoading(true);
-    if (isMobile) handleSwitchMobileTab("route");
+    document.getElementById("sec-viewport")?.scrollIntoView({ behavior: "smooth", block: "start" });
     const buffer = await file.arrayBuffer();
     workerRef.current.postMessage({ type: "PARSE_FILE", payload: { name: file.name, buffer } }, [
       buffer,
@@ -772,7 +744,7 @@ export default function App() {
     setActiveStravaActivity({ id: activityId, startEpochSec });
     setModal({ type: "closed" });
     setIsLoading(true);
-    if (isMobile) handleSwitchMobileTab("route");
+    document.getElementById("sec-viewport")?.scrollIntoView({ behavior: "smooth", block: "start" });
     workerRef.current.postMessage({
       type: "PULL_STRAVA",
       payload: { activityId },
@@ -798,7 +770,7 @@ export default function App() {
       setDateSource(slotOrigDate ? "file" : "demo");
       setStartHour(nextHour);
     }
-    if (isMobile) handleSwitchMobileTab("route");
+    document.getElementById("sec-viewport")?.scrollIntoView({ behavior: "smooth", block: "start" });
     enrichAndSimulate(
       slot.segments,
       nextDate,
@@ -817,150 +789,132 @@ export default function App() {
     if (activeSlotId === id) setActiveSlotId(null);
   };
 
-  const tabClass = (tab: MobileTab) =>
-    isMobile && mobileTab !== tab ? "hidden" : "contents";
-
   return (
-    <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--page-frame)] text-[var(--black-ink)] pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-0">
+    <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--page-frame)] text-[var(--black-ink)]">
       <TopBar routeName={routeName} />
 
       <main className="bento-grid-shell">
-        <div className={tabClass("route")}>
-          {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
-          <section
-            className="col-span-12 bg-[var(--white)] border-b border-[var(--black-ink)]/12 px-4 py-3 md:px-8 md:py-3.5 flex flex-col gap-2.5"
-            aria-label="Activity route sources"
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept=".gpx"
-              onChange={handleFileChange}
-              className="hidden"
-            />
-            <div className="grid grid-cols-3 gap-2 md:gap-3">
-              <button
-                type="button"
-                onClick={handleUploadClick}
-                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-2.5 py-2.5 md:px-5 transition-colors cursor-pointer"
-              >
-                <Upload className="w-4 h-4 shrink-0" strokeWidth={2.1} />
-                <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
-                  <span className="md:hidden">GPX</span>
-                  <span className="hidden md:inline">Upload .GPX</span>
-                </span>
-              </button>
+        {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
+        <section
+          className="col-span-12 bg-[var(--white)] border-b border-[var(--black-ink)]/12 px-4 py-3 md:px-8 md:py-3.5 flex flex-col gap-2.5"
+          aria-label="Activity route sources"
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".gpx"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <div className="grid grid-cols-3 gap-2 md:gap-3">
+            <button
+              type="button"
+              onClick={handleUploadClick}
+              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-3 py-2.5 md:px-5 transition-colors cursor-pointer"
+            >
+              <Upload className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
+              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+                <span className="md:hidden">GPX</span>
+                <span className="hidden md:inline">Upload .GPX</span>
+              </span>
+            </button>
 
-              <button
-                type="button"
-                onClick={handleOpenStrava}
-                disabled={stravaConnecting}
-                className="group min-h-[44px] flex flex-col items-center justify-center gap-0.5 border border-[var(--panel-border)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-2.5 py-2 md:px-5 disabled:opacity-65 transition-colors cursor-pointer"
-              >
-                <span className="inline-flex items-center justify-center gap-1.5 md:gap-2 max-w-full">
-                  {stravaConnected ? (
-                    stravaAvatarUrl && !stravaAvatarFailed ? (
-                      <img
-                        src={stravaAvatarUrl}
-                        alt={stravaAthlete ? `${stravaAthlete} Strava avatar` : "Strava avatar"}
-                        referrerPolicy="no-referrer"
-                        onError={() => setStravaAvatarFailed(true)}
-                        className="w-5 h-5 rounded-full object-cover shrink-0 border border-[var(--black-ink)]/40 bg-[var(--white)]"
-                      />
-                    ) : (
-                      <CheckCircle2
-                        className="w-4 h-4 shrink-0 text-[#4ade80] fill-[#040301]"
-                        strokeWidth={2.35}
-                      />
-                    )
-                  ) : (
-                    <Link2 className="w-4 h-4 shrink-0" strokeWidth={2.1} />
-                  )}
-                  <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
-                    <span className="md:hidden">
-                      {stravaConnecting ? "Linking..." : stravaConnected ? "Analyze" : "Strava"}
-                    </span>
-                    <span className="hidden md:inline">
-                      {stravaConnecting
-                        ? "Connecting Strava..."
-                        : stravaConnected
-                          ? "Analyze Strava Route"
-                          : "Connect Strava"}
-                    </span>
-                  </span>
+            <button
+              type="button"
+              onClick={handleOpenStrava}
+              disabled={stravaConnecting}
+              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--panel-border)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-3 py-2.5 md:px-5 disabled:opacity-65 transition-colors cursor-pointer"
+            >
+              {stravaConnected ? (
+                stravaAvatarUrl && !stravaAvatarFailed ? (
+                  <img
+                    src={stravaAvatarUrl}
+                    alt={stravaAthlete ? `${stravaAthlete} Strava avatar` : "Strava avatar"}
+                    referrerPolicy="no-referrer"
+                    onError={() => setStravaAvatarFailed(true)}
+                    className="w-5 h-5 rounded-full object-cover shrink-0 border border-[var(--black-ink)]/40 bg-[var(--white)]"
+                  />
+                ) : (
+                  <CheckCircle2
+                    className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 text-[#4ade80] fill-[#040301]"
+                    strokeWidth={2.35}
+                  />
+                )
+              ) : (
+                <Link2 className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
+              )}
+              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+                <span className="md:hidden">
+                  {stravaConnecting ? "..." : "Strava"}
                 </span>
-                {stravaConnected && !stravaConnecting && (
-                  <span className="font-mono-tech text-[10px] font-semibold leading-none opacity-80 truncate max-w-full">
-                    <span className="md:hidden">
-                      {stravaAthlete ? stravaAthlete : "Pick a run"}
-                    </span>
-                    <span className="hidden md:inline">
-                      {stravaAthlete
-                        ? `Connected · ${stravaAthlete}`
-                        : "Strava connected · Pick a run"}
-                    </span>
-                  </span>
-                )}
-              </button>
+                <span className="hidden md:inline">
+                  {stravaConnecting
+                    ? "Connecting Strava..."
+                    : stravaConnected
+                      ? "Analyze Strava Route"
+                      : "Connect Strava"}
+                </span>
+              </span>
+            </button>
 
-              <button
-                type="button"
-                onClick={loadDemoRoute}
-                className="group min-h-[44px] flex items-center justify-center gap-1.5 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-2.5 py-2.5 md:px-5 transition-colors cursor-pointer"
-              >
-                <Route className="w-4 h-4 shrink-0" strokeWidth={2.1} />
-                <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
-                  <span className="md:hidden">Demo</span>
-                  <span className="hidden md:inline">Load Demo Route (10.0 km)</span>
-                </span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={loadDemoRoute}
+              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-3 py-2.5 md:px-5 transition-colors cursor-pointer"
+            >
+              <Route className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
+              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+                <span className="md:hidden">Demo</span>
+                <span className="hidden md:inline">Load Demo Route</span>
+              </span>
+            </button>
+          </div>
 
-            {savedRoutes.length > 0 && (
-              <div className="hidden md:flex pt-2.5 border-t border-[var(--black-ink)]/12 flex-wrap items-center gap-2">
-                <span className="font-mono-tech text-[11px] text-[var(--grey-mid)] mr-1 whitespace-nowrap shrink-0">
-                  Saved routes
-                </span>
-                {savedRoutes.slice(0, 3).map((slot) => {
-                  const isActive = activeSlotId === slot.id;
-                  return (
-                    <div
-                      key={slot.id}
-                      className={`shrink-0 inline-flex items-stretch border font-mono-tech text-[11px] transition-colors ${
+          {savedRoutes.length > 0 && (
+            <div className="hidden md:flex pt-2.5 border-t border-[var(--black-ink)]/12 flex-wrap items-center gap-2">
+              <span className="font-mono-tech text-[11px] text-[var(--grey-mid)] mr-1 whitespace-nowrap shrink-0">
+                Saved routes
+              </span>
+              {savedRoutes.slice(0, 3).map((slot) => {
+                const isActive = activeSlotId === slot.id;
+                return (
+                  <div
+                    key={slot.id}
+                    className={`shrink-0 inline-flex items-stretch border font-mono-tech text-[11px] transition-colors ${
+                      isActive
+                        ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
+                        : "border-[var(--panel-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--input-border)]"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleLoadSavedSlot(slot)}
+                      className="px-2.5 py-1 font-bold cursor-pointer whitespace-nowrap tabular-nums"
+                    >
+                      {slot.name}{" "}
+                      <span className={isActive ? "font-normal text-white/70" : "font-normal text-[var(--grey-mid)]"}>
+                        {slot.distanceKm} km
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteSavedSlot(slot.id)}
+                      aria-label={`Remove saved route ${slot.name}`}
+                      title="Remove saved route"
+                      className={`px-2 py-1 border-l font-bold cursor-pointer transition-colors ${
                         isActive
-                          ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
-                          : "border-[var(--panel-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--input-border)]"
+                          ? "border-white/20 text-white/70 hover:text-[var(--orange-vivid)]"
+                          : "border-[var(--black-ink)]/15 text-[var(--grey-mid)] hover:text-[var(--orange-safety)]"
                       }`}
                     >
-                      <button
-                        type="button"
-                        onClick={() => handleLoadSavedSlot(slot)}
-                        className="px-2.5 py-1 font-bold cursor-pointer whitespace-nowrap tabular-nums"
-                      >
-                        {slot.name}{" "}
-                        <span className={isActive ? "font-normal text-white/70" : "font-normal text-[var(--grey-mid)]"}>
-                          {slot.distanceKm} km
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSavedSlot(slot.id)}
-                        aria-label={`Remove saved route ${slot.name}`}
-                        title="Remove saved route"
-                        className={`px-2 py-1 border-l font-bold cursor-pointer transition-colors ${
-                          isActive
-                            ? "border-white/20 text-white/70 hover:text-[var(--orange-vivid)]"
-                            : "border-[var(--black-ink)]/15 text-[var(--grey-mid)] hover:text-[var(--orange-safety)]"
-                        }`}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
 
           {/* ROUTE MAP VIEWPORT + WHAT-IF CONTROLS */}
           <ThermalMapViewport
@@ -1055,121 +1009,73 @@ export default function App() {
           }}
         />
 
-        </div>
+        {/* 2-YEAR FITNESS & HEAT ACCLIMATIZATION TRACKER */}
+        <HeatAcclimatizationSection
+          stravaStatusChecked={stravaStatusChecked}
+          stravaConnected={stravaConnected}
+          stravaConnecting={stravaConnecting}
+          onConnectStrava={startStravaOAuthPopup}
+          onFitnessSummary={setFitnessSummary}
+        />
 
-        <div className={tabClass("acclim")}>
-          {/* 2-YEAR HEAT ACCLIMATIZATION TRACKER */}
-          <HeatAcclimatizationSection
-            stravaStatusChecked={stravaStatusChecked}
-            stravaConnected={stravaConnected}
-            stravaConnecting={stravaConnecting}
-            onConnectStrava={startStravaOAuthPopup}
-            onFitnessSummary={setFitnessSummary}
-          />
-        </div>
-
-        <div className={tabClass("insights")}>
-          {/* DEDICATED EFFORT INSIGHTS, TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}
-          <ActivityTelemetrySection
-            segments={segments}
+        {/* DEDICATED EFFORT INSIGHTS, TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}
+        <ActivityTelemetrySection
+          segments={segments}
+          simData={simData}
+          mode={mode}
+          activityName={routeName}
+          stravaActivityId={activeStravaActivity?.id ?? null}
+          activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
+          activityDateIso={dateIso}
+        >
+          {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
+          <TrueEffortPaceSection
             simData={simData}
-            mode={mode}
-            activityName={routeName}
-            stravaActivityId={activeStravaActivity?.id ?? null}
-            activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
-            activityDateIso={dateIso}
-          >
-            {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
-            <TrueEffortPaceSection
-              simData={simData}
-              targetSpeedMs={targetSpeedMs}
-              mode={mode}
-            />
-
-            {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
-            <BetterStartTimes
-              rows={simData?.matrix.rows ?? []}
-              hourlyWeather={enrichData?.hourly_weather ?? []}
-              tzLabel={tzInfo.shortName}
-              startHour={startHour}
-              targetSpeedMs={targetSpeedMs}
-              onSelectHour={handlePreviewStartHour}
-            />
-          </ActivityTelemetrySection>
-        </div>
-
-        <div className={tabClass("share")}>
-          {/* SHAREABLE PNG SUMMARY CARD STUDIO */}
-          <ShareableCardSection
-            simData={simData}
-            routeName={routeName}
-            dateIso={dateIso}
-            startHour={startHour}
-            tzLabel={tzInfo.shortName}
             targetSpeedMs={targetSpeedMs}
             mode={mode}
-            fitnessContext={fitnessSummary}
           />
-        </div>
 
-        {/* FOOTER (Desktop) */}
-        <footer className="hidden md:flex col-span-12 bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-8 py-5 flex-row items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          {/* PRACTICAL COOLER START-TIME ALTERNATIVES */}
+          <BetterStartTimes
+            rows={simData?.matrix.rows ?? []}
+            hourlyWeather={enrichData?.hourly_weather ?? []}
+            tzLabel={tzInfo.shortName}
+            startHour={startHour}
+            targetSpeedMs={targetSpeedMs}
+            onSelectHour={handlePreviewStartHour}
+          />
+        </ActivityTelemetrySection>
+
+        {/* SHAREABLE PNG SUMMARY CARD STUDIO */}
+        <ShareableCardSection
+          simData={simData}
+          routeName={routeName}
+          dateIso={dateIso}
+          startHour={startHour}
+          tzLabel={tzInfo.shortName}
+          targetSpeedMs={targetSpeedMs}
+          mode={mode}
+          fitnessContext={fitnessSummary}
+        />
+
+        {/* FOOTER */}
+        <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-5 py-6 md:px-8 md:py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] md:pb-5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
             <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
             <span className="font-display font-bold text-sm tracking-tight text-[var(--fixed-white)]">
               HeatRunner
             </span>
-            <span className="text-[var(--grey-mid)]" aria-hidden="true">·</span>
-            <span className="font-mono-tech text-xs text-[var(--fixed-paper)]/80">
+            <span className="hidden md:inline text-[var(--grey-mid)]" aria-hidden="true">·</span>
+            <span className="hidden md:inline font-mono-tech text-xs text-[var(--fixed-paper)]/80">
               Thermodynamic Analysis for Runners &amp; Cyclists
             </span>
           </div>
           <p className="font-mono-tech text-xs text-[var(--fixed-paper)]/70">
-            Route heat, wind &amp; pacing analysis
+            <span className="md:hidden">Heat &amp; pacing</span>
+            <span className="hidden md:inline">Route heat, wind &amp; pacing analysis</span>
           </p>
         </footer>
       </main>
-
-      {/* MOBILE-EXCLUSIVE BOTTOM TAB NAVIGATION (< 768px) */}
-      <nav
-        aria-label="Mobile sections"
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-[var(--black-carbon)] border-t border-white/10 pb-safe"
-      >
-        <div className="grid grid-cols-4 h-16">
-          {(
-            [
-              { id: "route", label: "Route", Icon: MapIcon },
-              { id: "acclim", label: "Acclim", Icon: Flame },
-              { id: "insights", label: "Insights", Icon: Activity },
-              { id: "share", label: "Share", Icon: Share2 },
-            ] as const
-          ).map(({ id, label, Icon }) => {
-            const active = mobileTab === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => handleSwitchMobileTab(id)}
-                aria-current={active ? "page" : undefined}
-                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] font-mono-tech text-[11px] font-bold tracking-tight transition-colors cursor-pointer ${
-                  active
-                    ? "text-[var(--orange-vivid)] bg-[var(--fixed-black)]"
-                    : "text-[var(--fixed-paper)]/70 active:text-[var(--fixed-white)]"
-                }`}
-              >
-                {active && (
-                  <span
-                    className="absolute top-0 inset-x-4 h-[2px] bg-[var(--orange-vivid)]"
-                    aria-hidden="true"
-                  />
-                )}
-                <Icon className="w-[18px] h-[18px]" strokeWidth={active ? 2.4 : 1.9} />
-                <span className="whitespace-nowrap leading-none">{label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
 
       <TelemetryModal
         modal={modal}

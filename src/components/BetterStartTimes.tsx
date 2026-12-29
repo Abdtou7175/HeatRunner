@@ -148,10 +148,10 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
       aria-label="Better start times"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--black-ink)]/15 pb-3">
-        <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
+        <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Better start times
         </h2>
-        <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
+        <span className="text-xs text-[var(--grey-mid)] tabular-nums">
           Current <strong className="text-[var(--black-ink)]">{formatHourClock(startHour)}</strong>{" "}
           {tzLabel} · <strong className="text-[var(--black-ink)]">{currentWbgt.toFixed(1)}°C</strong>
         </span>
@@ -183,11 +183,11 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               className="group w-full border border-[var(--black-ink)]/25 bg-[var(--cream-tab)]/75 hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/65 p-4 sm:p-5 text-left flex flex-col justify-between gap-3 cursor-pointer transition-colors"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[11px] sm:text-xs text-[var(--grey-dark)]/80">
+                <span className="text-[13px] sm:text-xs text-[var(--grey-dark)]/80">
                   {opt.daypart} · {opt.tag}
                 </span>
                 <span
-                  className={`text-[11px] sm:text-xs font-bold tabular-nums whitespace-nowrap ${
+                  className={`text-xs font-bold tabular-nums whitespace-nowrap ${
                     isCooler ? "text-[var(--orange-safety)]" : "text-[var(--grey-dark)]"
                   }`}
                 >
@@ -196,17 +196,20 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               </div>
 
               <div className="flex items-baseline justify-between gap-3">
-                <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                <span className="font-display text-4xl font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                   {formatHourClock(opt.hour)}
                 </span>
-                <span className="text-base sm:text-lg font-bold text-[var(--black-ink)] tabular-nums">
+                <span className="text-xl sm:text-lg font-bold text-[var(--black-ink)] tabular-nums">
                   {opt.wbgtC.toFixed(1)}°C
                 </span>
               </div>
 
-              <div className="pt-2.5 border-t border-[var(--black-ink)]/15 flex items-center justify-between gap-2 text-[11px] text-[var(--grey-dark)]/80 tabular-nums">
+              <div className="pt-2.5 border-t border-[var(--black-ink)]/15 flex items-center justify-between gap-2 text-xs sm:text-[11px] text-[var(--grey-dark)]/80 tabular-nums">
                 <span>{details}</span>
-                <span className="border border-[var(--input-border)] bg-[var(--surface-sub)] px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] group-hover:bg-[var(--ctrl-active-bg)] group-hover:text-[var(--ctrl-active-text)] group-hover:border-[var(--ctrl-active-border)] shrink-0 whitespace-nowrap transition-colors">
+                <span className="sm:hidden text-sm font-bold text-[var(--black-ink)] shrink-0" aria-hidden="true">
+                  →
+                </span>
+                <span className="hidden sm:inline-block border border-[var(--input-border)] bg-[var(--surface-sub)] px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] group-hover:bg-[var(--ctrl-active-bg)] group-hover:text-[var(--ctrl-active-text)] group-hover:border-[var(--ctrl-active-border)] shrink-0 whitespace-nowrap transition-colors">
                   Preview →
                 </span>
               </div>

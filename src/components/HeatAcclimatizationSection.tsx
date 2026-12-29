@@ -619,10 +619,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   // Responsive SVG chart geometry so mobile text stays readable and desktop fits cleanly in one viewport
   const W = isMobile ? 360 : 1120;
   const H = isMobile ? 225 : 215;
-  const PAD_L = isMobile ? 34 : 42;
+  const PAD_L = isMobile ? 38 : 42;
   const PAD_R = isMobile ? 10 : 14;
   const PAD_T = isMobile ? 22 : 14;
-  const PAD_B = isMobile ? 28 : 24;
+  const PAD_B = isMobile ? 30 : 24;
   const plotW = W - PAD_L - PAD_R;
   const plotH = H - PAD_T - PAD_B;
 
@@ -1137,14 +1137,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   return (
     <section
       id="sec-heat-acclimatization"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
+      className="col-span-12 scroll-mt-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
       aria-label="Heat acclimatization tracker"
     >
       {/* Header Row: Title + quiet info icon on left, underline mode tabs + refresh on right */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3 sm:gap-6 border-b border-[var(--black-ink)]/15">
         <div className="min-w-0 pb-1 sm:pb-3">
           <div className="relative inline-flex items-center gap-1.5" ref={scoreInfoRef}>
-            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
+            <h2 className="font-display text-2xl sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
               {viewMode === "fitness" ? "Fitness over time" : "Heat acclimatization"}
             </h2>
             <button
@@ -1208,7 +1208,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             )}
           </div>
-          <p className="mt-0.5 text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums truncate">
+          <p className="mt-0.5 text-[13px] sm:text-xs text-[var(--grey-mid)] tabular-nums truncate">
             {isBusy ? (
               <>Loading full activity history...</>
             ) : report?.source === "strava" ? (
@@ -1220,7 +1220,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 <span className="hidden sm:inline"> · {report.athleteName ?? "Strava"}</span>
               </>
             ) : (
-              <>Demo preview · {activeRangeMeta.shortLabel}</>
+              <>
+                <span className="hidden sm:inline">Demo preview · </span>
+                {activeRangeMeta.shortLabel}
+              </>
             )}
           </p>
         </div>
@@ -1235,7 +1238,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 setHoverIdx(null);
               }}
               aria-pressed={viewMode === "fitness"}
-              className={`min-h-[40px] sm:min-h-[36px] pb-2.5 text-xs sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              className={`min-h-[44px] sm:min-h-[36px] pb-2.5 text-sm sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
                 viewMode === "fitness"
                   ? "border-[var(--orange-safety)] text-[var(--black-ink)]"
                   : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
@@ -1250,7 +1253,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 setHoverIdx(null);
               }}
               aria-pressed={viewMode === "heat"}
-              className={`min-h-[40px] sm:min-h-[36px] pb-2.5 text-xs sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
+              className={`min-h-[44px] sm:min-h-[36px] pb-2.5 text-sm sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
                 viewMode === "heat"
                   ? "border-[var(--orange-safety)] text-[var(--black-ink)]"
                   : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
@@ -1265,7 +1268,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               type="button"
               onClick={() => startSync(true)}
               disabled={isBusy}
-              className="min-h-[36px] mb-1.5 inline-flex items-center gap-1.5 px-2.5 text-[11px] sm:text-xs font-bold text-[var(--grey-dark)] hover:text-[var(--black-ink)] hover:bg-[var(--grey-paper)]/45 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+              className="min-h-[40px] sm:min-h-[36px] mb-1.5 inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[var(--grey-dark)] hover:text-[var(--black-ink)] hover:bg-[var(--grey-paper)]/45 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? "animate-spin" : ""}`} />
               <span>{isBusy ? "Syncing..." : "Refresh"}</span>
@@ -1349,7 +1352,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               className="w-4 h-4 text-[var(--orange-vivid)] shrink-0 mt-0.5 sm:mt-0"
               strokeWidth={2.25}
             />
-            <p className="text-[11px] sm:text-xs leading-snug text-[var(--banner-muted)] min-w-0">
+            <p className="text-[13px] sm:text-xs leading-snug text-[var(--banner-muted)] min-w-0">
               <strong className="text-[var(--orange-vivid)] font-bold">Demo data.</strong>{" "}
               {viewMode === "fitness"
                 ? "Connect Strava to load your real 2-year fitness history."
@@ -1361,7 +1364,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             type="button"
             onClick={onConnectStrava}
             disabled={stravaConnecting}
-            className="w-full sm:w-auto min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] px-3.5 text-xs font-bold text-[var(--fixed-black)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            className="w-full sm:w-auto min-h-[44px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] px-3.5 text-sm sm:text-xs font-bold text-[var(--fixed-black)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
             <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>{stravaConnecting ? "Connecting..." : "Connect Strava"}</span>
@@ -1390,14 +1393,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
           {/* Open Score Hero Row — zero box enclosure */}
           <div className="pb-5 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)]/12">
             <div className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
-              <span className="font-display text-4xl sm:text-[44px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+              <span className="font-display text-[44px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                 {report.current.acclimPct}%
               </span>
               <div className="flex flex-col">
-                <span className={`text-xs sm:text-[13px] font-bold leading-snug ${statusToneClass(report.current.status)}`}>
+                <span className={`text-sm sm:text-[13px] font-bold leading-snug ${statusToneClass(report.current.status)}`}>
                   {report.current.status}
                 </span>
-                <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
+                <span className="text-xs text-[var(--grey-mid)] tabular-nums">
                   {report.current.delta7dPct > 0
                     ? `+${report.current.delta7dPct}% past 7d`
                     : report.current.delta7dPct < 0
@@ -1406,7 +1409,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 </span>
               </div>
             </div>
-            <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] tabular-nums">
+            <span className="hidden sm:inline text-xs text-[var(--grey-mid)] tabular-nums">
               {isDemo ? "Demo acclimatization score" : "Current acclimatization"}
             </span>
           </div>
@@ -1481,7 +1484,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       setRange(opt.id);
                       setHoverIdx(null);
                     }}
-                    className={`min-h-[36px] sm:min-h-[26px] px-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
+                    className={`min-h-[42px] sm:min-h-[26px] px-2 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
                       range === opt.id
                         ? "border-[var(--black-ink)] text-[var(--black-ink)]"
                         : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
@@ -1527,11 +1530,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   x={W - PAD_R - 4}
                   y={PAD_T + (isMobile ? 12 : 13)}
                   textAnchor="end"
-                  fontSize={isMobile ? "9.5" : "10"}
+                  fontSize={isMobile ? "11.5" : "10"}
                   fill="var(--grey-mid)"
                   fontFamily="JetBrains Mono, monospace"
                 >
-                  {isMobile ? "Heat adapted (80–100%)" : "Heat adapted zone (80–100%)"}
+                  {isMobile ? "Adapted 80–100%" : "Heat adapted zone (80–100%)"}
                 </text>
 
                 {/* Horizontal Gridlines & Y-Axis Labels */}
@@ -1553,7 +1556,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         x={PAD_L - 6}
                         y={y + 3.5}
                         textAnchor="end"
-                        fontSize={isMobile ? "10.5" : "10"}
+                        fontSize={isMobile ? "11.5" : "10"}
                         fill="var(--grey-dark)"
                         fontFamily="JetBrains Mono, monospace"
                       >
@@ -1610,7 +1613,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         x={t.x}
                         y={H - 7}
                         textAnchor={anchor}
-                        fontSize={isMobile ? "10.5" : "10.5"}
+                        fontSize={isMobile ? "11.5" : "10.5"}
                         fill="var(--grey-dark)"
                         fontFamily="JetBrains Mono, monospace"
                       >
@@ -1643,11 +1646,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   </g>
                 )}
               </svg>
-              {isMobile && (
-                <div className="mt-1 text-center text-[10px] text-[var(--grey-mid)]">
-                  Tap or slide across the chart to inspect any day
-                </div>
-              )}
             </div>
           </div>
 
@@ -1685,21 +1683,21 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 const pct = totalMatched > 0 ? Math.round((b.count / totalMatched) * 100) : 0;
                 return (
                   <div key={b.key} className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--grey-dark)]">
+                    <div className="flex items-center gap-1.5 text-[13px] sm:text-[11px] font-bold text-[var(--grey-dark)]">
                       <span
-                        className="inline-block w-2 h-2 shrink-0"
+                        className="inline-block w-2.5 h-2.5 sm:w-2 sm:h-2 shrink-0"
                         style={{ backgroundColor: bandColor(b.key) }}
                         aria-hidden="true"
                       />
                       <span>{b.label}</span>
-                      <span className="ml-auto text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
+                      <span className="ml-auto text-xs sm:text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
                         {pct}%
                       </span>
                     </div>
-                    <div className="mt-1 font-display text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
+                    <div className="mt-1 font-display text-[28px] sm:text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
                       {b.count}
                     </div>
-                    <div className="mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
+                    <div className="hidden sm:block mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
                   </div>
                 );
               })}
@@ -1724,7 +1722,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
                       <span
-                        className={`font-display text-3xl sm:text-[34px] font-extrabold tracking-tight leading-none ${
+                        className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${
                           fitnessHeroMeta.isNewPeak
                             ? "text-[var(--orange-safety)]"
                             : "text-[var(--black-ink)]"
@@ -1732,11 +1730,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       >
                         {fitnessHeroMeta.label}
                       </span>
-                      <span className="text-[11px] text-[var(--grey-mid)] leading-snug tabular-nums">
+                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] leading-snug tabular-nums">
                         {fitnessHeroMeta.pctOfPriorPeak}% of best
                       </span>
                     </div>
-                    <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                    <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
                       {isDemo ? "Demo fitness" : "Fitness"}
                     </span>
                   </div>
@@ -1752,7 +1750,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       </div>
                     </div>
                     <div
-                      className="relative h-2 w-full overflow-hidden"
+                      className="relative h-2.5 sm:h-2 w-full overflow-hidden"
                       role="img"
                       aria-label={`Fitness scale showing ${fitnessHeroMeta.label} at ${fitnessHeroMeta.pctOfPriorPeak}% of prior best`}
                       style={{
@@ -1770,7 +1768,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         style={{ left: `${fitnessHeroMeta.scalePct}%` }}
                       />
                     </div>
-                    <div className="mt-1 relative flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                    <div className="mt-1.5 sm:mt-1 relative flex justify-between text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
                       <span>{fitnessHeroMeta.shortHint}</span>
                       <span>Best · New peak</span>
                     </div>
@@ -1784,15 +1782,15 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
                       <span
-                        className={`font-display text-3xl sm:text-[34px] font-extrabold tracking-tight leading-none ${conditionHeroMeta.toneClass}`}
+                        className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${conditionHeroMeta.toneClass}`}
                       >
                         {conditionHeroMeta.label}
                       </span>
-                      <span className="text-[11px] text-[var(--grey-mid)] leading-snug">
+                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] leading-snug">
                         {conditionHeroMeta.shortHint}
                       </span>
                     </div>
-                    <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                    <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
                       Condition
                     </span>
                   </div>
@@ -1808,7 +1806,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       </div>
                     </div>
                     <div
-                      className="relative h-2 w-full overflow-hidden"
+                      className="relative h-2.5 sm:h-2 w-full overflow-hidden"
                       role="img"
                       aria-label={`Condition scale showing ${conditionHeroMeta.label}`}
                       style={{
@@ -1829,7 +1827,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         style={{ left: `${conditionHeroMeta.scalePct}%` }}
                       />
                     </div>
-                    <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                    <div className="mt-1.5 sm:mt-1 flex justify-between text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
                       <span>Tired</span>
                       <span>Steady</span>
                       <span>Fresh</span>
@@ -1843,18 +1841,18 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:pl-7 flex flex-col justify-between gap-3">
                 <div className="flex items-baseline justify-between gap-3">
                   <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                    <span className="font-display text-3xl sm:text-[34px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                    <span className="font-display text-4xl sm:text-[34px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                       {vo2Summary ? vo2Summary.current.toFixed(1) : "--"}
                     </span>
                     {vo2Summary ? (
-                      <span className={`text-xs font-bold leading-snug ${vo2Summary.toneClass}`}>
+                      <span className={`text-[13px] sm:text-xs font-bold leading-snug ${vo2Summary.toneClass}`}>
                         {vo2Summary.category}
                       </span>
                     ) : (
-                      <span className="text-[11px] text-[var(--grey-mid)]">Needs outdoor runs</span>
+                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Needs outdoor runs</span>
                     )}
                     {vo2Summary?.delta42d != null && Math.abs(vo2Summary.delta42d) >= 0.2 && (
-                      <span className="text-[11px] text-[var(--grey-mid)] tabular-nums">
+                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] tabular-nums">
                         {vo2Summary.delta42d > 0
                           ? `+${vo2Summary.delta42d.toFixed(1)}`
                           : vo2Summary.delta42d.toFixed(1)}{" "}
@@ -1862,7 +1860,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       </span>
                     )}
                   </div>
-                  <span className="text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
+                  <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
                     {isDemo ? "Demo VO2 max" : "Est. VO2 max"}
                   </span>
                 </div>
@@ -1879,7 +1877,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     )}
                   </div>
                   <div
-                    className="relative h-2 w-full overflow-hidden"
+                    className="relative h-2.5 sm:h-2 w-full overflow-hidden"
                     role="img"
                     aria-label={
                       vo2Summary
@@ -1906,7 +1904,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       />
                     )}
                   </div>
-                  <div className="mt-1 flex justify-between text-[10px] text-[var(--grey-mid)] tabular-nums">
+                  <div className="mt-1.5 sm:mt-1 flex justify-between text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
                     <span>30</span>
                     <span>50</span>
                     <span>70</span>
@@ -1985,7 +1983,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         setRange(opt.id);
                         setHoverIdx(null);
                       }}
-                      className={`min-h-[36px] sm:min-h-[26px] px-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
+                      className={`min-h-[42px] sm:min-h-[26px] px-2 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
                         range === opt.id
                           ? "border-[var(--black-ink)] text-[var(--black-ink)]"
                           : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
@@ -2040,14 +2038,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           x={W - PAD_R - 4}
                           y={labelY}
                           textAnchor="end"
-                          fontSize={isMobile ? "9.5" : "10"}
+                          fontSize={isMobile ? "11.5" : "10"}
                           fill="var(--grey-mid)"
                           stroke="var(--white)"
                           strokeWidth="3"
                           paintOrder="stroke"
                           fontFamily="JetBrains Mono, monospace"
                         >
-                          {isMobile ? "Peak band (85–100%)" : "Peak fitness band (85–100% of max)"}
+                          {isMobile ? "Peak 85–100%" : "Peak fitness band (85–100% of max)"}
                         </text>
                       </>
                     );
@@ -2082,7 +2080,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           x={PAD_L - 6}
                           y={y + 3.5}
                           textAnchor="end"
-                          fontSize={isMobile ? "10.5" : "10"}
+                          fontSize={isMobile ? "11.5" : "10"}
                           fill="var(--grey-dark)"
                           fontFamily="JetBrains Mono, monospace"
                         >
@@ -2139,7 +2137,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           x={t.x}
                           y={H - 7}
                           textAnchor={anchor}
-                          fontSize="10.5"
+                          fontSize={isMobile ? "11.5" : "10.5"}
                           fill="var(--grey-dark)"
                           fontFamily="JetBrains Mono, monospace"
                         >
@@ -2172,11 +2170,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     </g>
                   )}
                 </svg>
-                {isMobile && (
-                  <div className="mt-1 text-center text-[10px] text-[var(--grey-mid)]">
-                    Tap or slide across the chart to inspect any day
-                  </div>
-                )}
               </div>
             </div>
 
@@ -2214,7 +2207,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
                   {/* Discreet inline 2Y / 1Y / 6M selector */}
                   <div
-                    className="inline-flex items-center gap-2 shrink-0 text-[10px] sm:text-[11px] tabular-nums"
+                    className="inline-flex items-center gap-2 shrink-0 text-xs sm:text-[11px] tabular-nums"
                     role="group"
                     aria-label="VO2 max timeline window"
                   >
@@ -2231,7 +2224,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           setVo2HoverIdx(null);
                         }}
                         aria-pressed={vo2Range === opt.id}
-                        className={`px-0.5 pb-0.5 cursor-pointer whitespace-nowrap border-b transition-colors ${
+                        className={`min-h-[34px] px-1.5 sm:min-h-0 sm:px-0.5 pb-0.5 cursor-pointer whitespace-nowrap border-b transition-colors ${
                           vo2Range === opt.id
                             ? "border-[var(--black-ink)] text-[var(--black-ink)] font-bold"
                             : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
@@ -2291,7 +2284,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                             x={PAD_L - 6}
                             y={y + 3.5}
                             textAnchor="end"
-                            fontSize={isMobile ? "10.5" : "10"}
+                            fontSize={isMobile ? "11.5" : "10"}
                             fill="var(--grey-dark)"
                             fontFamily="JetBrains Mono, monospace"
                           >
@@ -2355,7 +2348,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                             x={t.x}
                             y={VO2_H - 7}
                             textAnchor={anchor}
-                            fontSize="10.5"
+                            fontSize={isMobile ? "11.5" : "10.5"}
                             fill="var(--grey-dark)"
                             fontFamily="JetBrains Mono, monospace"
                           >
@@ -2429,21 +2422,21 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       : 0;
                   return (
                     <div key={b.key} className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[11px] font-bold text-[var(--grey-dark)]">
+                      <div className="flex items-center gap-1.5 text-[13px] sm:text-[11px] font-bold text-[var(--grey-dark)]">
                         <span
-                          className="inline-block w-2 h-2 shrink-0"
+                          className="inline-block w-2.5 h-2.5 sm:w-2 sm:h-2 shrink-0"
                           style={{ backgroundColor: fitnessBandColor(b.key) }}
                           aria-hidden="true"
                         />
                         <span>{b.label}</span>
-                        <span className="ml-auto text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
+                        <span className="ml-auto text-xs sm:text-[10px] font-normal text-[var(--grey-mid)] tabular-nums">
                           {pct}%
                         </span>
                       </div>
-                      <div className="mt-1 font-display text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
+                      <div className="mt-1 font-display text-[28px] sm:text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
                         {b.count}
                       </div>
-                      <div className="mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
+                      <div className="hidden sm:block mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
                     </div>
                   );
                 })}
