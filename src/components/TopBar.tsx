@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Activity, Flame, Map as MapIcon, Share2 } from "lucide-react";
+import { ThemeToggle } from "./ThemeToggle";
 
 interface TopBarProps {
   routeName?: string;
@@ -84,51 +85,61 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
   };
 
   return (
-    <header className="md:sticky md:top-0 md:z-30 bg-[var(--orange-vivid)] border-b border-[var(--black-ink)]/15 px-4 py-2.5 md:px-8 md:py-0 md:h-12 flex items-center justify-between gap-6">
-      <div className="flex items-baseline gap-x-3 min-w-0">
+    <header className="md:sticky md:top-0 md:z-30 bg-[var(--top-bar-bg)] border-b border-[var(--top-bar-border)] px-4 py-2.5 md:px-8 md:py-0 md:h-12 flex items-center justify-between gap-4 md:gap-6">
+      <div className="flex items-center gap-x-2.5 min-w-0">
+        <span
+          className="hidden dark:inline-block h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]"
+          aria-hidden="true"
+        />
         <button
           type="button"
           onClick={() => handleJump("route", null)}
-          className="font-display font-extrabold text-base md:text-lg tracking-tight text-[var(--black-ink)] leading-tight whitespace-nowrap shrink-0 cursor-pointer"
+          className="font-display font-extrabold text-base md:text-lg tracking-tight text-[var(--top-bar-ink)] leading-tight whitespace-nowrap shrink-0 cursor-pointer"
         >
           HeatRunner
         </button>
-        <span className="hidden lg:inline font-mono-tech text-[11px] font-medium text-[var(--black-ink)]/70 whitespace-nowrap truncate">
+        <span className="hidden lg:inline font-mono-tech text-[11px] font-medium text-[var(--top-bar-muted)] whitespace-nowrap truncate">
           Heat, wind &amp; pacing analysis
         </span>
       </div>
 
-      {/* Desktop navigation buttons */}
-      <nav
-        aria-label="Page sections"
-        className="hidden md:flex items-center gap-1.5 shrink-0"
-      >
-        {DESKTOP_SECTIONS.map(({ id, label, targetId, Icon }) => {
-          const active = activeSection === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => handleJump(id, targetId)}
-              aria-current={active ? "location" : undefined}
-              className={`h-8 px-3 inline-flex items-center gap-1.5 font-mono-tech text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
-                active
-                  ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
-                  : "border-[var(--black-ink)]/25 bg-[var(--white)]/40 text-[var(--black-ink)] hover:border-[var(--black-ink)]/60 hover:bg-[var(--white)]/75"
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={active ? 2.3 : 2} />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </nav>
+      {/* Desktop navigation + Thermal Eclipse theme switch */}
+      <div className="hidden md:flex items-center gap-1.5 shrink-0">
+        <nav aria-label="Page sections" className="flex items-center gap-1.5 shrink-0">
+          {DESKTOP_SECTIONS.map(({ id, label, targetId, Icon }) => {
+            const active = activeSection === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => handleJump(id, targetId)}
+                aria-current={active ? "location" : undefined}
+                className={`h-8 px-3 inline-flex items-center gap-1.5 font-mono-tech text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
+                  active
+                    ? "border-[var(--top-bar-active-border)] bg-[var(--top-bar-active-bg)] text-[var(--top-bar-active-text)]"
+                    : "border-[var(--top-bar-pill-border)] bg-[var(--top-bar-pill-bg)] text-[var(--top-bar-ink)] hover:border-[var(--top-bar-pill-hover-border)] hover:bg-[var(--top-bar-pill-hover-bg)]"
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={active ? 2.3 : 2} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
 
-      {shortRoute && (
-        <span className="md:hidden font-mono-tech text-[11px] font-bold text-[var(--black-ink)]/80 truncate max-w-[58%] text-right">
-          {shortRoute}
-        </span>
-      )}
+        <span className="w-px h-5 bg-[var(--top-bar-pill-border)] mx-1" aria-hidden="true" />
+        <ThemeToggle />
+      </div>
+
+      {/* Mobile route label + compact eclipse toggle */}
+      <div className="md:hidden flex items-center gap-2 min-w-0">
+        {shortRoute && (
+          <span className="font-mono-tech text-[11px] font-bold text-[var(--top-bar-muted)] truncate max-w-[42vw] text-right">
+            {shortRoute}
+          </span>
+        )}
+        <ThemeToggle />
+      </div>
     </header>
   );
 };

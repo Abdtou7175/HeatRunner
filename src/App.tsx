@@ -821,7 +821,7 @@ export default function App() {
     isMobile && mobileTab !== tab ? "hidden" : "contents";
 
   return (
-    <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--black-ink)] text-[var(--black-ink)] pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-0">
+    <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--page-frame)] text-[var(--black-ink)] pb-[calc(4rem+env(safe-area-inset-bottom,0px))] md:pb-0">
       <TopBar routeName={routeName} />
 
       <main className="bento-grid-shell">
@@ -855,7 +855,7 @@ export default function App() {
                 type="button"
                 onClick={handleOpenStrava}
                 disabled={stravaConnecting}
-                className="group min-h-[44px] flex flex-col items-center justify-center gap-0.5 border border-[var(--black-ink)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--black-ink)] px-2.5 py-2 md:px-5 disabled:opacity-65 transition-colors cursor-pointer"
+                className="group min-h-[44px] flex flex-col items-center justify-center gap-0.5 border border-[var(--panel-border)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-2.5 py-2 md:px-5 disabled:opacity-65 transition-colors cursor-pointer"
               >
                 <span className="inline-flex items-center justify-center gap-1.5 md:gap-2 max-w-full">
                   {stravaConnected ? (
@@ -928,8 +928,8 @@ export default function App() {
                       key={slot.id}
                       className={`shrink-0 inline-flex items-stretch border font-mono-tech text-[11px] transition-colors ${
                         isActive
-                          ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
-                          : "border-[var(--black-ink)]/20 bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/50"
+                          ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
+                          : "border-[var(--panel-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--input-border)]"
                       }`}
                     >
                       <button
@@ -1108,22 +1108,23 @@ export default function App() {
             tzLabel={tzInfo.shortName}
             targetSpeedMs={targetSpeedMs}
             mode={mode}
+            fitnessContext={fitnessSummary}
           />
         </div>
 
         {/* FOOTER (Desktop) */}
-        <footer className="hidden md:flex col-span-12 bg-[var(--black-carbon)] text-[var(--grey-paper)] px-8 py-5 flex-row items-center justify-between gap-2">
+        <footer className="hidden md:flex col-span-12 bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-8 py-5 flex-row items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
-            <span className="font-display font-bold text-sm tracking-tight text-[var(--white)]">
+            <span className="font-display font-bold text-sm tracking-tight text-[var(--fixed-white)]">
               HeatRunner
             </span>
             <span className="text-[var(--grey-mid)]" aria-hidden="true">·</span>
-            <span className="font-mono-tech text-xs text-[var(--grey-paper)]/80">
+            <span className="font-mono-tech text-xs text-[var(--fixed-paper)]/80">
               Thermodynamic Analysis for Runners &amp; Cyclists
             </span>
           </div>
-          <p className="font-mono-tech text-xs text-[var(--grey-paper)]/70">
+          <p className="font-mono-tech text-xs text-[var(--fixed-paper)]/70">
             Route heat, wind &amp; pacing analysis
           </p>
         </footer>
@@ -1152,8 +1153,8 @@ export default function App() {
                 aria-current={active ? "page" : undefined}
                 className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] font-mono-tech text-[11px] font-bold tracking-tight transition-colors cursor-pointer ${
                   active
-                    ? "text-[var(--orange-vivid)] bg-[var(--black-ink)]"
-                    : "text-[var(--grey-paper)]/70 active:text-[var(--white)]"
+                    ? "text-[var(--orange-vivid)] bg-[var(--fixed-black)]"
+                    : "text-[var(--fixed-paper)]/70 active:text-[var(--fixed-white)]"
                 }`}
               >
                 {active && (

@@ -206,7 +206,7 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
 
               <div className="pt-2.5 border-t border-[var(--black-ink)]/15 flex items-center justify-between gap-2 text-[11px] text-[var(--grey-dark)]/80 tabular-nums">
                 <span>{details}</span>
-                <span className="border border-[var(--black-ink)]/25 bg-[var(--white)] px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] group-hover:bg-[var(--black-ink)] group-hover:text-[var(--white)] group-hover:border-[var(--black-ink)] shrink-0 whitespace-nowrap transition-colors">
+                <span className="border border-[var(--input-border)] bg-[var(--surface-sub)] px-2.5 py-1 text-[11px] font-bold text-[var(--black-ink)] group-hover:bg-[var(--ctrl-active-bg)] group-hover:text-[var(--ctrl-active-text)] group-hover:border-[var(--ctrl-active-border)] shrink-0 whitespace-nowrap transition-colors">
                   Preview →
                 </span>
               </div>

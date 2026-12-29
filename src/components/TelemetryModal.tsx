@@ -271,12 +271,12 @@ const StravaActivityCard: React.FC<StravaActivityCardProps> = ({
       }
       className={`group w-full text-left flex flex-col cursor-pointer transition-all disabled:opacity-55 disabled:cursor-not-allowed ${
         isLatest
-          ? "bg-[#fffaf2] border-2 border-[var(--black-ink)] shadow-[4px_4px_0_var(--orange-safety)] hover:shadow-[6px_6px_0_var(--orange-safety)] hover:-translate-y-0.5 active:translate-y-0"
-          : "bg-[var(--white)] border-[1.5px] border-[var(--black-ink)]/25 hover:border-[var(--orange-safety)] hover:bg-[#fffaf2] hover:shadow-[3px_3px_0_var(--orange-safety)] active:bg-[var(--cream-tab)]"
+          ? "bg-[var(--surface-card-hi)] border-2 border-[var(--panel-border)] shadow-[4px_4px_0_var(--orange-safety)] hover:shadow-[6px_6px_0_var(--orange-safety)] hover:-translate-y-0.5 active:translate-y-0"
+          : "bg-[var(--white)] border border-[var(--panel-border)] hover:border-[var(--orange-safety)] hover:bg-[var(--surface-card-hi)] hover:shadow-[3px_3px_0_var(--orange-safety)] active:bg-[var(--cream-tab)]"
       }`}
     >
       {isLatest && latestLabel && (
-        <div className="w-full bg-[var(--black-carbon)] text-[var(--white)] px-3 py-1.5 flex items-center justify-between gap-2 font-mono-tech">
+        <div className="w-full bg-[var(--black-carbon)] text-[var(--fixed-white)] px-3 py-1.5 flex items-center justify-between gap-2 font-mono-tech">
           <span className="text-[11px] font-bold uppercase tracking-wider text-[var(--orange-vivid)]">
             {latestLabel}
           </span>
@@ -355,8 +355,8 @@ const StravaActivityCard: React.FC<StravaActivityCardProps> = ({
               className={`shrink-0 inline-flex items-center gap-1 font-mono-tech text-[10px] sm:text-[11px] font-bold uppercase tracking-wide px-2 py-1 border transition-colors ${
                 activity.has_gps
                   ? isLatest
-                    ? "border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] group-hover:bg-[var(--black-ink)] group-hover:text-[var(--orange-vivid)]"
-                    : "border-[var(--black-ink)]/35 bg-[var(--grey-paper)] text-[var(--black-ink)] group-hover:border-[var(--black-ink)] group-hover:bg-[var(--orange-safety)]"
+                    ? "border-[var(--panel-border)] bg-[var(--orange-safety)] text-[var(--fixed-black)] group-hover:bg-[var(--ctrl-active-bg)] group-hover:text-[var(--orange-vivid)]"
+                    : "border-[var(--input-border)] bg-[var(--grey-paper)] text-[var(--black-ink)] group-hover:border-[var(--orange-safety)] group-hover:bg-[var(--orange-safety)] group-hover:text-[var(--fixed-black)]"
                   : "border-[var(--grey-mid)] bg-[var(--grey-paper)] text-[var(--grey-mid)]"
               }`}
             >
@@ -499,7 +499,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
         aria-label="Strava Activities"
       >
         {/* Pinned compact top bar */}
-        <div className="shrink-0 bg-[var(--black-carbon)] text-[var(--white)] border-b-2 border-[var(--black-ink)] px-3 py-2 flex items-center justify-between gap-2">
+        <div className="shrink-0 bg-[var(--black-carbon)] text-[var(--fixed-white)] border-b border-[var(--panel-border)] px-3 py-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {modal.connected && !searchFocused && stravaAvatarUrl && (
               <img
@@ -507,7 +507,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                 alt={modal.athleteName ? `${modal.athleteName} Strava avatar` : "Strava avatar"}
                 referrerPolicy="no-referrer"
                 onError={onStravaAvatarError}
-                className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--orange-safety)] bg-[var(--white)]"
+                className="w-8 h-8 rounded-full object-cover shrink-0 border border-[var(--orange-safety)] bg-[var(--fixed-white)]"
               />
             )}
             <div className="min-w-0 flex-1">
@@ -515,7 +515,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                 Strava Activities
               </div>
               {modal.connected && !searchFocused && (
-                <div className="font-mono-tech text-[10px] text-[var(--grey-paper)]/70 truncate mt-0.5">
+                <div className="font-mono-tech text-[10px] text-[var(--fixed-paper)]/70 truncate mt-0.5">
                   {modal.athleteName || "Strava Athlete"}
                 </div>
               )}
@@ -531,7 +531,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                   disabled={Boolean(modal.loading)}
                   aria-label="Refresh Strava activities"
                   title="Refresh activities"
-                  className="inline-flex items-center justify-center w-9 h-9 border border-[var(--grey-mid)] bg-[var(--black-ink)] text-[var(--grey-paper)] active:bg-[var(--orange-safety)] active:text-[var(--black-ink)] disabled:opacity-50 cursor-pointer"
+                  className="inline-flex items-center justify-center w-9 h-9 border border-[var(--grey-mid)] bg-[var(--fixed-black)] text-[var(--fixed-paper)] active:bg-[var(--orange-safety)] active:text-[var(--fixed-black)] disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw className={`w-4 h-4 ${modal.loading ? "animate-spin" : ""}`} />
                 </button>
@@ -540,7 +540,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                   onClick={onDisconnectStrava}
                   aria-label="Disconnect Strava"
                   title="Disconnect Strava"
-                  className="inline-flex items-center justify-center w-9 h-9 border border-[var(--grey-mid)] bg-[var(--black-ink)] text-[var(--grey-paper)] active:bg-[var(--orange-safety)] active:text-[var(--black-ink)] cursor-pointer"
+                  className="inline-flex items-center justify-center w-9 h-9 border border-[var(--grey-mid)] bg-[var(--fixed-black)] text-[var(--fixed-paper)] active:bg-[var(--orange-safety)] active:text-[var(--fixed-black)] cursor-pointer"
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -550,7 +550,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close Strava menu"
-              className="inline-flex items-center justify-center w-9 h-9 border border-[var(--orange-safety)] bg-[var(--orange-safety)] text-[var(--black-ink)] font-bold cursor-pointer"
+              className="inline-flex items-center justify-center w-9 h-9 border border-[var(--orange-safety)] bg-[var(--orange-safety)] text-[var(--fixed-black)] font-bold cursor-pointer"
             >
               <X className="w-4 h-4" strokeWidth={2.5} />
             </button>
@@ -570,7 +570,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
           ) : (
             <>
               {/* Pinned search bar — stays visible right above results even with keyboard open */}
-              <div className="shrink-0 bg-[var(--grey-paper)] border-b border-[var(--black-ink)] px-3 py-2 flex flex-col gap-1.5">
+              <div className="shrink-0 bg-[var(--grey-paper)] border-b border-[var(--panel-border)] px-3 py-2 flex flex-col gap-1.5">
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1 flex items-center">
                     <Search
@@ -597,7 +597,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                       onChange={(e) => setStravaSearch(e.target.value)}
                       placeholder="Search run, ride, date..."
                       aria-label="Search Strava activities"
-                      className="w-full h-10 border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] pl-8 pr-16 font-mono-tech text-[16px] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)] focus:outline-none focus:border-[var(--orange-safety)]"
+                      className="w-full h-10 border border-[var(--input-border)] bg-[var(--white)] pl-8 pr-16 font-mono-tech text-[16px] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)] focus:outline-none focus:border-[var(--orange-safety)]"
                     />
                     <div className="absolute right-1.5 flex items-center gap-1">
                       {searchFocused && (
@@ -629,7 +629,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                         searchInputRef.current?.blur();
                         setSearchFocused(false);
                       }}
-                      className="shrink-0 h-10 px-3 border-[1.5px] border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--orange-vivid)] font-mono-tech text-xs font-bold cursor-pointer"
+                      className="shrink-0 h-10 px-3 border border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--orange-vivid)] font-mono-tech text-xs font-bold cursor-pointer"
                     >
                       Done
                     </button>
@@ -645,8 +645,8 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                         onClick={() => setSportFilter(grp)}
                         className={`shrink-0 border px-2.5 py-1 font-mono-tech text-[11px] font-bold cursor-pointer transition-colors ${
                           sportFilter === grp
-                            ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                            : "border-[var(--black-ink)]/30 bg-[var(--white)] text-[var(--black-ink)]"
+                            ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--orange-vivid)]"
+                            : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)]"
                         }`}
                       >
                         {grp}
@@ -726,7 +726,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
             <button
               type="button"
               onClick={onConnectStrava}
-              className="min-h-[44px] border-2 border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] shadow-[3px_3px_0_var(--black-ink)] px-5 py-2.5 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="min-h-[44px] border border-[var(--panel-border)] bg-[var(--orange-safety)] text-[var(--fixed-black)] shadow-[3px_3px_0_var(--page-frame)] px-5 py-2.5 font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               Connect Strava
             </button>
@@ -770,16 +770,16 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
       }}
     >
       <div
-        className={`bg-[var(--grey-paper)] border-t-2 sm:border-2 border-[var(--black-ink)] sm:shadow-[8px_8px_0_var(--orange-safety)] w-full px-4 pt-3 pb-5 sm:p-6 max-h-[90dvh] sm:max-h-[90vh] overflow-y-auto pb-safe ${
+        className={`bg-[var(--surface-sub)] border-t-2 sm:border-2 border-[var(--panel-border)] sm:shadow-[8px_8px_0_var(--orange-safety)] w-full px-4 pt-3 pb-5 sm:p-6 max-h-[90dvh] sm:max-h-[90vh] overflow-y-auto pb-safe ${
           modal.type === "strava" ? "max-w-4xl" : "max-w-2xl"
         }`}
       >
-        <div className="sticky top-0 z-10 -mx-4 px-4 sm:mx-0 sm:px-0 bg-[var(--grey-paper)] flex justify-between items-center gap-3 border-b border-[var(--black-ink)] pb-2.5 mb-3.5 sm:mb-4">
+        <div className="sticky top-0 z-10 -mx-4 px-4 sm:mx-0 sm:px-0 bg-[var(--surface-sub)] flex justify-between items-center gap-3 border-b border-[var(--panel-border)] pb-2.5 mb-3.5 sm:mb-4">
           <strong className="font-mono-tech text-sm truncate">{titleMap[modal.type]}</strong>
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 min-h-[38px] sm:min-h-0 border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] px-3.5 py-1.5 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] cursor-pointer"
+            className="shrink-0 min-h-[38px] sm:min-h-0 border border-[var(--input-border)] bg-[var(--white)] px-3.5 py-1.5 font-mono-tech text-xs font-bold hover:bg-[var(--ctrl-active-bg)] hover:text-[var(--ctrl-active-text)] hover:border-[var(--ctrl-active-border)] cursor-pointer"
           >
             Close
           </button>
@@ -787,7 +787,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
 
         {modal.type === "benchmarks" && (
           <div className="space-y-3 text-sm">
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--black-ink)] p-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--panel-border)] p-3">
               <div>
                 <span className="block text-[10px] text-[var(--grey-mid)]">Standard</span>
                 <strong>ISO 7243 / NOAA</strong>
@@ -808,9 +808,9 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
               </div>
             </div>
 
-            <div className="overflow-x-auto border border-[var(--black-ink)]">
+            <div className="overflow-x-auto border border-[var(--panel-border)]">
               <table className="w-full text-left font-mono-tech text-xs bg-[var(--white)]">
-                <thead className="bg-[var(--black-carbon)] text-[var(--grey-paper)]">
+                <thead className="bg-[var(--black-carbon)] text-[var(--fixed-paper)]">
                   <tr>
                     <th className="p-2">Scenario</th>
                     <th className="p-2">Ref WBGT</th>
@@ -842,7 +842,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
         {modal.type === "calibration" && (
           <div className="space-y-3 text-sm">
             {!modal.data.calibrated ? (
-              <p className="bg-[var(--white)] border border-[var(--black-ink)] p-3 font-mono-tech text-xs">
+              <p className="bg-[var(--white)] border border-[var(--panel-border)] p-3 font-mono-tech text-xs">
                 {modal.data.reason}
               </p>
             ) : (
@@ -852,7 +852,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                   segment-level <strong>perceived temperature</strong> across{" "}
                   <strong>{modal.data.segments_analyzed}</strong> micro-segments.
                 </p>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--black-ink)] p-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono-tech text-xs bg-[var(--white)] border border-[var(--panel-border)] p-3">
                   <div>
                     <span className="block text-[10px] text-[var(--grey-mid)]">Baseline EF</span>
                     <strong>{modal.data.baseline_ef}</strong>
@@ -882,8 +882,8 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                 </div>
 
                 {modal.data.points && modal.data.points.length > 2 && (
-                  <div className="bg-[var(--black-carbon)] p-3 border border-[var(--black-ink)]">
-                    <div className="font-mono-tech text-[11px] text-[var(--grey-paper)] mb-2">
+                  <div className="bg-[var(--black-carbon)] p-3 border border-[var(--panel-border)]">
+                    <div className="font-mono-tech text-[11px] text-[var(--fixed-paper)] mb-2">
                       Observed EF Decay (%) vs. Segment Index
                     </div>
                     <svg viewBox="0 0 460 130" className="w-full h-32">
@@ -916,7 +916,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
 
         {modal.type === "meteo" && (
           <div className="space-y-3 text-xs">
-            <div className="font-mono-tech bg-[var(--white)] border border-[var(--black-ink)] p-3 flex flex-wrap justify-between gap-2">
+            <div className="font-mono-tech bg-[var(--white)] border border-[var(--panel-border)] p-3 flex flex-wrap justify-between gap-2">
               <span>
                 Source: <strong>{modal.enrich?.sources.weather ?? "Loading..."}</strong>
               </span>
@@ -929,9 +929,9 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                 </strong>
               </span>
             </div>
-            <div className="overflow-x-auto border border-[var(--black-ink)] max-h-80">
+            <div className="overflow-x-auto border border-[var(--panel-border)] max-h-80">
               <table className="w-full text-left font-mono-tech text-[11px] bg-[var(--white)] tabular-nums">
-                <thead className="bg-[var(--black-carbon)] text-[var(--grey-paper)] sticky top-0">
+                <thead className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] sticky top-0">
                   <tr>
                     <th className="p-2">Hour</th>
                     <th className="p-2">Air T_a</th>
@@ -974,9 +974,9 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
         {modal.type === "schema" && (
           <div className="space-y-3 text-xs">
             {modal.simSegments && modal.simSegments.length > 0 ? (
-              <div className="overflow-x-auto border border-[var(--black-ink)] max-h-80">
+              <div className="overflow-x-auto border border-[var(--panel-border)] max-h-80">
                 <table className="w-full text-left font-mono-tech text-[11px] bg-[var(--white)] tabular-nums">
-                  <thead className="bg-[var(--black-carbon)] text-[var(--grey-paper)] sticky top-0">
+                  <thead className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] sticky top-0">
                     <tr>
                       <th className="p-2">Seg</th>
                       <th className="p-2">Surface</th>
@@ -1011,7 +1011,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
                 </table>
               </div>
             ) : (
-              <pre className="bg-[var(--black-carbon)] text-[var(--grey-paper)] p-3 font-mono-tech text-xs overflow-x-auto max-h-72">
+              <pre className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] p-3 font-mono-tech text-xs overflow-x-auto max-h-72">
                 {JSON.stringify(modal.segments.slice(0, 3), null, 2)}
               </pre>
             )}
@@ -1019,7 +1019,7 @@ export const TelemetryModal: React.FC<TelemetryModalProps> = ({
         )}
 
         {modal.type === "apis" && (
-          <pre className="bg-[var(--black-carbon)] text-[var(--grey-paper)] p-3 font-mono-tech text-xs overflow-x-auto leading-relaxed">
+          <pre className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] p-3 font-mono-tech text-xs overflow-x-auto leading-relaxed">
 {`GET  /api/demo-route         Preloaded 12.4km 50m-sliced loop
 POST /api/enrich             Open-Meteo ERA5/Forecast + 90m DEM + OSM Overpass + NOAA METAR (15m TTL)
 POST /api/simulate           Vectorized Liljegren WBGT + 2D Apparent Wind + Minetti/Gagge + 24h Matrix
@@ -1033,7 +1033,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
           <div className="space-y-3 text-xs">
             {modal.connected ? (
               <div className="space-y-3">
-                <div className="bg-[var(--white)] border border-[var(--black-ink)] px-3 py-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                <div className="bg-[var(--white)] border border-[var(--panel-border)] px-3 py-2.5 sm:px-3.5 flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {stravaAvatarUrl ? (
                       <img
@@ -1062,14 +1062,14 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                       type="button"
                       onClick={onRefreshStrava}
                       disabled={Boolean(modal.loading)}
-                      className="min-h-[36px] sm:min-h-0 border border-[var(--black-ink)] bg-[var(--grey-paper)] text-[var(--black-ink)] px-3 py-1.5 sm:px-2.5 sm:py-1 font-mono-tech text-xs sm:text-[11px] font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] disabled:opacity-50 cursor-pointer"
+                      className="min-h-[36px] sm:min-h-0 border border-[var(--input-border)] bg-[var(--grey-paper)] text-[var(--black-ink)] px-3 py-1.5 sm:px-2.5 sm:py-1 font-mono-tech text-xs sm:text-[11px] font-bold hover:bg-[var(--ctrl-active-bg)] hover:text-[var(--ctrl-active-text)] hover:border-[var(--ctrl-active-border)] disabled:opacity-50 cursor-pointer"
                     >
                       Refresh
                     </button>
                     <button
                       type="button"
                       onClick={onDisconnectStrava}
-                      className="min-h-[36px] sm:min-h-0 border border-[var(--black-ink)] bg-[var(--white)] text-[var(--grey-dark)] px-3 py-1.5 sm:px-2.5 sm:py-1 font-mono-tech text-xs sm:text-[11px] font-bold hover:bg-[var(--black-ink)] hover:text-[var(--white)] cursor-pointer"
+                      className="min-h-[36px] sm:min-h-0 border border-[var(--input-border)] bg-[var(--white)] text-[var(--grey-dark)] px-3 py-1.5 sm:px-2.5 sm:py-1 font-mono-tech text-xs sm:text-[11px] font-bold hover:bg-[var(--ctrl-active-bg)] hover:text-[var(--ctrl-active-text)] hover:border-[var(--ctrl-active-border)] cursor-pointer"
                     >
                       Disconnect
                     </button>
@@ -1077,11 +1077,11 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                 </div>
 
                 {modal.loading ? (
-                  <div className="bg-[var(--white)] border border-[var(--black-ink)] p-6 text-center font-mono-tech text-xs text-[var(--grey-dark)]">
+                  <div className="bg-[var(--white)] border border-[var(--panel-border)] p-6 text-center font-mono-tech text-xs text-[var(--grey-dark)]">
                     Loading your last 12 months of Strava activities...
                   </div>
                 ) : modal.activities.length === 0 ? (
-                  <div className="bg-[var(--white)] border border-[var(--black-ink)] p-5 text-center font-mono-tech text-xs text-[var(--grey-dark)]">
+                  <div className="bg-[var(--white)] border border-[var(--panel-border)] p-5 text-center font-mono-tech text-xs text-[var(--grey-dark)]">
                     No recent activities found on this Strava account.
                   </div>
                 ) : (
@@ -1099,7 +1099,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                             onChange={(e) => setStravaSearch(e.target.value)}
                             placeholder="Search name, sport, or date..."
                             aria-label="Search Strava activities"
-                            className="w-full border-[1.5px] border-[var(--black-ink)] bg-[var(--white)] pl-9 pr-9 py-2.5 sm:py-2 font-mono-tech text-[16px] sm:text-[13px] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)] focus:outline-none focus:border-[var(--orange-safety)]"
+                            className="w-full border border-[var(--input-border)] bg-[var(--white)] pl-9 pr-9 py-2.5 sm:py-2 font-mono-tech text-[16px] sm:text-[13px] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)] focus:outline-none focus:border-[var(--orange-safety)]"
                           />
                           {stravaSearch && (
                             <button
@@ -1122,8 +1122,8 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                                 onClick={() => setSportFilter(grp)}
                                 className={`border-[1.5px] px-3 py-1.5 font-mono-tech text-[11px] font-bold cursor-pointer transition-colors ${
                                   sportFilter === grp
-                                    ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--orange-vivid)]"
-                                    : "border-[var(--black-ink)]/35 bg-[var(--white)] text-[var(--black-ink)] hover:border-[var(--black-ink)]"
+                                    ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--orange-vivid)]"
+                                    : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)] hover:border-[var(--black-ink)]/45"
                                 }`}
                               >
                                 {grp}
@@ -1155,7 +1155,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                     </div>
 
                     {filteredStravaActivities.length === 0 ? (
-                      <div className="bg-[var(--white)] border border-[var(--black-ink)] p-6 text-center font-mono-tech text-xs text-[var(--grey-dark)] space-y-2.5">
+                      <div className="bg-[var(--white)] border border-[var(--panel-border)] p-6 text-center font-mono-tech text-xs text-[var(--grey-dark)] space-y-2.5">
                         <p>No activities match your current filter.</p>
                         <button
                           type="button"
@@ -1163,7 +1163,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                             setStravaSearch("");
                             setSportFilter("All");
                           }}
-                          className="border-[1.5px] border-[var(--black-ink)] bg-[var(--grey-paper)] px-3.5 py-1.5 text-xs font-bold text-[var(--black-ink)] hover:bg-[var(--black-ink)] hover:text-[var(--white)] cursor-pointer"
+                          className="border border-[var(--input-border)] bg-[var(--grey-paper)] px-3.5 py-1.5 text-xs font-bold text-[var(--black-ink)] hover:bg-[var(--ctrl-active-bg)] hover:text-[var(--ctrl-active-text)] hover:border-[var(--ctrl-active-border)] cursor-pointer"
                         >
                           Reset filters
                         </button>
@@ -1188,20 +1188,20 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
                 )}
               </div>
             ) : modal.oauthConfigured ? (
-              <div className="bg-[var(--white)] border border-[var(--black-ink)] p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-[var(--white)] border border-[var(--panel-border)] p-4 flex flex-wrap items-center justify-between gap-3">
                 <p className="font-mono-tech text-xs text-[var(--black-ink)]">
                   Sign in with Strava to automatically fetch your recent runs and rides.
                 </p>
                 <button
                   type="button"
                   onClick={onConnectStrava}
-                  className="border-[1.5px] border-[var(--black-ink)] bg-[var(--orange-safety)] text-[var(--black-ink)] px-4 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--black-ink)] hover:text-[var(--orange-vivid)] cursor-pointer whitespace-nowrap"
+                  className="border border-[var(--panel-border)] bg-[var(--orange-safety)] text-[var(--fixed-black)] px-4 py-2 font-mono-tech text-xs font-bold hover:bg-[var(--ctrl-active-bg)] hover:text-[var(--orange-vivid)] cursor-pointer whitespace-nowrap"
                 >
                   Connect Strava
                 </button>
               </div>
             ) : (
-              <div className="bg-[var(--white)] border border-[var(--black-ink)] p-4 font-mono-tech text-xs space-y-2.5">
+              <div className="bg-[var(--white)] border border-[var(--panel-border)] p-4 font-mono-tech text-xs space-y-2.5">
                 <div className="font-bold text-[var(--black-ink)]">
                   Strava OAuth Not Configured Yet
                 </div>
@@ -1227,7 +1227,7 @@ GET  /api/auth/strava/url    Strava OAuth v3 popup URL (in-memory session)`}
         )}
 
         {modal.type === "error" && (
-          <p className="bg-[var(--white)] border border-[var(--black-ink)] p-3 font-mono-tech text-xs">
+          <p className="bg-[var(--white)] border border-[var(--panel-border)] p-3 font-mono-tech text-xs">
             {modal.message}
           </p>
         )}

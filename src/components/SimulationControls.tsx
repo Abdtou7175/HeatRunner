@@ -73,7 +73,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   return (
     <section
-      className="col-span-12 bg-[#f3f3f0] text-[var(--black-ink)] px-4 py-5 md:px-8 md:py-7 flex flex-col gap-6"
+      className="col-span-12 bg-[var(--surface-sub)] text-[var(--black-ink)] px-4 py-5 md:px-8 md:py-7 flex flex-col gap-6"
       aria-label="Simulation Parameters"
     >
       {/* Mobile-only compact unboxed summary strip + bordered expand toggle */}
@@ -140,7 +140,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               onChange={(e) => {
                 if (e.target.value) onDateChange(e.target.value);
               }}
-              className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] border border-[var(--black-ink)]/30 bg-[var(--white)] px-3 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold focus:outline-none focus:border-[var(--black-ink)]"
+              className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] border border-[var(--input-border)] bg-[var(--white)] px-3 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold focus:outline-none focus:border-[var(--orange-safety)]"
             />
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
               <button
@@ -156,8 +156,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                   !originalDateIso
                     ? "border-[var(--black-ink)]/12 bg-[var(--white)]/50 text-[var(--grey-mid)]/60 cursor-not-allowed"
                     : dateIso === originalDateIso
-                      ? "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)] cursor-pointer"
-                      : "border-[var(--black-ink)]/25 bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 cursor-pointer"
+                      ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] cursor-pointer"
+                      : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/45 cursor-pointer"
                 }`}
               >
                 Original
@@ -181,11 +181,11 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
                       active
                         ? offsetNum > 0
-                          ? "border-[var(--cobalt)] bg-[var(--cobalt)] text-[var(--white)]"
-                          : "border-[var(--black-ink)] bg-[var(--black-ink)] text-[var(--white)]"
+                          ? "border-[var(--cobalt)] bg-[var(--cobalt)] text-[var(--fixed-white)] dark:text-[var(--fixed-black)]"
+                          : "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
                         : offsetNum > 0
-                          ? "border-[var(--black-ink)]/25 bg-[var(--cream-tab)] text-[var(--black-ink)] hover:border-[var(--black-ink)]/60 hover:bg-[var(--white)]"
-                          : "border-[var(--black-ink)]/25 bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60"
+                          ? "border-[var(--input-border)] bg-[var(--cream-tab)] text-[var(--black-ink)] hover:border-[var(--black-ink)]/45 hover:bg-[var(--white)]"
+                          : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/45"
                     }`}
                   >
                     {label}
@@ -243,7 +243,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 <button
                   type="button"
                   onClick={onMatchRecordedPace}
-                  className="border border-[var(--orange-safety)]/60 bg-[var(--white)] hover:bg-[var(--orange-safety)] hover:text-[var(--black-ink)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--orange-safety)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                  className="border border-[var(--orange-safety)]/60 bg-[var(--white)] hover:bg-[var(--orange-safety)] hover:text-[var(--fixed-black)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--orange-safety)] cursor-pointer whitespace-nowrap shrink-0 transition-colors"
                 >
                   Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
                 </button>

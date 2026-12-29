@@ -14,7 +14,7 @@ import type {
 } from "../types/telemetry";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { getTodayLocalIso } from "../utils/timezone";
-import { formatSignedForm, getReadinessMeta } from "../utils/readiness";
+import { getReadinessMeta } from "../utils/readiness";
 
 export interface FitnessSummarySnapshot {
   ctl: number;
@@ -203,14 +203,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   const [stabilizing, setStabilizing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [viewMode, setViewMode] = useState<"heat" | "fitness">("heat");
+  const [viewMode, setViewMode] = useState<"heat" | "fitness">("fitness");
   const [range, setRange] = useState<RangeWindow>("180");
-  const [showAcclim, setShowAcclim] = useState(true);
-  const [showPlasma, setShowPlasma] = useState(true);
-  const [showSessions, setShowSessions] = useState(true);
-  const [showCtl, setShowCtl] = useState(true);
-  const [showAtl, setShowAtl] = useState(false);
-  const [showLoadBars, setShowLoadBars] = useState(true);
   const isMobile = useIsMobile();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [showScoreInfo, setShowScoreInfo] = useState(false);
@@ -529,12 +523,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   }, [visibleFitnessDays]);
 
   const fitnessAxis = useMemo(() => {
-    const visibleMax = Math.max(
-      showCtl ? fitnessWindowStats.peakCtl : 0,
-      showAtl ? fitnessWindowStats.peakAtl : 0
-    );
-    return computeFitnessAxis(visibleMax > 0 ? visibleMax : fitnessWindowStats.peakCtl);
-  }, [showCtl, showAtl, fitnessWindowStats.peakCtl, fitnessWindowStats.peakAtl]);
+    return computeFitnessAxis(fitnessWindowStats.peakCtl);
+  }, [fitnessWindowStats.peakCtl]);
   const fitnessYAxisMax = fitnessAxis.max;
 
   const activeFitnessDay = useMemo<FitnessDayPoint | null>(() => {
@@ -576,7 +566,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       return {
         acclimPath: "",
         acclimArea: "",
-        plasmaPath: "",
         xTicks: [] as Array<{ x: number; label: string }>,
         sessionBars: [] as Array<{
           x: number;
@@ -592,7 +581,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const yOf = (pct: number) => PAD_T + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
 
     const acclimPts: string[] = [];
-    const plasmaPts: string[] = [];
     const sessionBars: Array<{
       x: number;
       yTop: number;
@@ -605,9 +593,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       const d = visibleDays[i];
       const x = xOf(i);
       const yA = yOf(d.acclimPct);
-      const yP = yOf(d.plasmaPct);
       acclimPts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${yA.toFixed(1)}`);
-      plasmaPts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${yP.toFixed(1)}`);
 
       if (d.dailyDose > 0.04 && d.maxWbgtC !== null) {
         const barH = Math.max(8, Math.min(plotH * 0.42, (d.dailyDose / 1.4) * (plotH * 0.42)));
@@ -628,7 +614,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const acclimArea = `${acclimPath} L${xOf(n - 1).toFixed(1)},${baseBottom} L${xOf(0).toFixed(
       1
     )},${baseBottom} Z`;
-    const plasmaPath = plasmaPts.join(" ");
 
     // X-axis ticks scaled cleanly for both mobile (4-5 crisp ticks) and desktop
     const xTicks: Array<{ x: number; label: string }> = [];
@@ -674,7 +659,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       }
     }
 
-    return { acclimPath, acclimArea, plasmaPath, xTicks, sessionBars };
+    return { acclimPath, acclimArea, xTicks, sessionBars };
   }, [visibleDays, plotW, plotH, range, isMobile, PAD_L, PAD_T]);
 
   const updateHoverFromClientX = (clientX: number, svgEl: SVGSVGElement) => {
@@ -708,8 +693,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const d = visibleDays[hoverIdx];
     const x = PAD_L + (hoverIdx / (n - 1)) * plotW;
     const yA = PAD_T + plotH - (d.acclimPct / 100) * plotH;
-    const yP = PAD_T + plotH - (d.plasmaPct / 100) * plotH;
-    return { x, yA, yP };
+    return { x, yA };
   }, [hoverIdx, visibleDays, plotW, plotH, PAD_L, PAD_T]);
 
   const fitnessChartGeometry = useMemo(() => {
@@ -719,7 +703,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       return {
         ctlPath: "",
         ctlArea: "",
-        atlPath: "",
         xTicks: [] as Array<{ x: number; label: string }>,
         loadBars: [] as Array<{
           x: number;
@@ -735,7 +718,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const yOf = (val: number) => PAD_T + plotH - (Math.max(0, Math.min(yMax, val)) / yMax) * plotH;
 
     const ctlPts: string[] = [];
-    const atlPts: string[] = [];
     const loadBars: Array<{
       x: number;
       yTop: number;
@@ -753,9 +735,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       const d = visibleFitnessDays[i];
       const x = xOf(i);
       const yC = yOf(d.ctl);
-      const yA = yOf(d.atl);
       ctlPts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${yC.toFixed(1)}`);
-      atlPts.push(`${i === 0 ? "M" : "L"}${x.toFixed(1)},${yA.toFixed(1)}`);
 
       if (d.dailyLoad > 0) {
         const barH = Math.max(5, Math.min(plotH * 0.36, (d.dailyLoad / maxDailyLoad) * (plotH * 0.36)));
@@ -782,7 +762,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const ctlArea = `${ctlPath} L${xOf(n - 1).toFixed(1)},${baseBottom} L${xOf(0).toFixed(
       1
     )},${baseBottom} Z`;
-    const atlPath = atlPts.join(" ");
 
     const xTicks: Array<{ x: number; label: string }> = [];
     if (range === "30") {
@@ -827,7 +806,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       }
     }
 
-    return { ctlPath, ctlArea, atlPath, xTicks, loadBars };
+    return { ctlPath, ctlArea, xTicks, loadBars };
   }, [visibleFitnessDays, fitnessYAxisMax, plotW, plotH, range, isMobile, PAD_L, PAD_T]);
 
   const fitnessHoverCoords = useMemo(() => {
@@ -837,8 +816,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
     const d = visibleFitnessDays[hoverIdx];
     const x = PAD_L + (hoverIdx / (n - 1)) * plotW;
     const yC = PAD_T + plotH - (Math.max(0, Math.min(yMax, d.ctl)) / yMax) * plotH;
-    const yA = PAD_T + plotH - (Math.max(0, Math.min(yMax, d.atl)) / yMax) * plotH;
-    return { x, yC, yA };
+    return { x, yC };
   }, [hoverIdx, visibleFitnessDays, fitnessYAxisMax, plotW, plotH, PAD_L, PAD_T]);
 
   const fitnessBandRows: Array<{
@@ -916,7 +894,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       case "fetching_weather":
         return "Matching historical weather & solar conditions...";
       case "computing_physics":
-        return "Computing effective WBGT & plasma volume curve...";
+        return "Computing heat stress & acclimatization curve...";
       default:
         return "Finalizing acclimatization timeline...";
     }
@@ -943,7 +921,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               title="How your score is calculated"
               className={`inline-flex items-center justify-center w-8 h-8 sm:w-6 sm:h-6 rounded-full transition-colors cursor-pointer shrink-0 ${
                 showScoreInfo
-                  ? "bg-[var(--black-ink)] text-[var(--white)]"
+                  ? "bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] border border-[var(--ctrl-active-border)]"
                   : "text-[var(--grey-mid)] hover:text-[var(--black-ink)] hover:bg-[var(--grey-paper)]/55"
               }`}
             >
@@ -1009,23 +987,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
         </div>
 
         <div className="flex items-end justify-between sm:justify-end gap-5 shrink-0">
-          {/* Mode Switcher: Seamless underline tabs */}
+          {/* Mode Switcher: Fitness first, Heat second */}
           <div className="flex items-center gap-5" role="group" aria-label="View mode">
-            <button
-              type="button"
-              onClick={() => {
-                setViewMode("heat");
-                setHoverIdx(null);
-              }}
-              aria-pressed={viewMode === "heat"}
-              className={`min-h-[40px] sm:min-h-[36px] pb-2.5 text-xs sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
-                viewMode === "heat"
-                  ? "border-[var(--orange-safety)] text-[var(--black-ink)]"
-                  : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
-              }`}
-            >
-              Heat
-            </button>
             <button
               type="button"
               onClick={() => {
@@ -1040,6 +1003,21 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               }`}
             >
               Fitness
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode("heat");
+                setHoverIdx(null);
+              }}
+              aria-pressed={viewMode === "heat"}
+              className={`min-h-[40px] sm:min-h-[36px] pb-2.5 text-xs sm:text-[13px] font-bold cursor-pointer whitespace-nowrap border-b-2 -mb-px transition-colors ${
+                viewMode === "heat"
+                  ? "border-[var(--orange-safety)] text-[var(--black-ink)]"
+                  : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+              }`}
+            >
+              Heat
             </button>
           </div>
 
@@ -1114,7 +1092,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
           <button
             type="button"
             onClick={() => startSync(true)}
-            className="min-h-[38px] px-4 bg-[var(--black-ink)] text-[var(--white)] text-xs font-bold cursor-pointer hover:bg-[var(--grey-dark)]"
+            className="min-h-[38px] px-4 border border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] text-xs font-bold cursor-pointer hover:bg-[var(--grey-paper)]"
           >
             Try again
           </button>
@@ -1125,14 +1103,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       {!isBusy && !error && isDemo && (
         <div
           role="status"
-          className="mt-4 bg-[var(--black-ink)] text-[var(--white)] px-3.5 py-2.5 sm:px-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4"
+          className="mt-4 bg-[var(--banner-bg)] border border-[var(--panel-border)] text-[var(--banner-text)] px-3.5 py-2.5 sm:px-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4"
         >
           <div className="flex items-start sm:items-center gap-2 min-w-0">
             <AlertTriangle
               className="w-4 h-4 text-[var(--orange-vivid)] shrink-0 mt-0.5 sm:mt-0"
               strokeWidth={2.25}
             />
-            <p className="text-[11px] sm:text-xs leading-snug text-[var(--grey-paper)]/90 min-w-0">
+            <p className="text-[11px] sm:text-xs leading-snug text-[var(--banner-muted)] min-w-0">
               <strong className="text-[var(--orange-vivid)] font-bold">Demo data.</strong>{" "}
               {viewMode === "fitness"
                 ? "Connect Strava to load your real 2-year fitness history."
@@ -1144,7 +1122,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             type="button"
             onClick={onConnectStrava}
             disabled={stravaConnecting}
-            className="w-full sm:w-auto min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] px-3.5 text-xs font-bold text-[var(--black-ink)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            className="w-full sm:w-auto min-h-[40px] sm:min-h-[32px] inline-flex items-center justify-center gap-1.5 bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] px-3.5 text-xs font-bold text-[var(--fixed-black)] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
             <Link2 className="w-3.5 h-3.5 shrink-0" />
             <span>{stravaConnecting ? "Connecting..." : "Connect Strava"}</span>
@@ -1195,92 +1173,12 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
           </div>
 
           {/* Seamless Timeline Chart — edge to edge inside section */}
-          <div className="pt-4">
-            {/* Toolbar: Series legend toggles + underline range tabs */}
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 pb-3">
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                <button
-                  type="button"
-                  onClick={() => setShowAcclim((v) => !v)}
-                  aria-pressed={showAcclim}
-                  className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
-                    showAcclim
-                      ? "text-[var(--black-ink)] opacity-100"
-                      : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
-                  }`}
-                >
-                  <span
-                    className="inline-block w-3 h-[3px] bg-[var(--orange-vivid)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>Acclimatization</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowPlasma((v) => !v)}
-                  aria-pressed={showPlasma}
-                  className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
-                    showPlasma
-                      ? "text-[var(--black-ink)] opacity-100"
-                      : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
-                  }`}
-                >
-                  <span
-                    className="inline-block w-3 h-0 border-t-2 border-dashed border-[#2b16ba] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>Plasma</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowSessions((v) => !v)}
-                  aria-pressed={showSessions}
-                  className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
-                    showSessions
-                      ? "text-[var(--black-ink)] opacity-100"
-                      : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
-                  }`}
-                >
-                  <span
-                    className="inline-block w-2 h-2.5 bg-[var(--orange-safety)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>Sessions</span>
-                </button>
-              </div>
-
-              <div
-                className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex items-center sm:gap-1 border-b border-[var(--black-ink)]/12 sm:border-b-0"
-                role="group"
-                aria-label="Timeline window"
-              >
-                {RANGE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => {
-                      setRange(opt.id);
-                      setHoverIdx(null);
-                    }}
-                    className={`min-h-[40px] sm:min-h-[30px] px-2 sm:px-2.5 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 sm:border-b-2 ${
-                      range === opt.id
-                        ? "border-[var(--black-ink)] text-[var(--black-ink)]"
-                        : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
-                    }`}
-                  >
-                    {opt.shortLabel}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Live Day Readout Strip — open hairline, no grey box */}
-            {activeDay && (
-              <div className="pt-2.5 pb-1.5 border-t border-[var(--black-ink)]/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
-                <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-3 gap-y-1">
-                  <div className="flex items-center gap-2">
+          <div className="pt-2.5">
+            {/* Compact Single-Row Readout + Timeline Window Tabs */}
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 pb-1.5">
+              {activeDay ? (
+                <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+                  <div className="flex items-center gap-2 shrink-0">
                     <strong className="text-[var(--black-ink)]">
                       {formatFullDate(activeDay.dateIso)}
                     </strong>
@@ -1294,47 +1192,67 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                    <span className="text-[var(--orange-safety)] font-bold">
-                      {activeDay.acclimPct}% acclim
-                    </span>
-                    <span className="text-[var(--cobalt)] font-bold">
-                      +{activeDay.plasmaExpansionPct.toFixed(1)}% plasma
-                    </span>
-                  </div>
+                  <span className="text-[var(--orange-safety)] font-bold shrink-0">
+                    {activeDay.acclimPct}% acclim
+                  </span>
+                  <span className="text-[11px] text-[var(--grey-mid)] leading-snug truncate max-w-full">
+                    {activeDay.activities.length > 0 ? (
+                      (() => {
+                        const top = activeDay.activities
+                          .slice()
+                          .sort((a, b) => b.wbgtC - a.wbgtC)[0];
+                        return (
+                          <>
+                            <strong className="text-[var(--black-ink)]">{top.name}</strong> ·{" "}
+                            {top.distanceKm.toFixed(1)} km · {top.durationMin}m ·{" "}
+                            <strong className="text-[var(--black-ink)]">
+                              {top.wbgtC.toFixed(1)}°C WBGT
+                            </strong>{" "}
+                            ({top.airTempC.toFixed(0)}°C)
+                            {activeDay.activities.length > 1
+                              ? ` +${activeDay.activities.length - 1}`
+                              : ""}
+                          </>
+                        );
+                      })()
+                    ) : activeDay.coolStreakDays > 0 ? (
+                      <>
+                        Cool/rest day {activeDay.coolStreakDays}
+                        {activeDay.coolStreakDays <= 2 ? " · retention" : " · gradual decay"}
+                      </>
+                    ) : (
+                      <>Baseline day</>
+                    )}
+                  </span>
                 </div>
+              ) : (
+                <div />
+              )}
 
-                <div className="text-[11px] text-[var(--grey-mid)] leading-snug sm:truncate sm:max-w-full">
-                  {activeDay.activities.length > 0 ? (
-                    (() => {
-                      const top = activeDay.activities
-                        .slice()
-                        .sort((a, b) => b.wbgtC - a.wbgtC)[0];
-                      return (
-                        <span>
-                          <strong className="text-[var(--black-ink)]">{top.name}</strong> ·{" "}
-                          {top.distanceKm.toFixed(1)} km · {top.durationMin}m ·{" "}
-                          <strong className="text-[var(--black-ink)]">
-                            {top.wbgtC.toFixed(1)}°C WBGT
-                          </strong>{" "}
-                          ({top.airTempC.toFixed(0)}°C)
-                          {activeDay.activities.length > 1
-                            ? ` +${activeDay.activities.length - 1}`
-                            : ""}
-                        </span>
-                      );
-                    })()
-                  ) : activeDay.coolStreakDays > 0 ? (
-                    <span>
-                      Cool/rest day {activeDay.coolStreakDays}
-                      {activeDay.coolStreakDays <= 2 ? " · retention" : " · gradual decay"}
-                    </span>
-                  ) : (
-                    <span>Baseline day</span>
-                  )}
-                </div>
+              <div
+                className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex items-center sm:gap-0.5 shrink-0 border-b border-[var(--black-ink)]/12 sm:border-b-0"
+                role="group"
+                aria-label="Timeline window"
+              >
+                {RANGE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setRange(opt.id);
+                      setHoverIdx(null);
+                    }}
+                    className={`min-h-[36px] sm:min-h-[26px] px-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
+                      range === opt.id
+                        ? "border-[var(--black-ink)] text-[var(--black-ink)]"
+                        : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                    }`}
+                  >
+                    {opt.shortLabel}
+                  </button>
+                ))}
               </div>
-            )}
+            </div>
 
             {/* SVG Timeline Canvas (Native 360px mobile viewBox + compact wide desktop viewBox) */}
             <div className="mt-2 sm:mt-1.5 w-full overflow-hidden">
@@ -1348,7 +1266,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   if (!isMobile) setHoverIdx(null);
                 }}
                 role="img"
-                aria-label="Heat acclimatization and blood plasma volume timeline"
+                aria-label="Heat acclimatization timeline"
               >
                 <defs>
                   <linearGradient id="acclimAreaFill" x1="0" y1="0" x2="0" y2="1">
@@ -1363,15 +1281,15 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   y={PAD_T}
                   width={plotW}
                   height={plotH * 0.2}
-                  fill="#e4daad"
-                  fillOpacity="0.45"
+                  fill="var(--cream-tab)"
+                  fillOpacity="0.5"
                 />
                 <text
                   x={W - PAD_R - 4}
                   y={PAD_T + (isMobile ? 12 : 13)}
                   textAnchor="end"
                   fontSize={isMobile ? "9.5" : "10"}
-                  fill="#6a6c6f"
+                  fill="var(--grey-mid)"
                   fontFamily="JetBrains Mono, monospace"
                 >
                   {isMobile ? "Heat adapted (80–100%)" : "Heat adapted zone (80–100%)"}
@@ -1387,7 +1305,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         x2={W - PAD_R}
                         y1={y}
                         y2={y}
-                        stroke="#040301"
+                        stroke="var(--black-ink)"
                         strokeOpacity={pct === 0 ? 0.5 : 0.14}
                         strokeWidth={pct === 0 ? 1.2 : 1}
                         strokeDasharray={pct === 0 ? undefined : "3 3"}
@@ -1397,7 +1315,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         y={y + 3.5}
                         textAnchor="end"
                         fontSize={isMobile ? "10.5" : "10"}
-                        fill="#252525"
+                        fill="var(--grey-dark)"
                         fontFamily="JetBrains Mono, monospace"
                       >
                         {pct}%
@@ -1407,21 +1325,20 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 })}
 
                 {/* Heat Session Stems */}
-                {showSessions &&
-                  chartGeometry.sessionBars.map((bar) => (
-                    <rect
-                      key={bar.idx}
-                      x={bar.x - barWidth / 2}
-                      y={bar.yTop}
-                      width={barWidth}
-                      height={bar.h}
-                      fill={bar.color}
-                      fillOpacity={hoverIdx === bar.idx ? 0.95 : 0.45}
-                    />
-                  ))}
+                {chartGeometry.sessionBars.map((bar) => (
+                  <rect
+                    key={bar.idx}
+                    x={bar.x - barWidth / 2}
+                    y={bar.yTop}
+                    width={barWidth}
+                    height={bar.h}
+                    fill={bar.color}
+                    fillOpacity={hoverIdx === bar.idx ? 0.95 : 0.45}
+                  />
+                ))}
 
                 {/* Acclimatization Area + Line */}
-                {showAcclim && chartGeometry.acclimPath && (
+                {chartGeometry.acclimPath && (
                   <>
                     <path d={chartGeometry.acclimArea} fill="url(#acclimAreaFill)" />
                     <path
@@ -1433,18 +1350,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       strokeLinecap="round"
                     />
                   </>
-                )}
-
-                {/* Blood Plasma Volume Curve (fast response & faster decay) */}
-                {showPlasma && chartGeometry.plasmaPath && (
-                  <path
-                    d={chartGeometry.plasmaPath}
-                    fill="none"
-                    stroke="#2b16ba"
-                    strokeWidth={isMobile ? "1.6" : range === "730" ? "1.35" : "1.75"}
-                    strokeDasharray="5 4"
-                    strokeLinejoin="round"
-                  />
                 )}
 
                 {/* X-Axis Labels */}
@@ -1459,7 +1364,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         x2={t.x}
                         y1={PAD_T + plotH}
                         y2={PAD_T + plotH + 5}
-                        stroke="#040301"
+                        stroke="var(--black-ink)"
                         strokeOpacity="0.4"
                       />
                       <text
@@ -1467,7 +1372,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         y={H - 7}
                         textAnchor={anchor}
                         fontSize={isMobile ? "10.5" : "10.5"}
-                        fill="#252525"
+                        fill="var(--grey-dark)"
                         fontFamily="JetBrains Mono, monospace"
                       >
                         {t.label}
@@ -1484,30 +1389,18 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       x2={hoverCoords.x}
                       y1={PAD_T}
                       y2={PAD_T + plotH}
-                      stroke="#040301"
+                      stroke="var(--black-ink)"
                       strokeWidth="1.1"
                       strokeDasharray="2 2"
                     />
-                    {showAcclim && (
-                      <circle
-                        cx={hoverCoords.x}
-                        cy={hoverCoords.yA}
-                        r={isMobile ? "4.8" : "4.5"}
-                        fill="#f15007"
-                        stroke="#040301"
-                        strokeWidth="1.5"
-                      />
-                    )}
-                    {showPlasma && (
-                      <circle
-                        cx={hoverCoords.x}
-                        cy={hoverCoords.yP}
-                        r={isMobile ? "3.8" : "3.5"}
-                        fill="#2b16ba"
-                        stroke="#f5f5f3"
-                        strokeWidth="1.5"
-                      />
-                    )}
+                    <circle
+                      cx={hoverCoords.x}
+                      cy={hoverCoords.yA}
+                      r={isMobile ? "4.8" : "4.5"}
+                      fill="var(--orange-safety)"
+                      stroke="var(--black-ink)"
+                      strokeWidth="1.5"
+                    />
                   </g>
                 )}
               </svg>
@@ -1589,25 +1482,26 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               {(() => {
                 const readiness = getReadinessMeta(
                   fitnessReport.current.tsb,
-                  fitnessReport.current.restStreakDays
+                  fitnessReport.current.restStreakDays,
+                  {
+                    ctl: fitnessReport.current.ctl,
+                    peakCtl: fitnessWindowStats.peakCtl,
+                  }
                 );
                 return (
                   <div className="sm:pr-8 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                      <span className="font-display text-4xl sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
-                        {formatSignedForm(fitnessReport.current.tsb)}
+                      <span
+                        className={`font-display text-3xl sm:text-[38px] font-extrabold tracking-tight leading-none ${readiness.toneClass}`}
+                      >
+                        {readiness.label}
                       </span>
-                      <div className="flex flex-col">
-                        <span className={`text-xs sm:text-[13px] font-bold leading-snug ${readiness.toneClass}`}>
-                          {readiness.label}
-                        </span>
-                        <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] leading-snug">
-                          {readiness.shortHint}
-                        </span>
-                      </div>
+                      <span className="text-[11px] sm:text-xs text-[var(--grey-mid)] leading-snug">
+                        {readiness.shortHint}
+                      </span>
                     </div>
                     <span className="text-[11px] sm:text-xs text-[var(--grey-mid)]">
-                      {isDemo ? "Demo form" : "Form / readiness"}
+                      {isDemo ? "Demo feel" : "How you feel"}
                     </span>
                   </div>
                 );
@@ -1642,92 +1536,12 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
             </div>
 
             {/* Seamless Fitness Timeline Chart — edge to edge inside section */}
-            <div className="pt-4">
-              {/* Toolbar: Series legend toggles + underline range tabs */}
-              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2.5 sm:gap-4 pb-3">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowCtl((v) => !v)}
-                    aria-pressed={showCtl}
-                    className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
-                      showCtl
-                        ? "text-[var(--black-ink)] opacity-100"
-                        : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
-                    }`}
-                  >
-                    <span
-                      className="inline-block w-3 h-[3px] bg-[var(--orange-vivid)] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Fitness (42d)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowAtl((v) => !v)}
-                    aria-pressed={showAtl}
-                    className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
-                      showAtl
-                        ? "text-[var(--black-ink)] opacity-100"
-                        : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
-                    }`}
-                  >
-                    <span
-                      className="inline-block w-3 h-0 border-t-2 border-dashed border-[#2b16ba] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Acute (7d)</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowLoadBars((v) => !v)}
-                    aria-pressed={showLoadBars}
-                    className={`min-h-[34px] sm:min-h-0 py-1 inline-flex items-center gap-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-opacity ${
-                      showLoadBars
-                        ? "text-[var(--black-ink)] opacity-100"
-                        : "text-[var(--grey-mid)] opacity-45 line-through hover:opacity-75"
-                    }`}
-                  >
-                    <span
-                      className="inline-block w-2 h-2.5 bg-[var(--orange-safety)] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span>Run load</span>
-                  </button>
-                </div>
-
-                <div
-                  className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex items-center sm:gap-1 border-b border-[var(--black-ink)]/12 sm:border-b-0"
-                  role="group"
-                  aria-label="Timeline window"
-                >
-                  {RANGE_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => {
-                        setRange(opt.id);
-                        setHoverIdx(null);
-                      }}
-                      className={`min-h-[40px] sm:min-h-[30px] px-2 sm:px-2.5 text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
-                        range === opt.id
-                          ? "border-[var(--black-ink)] text-[var(--black-ink)]"
-                          : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
-                      }`}
-                    >
-                      {opt.shortLabel}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Live Day Readout Strip — open hairline, no grey box */}
-              {activeFitnessDay && (
-                <div className="pt-2.5 pb-1.5 border-t border-[var(--black-ink)]/10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-5 gap-y-1 text-xs tabular-nums">
-                  <div className="flex flex-wrap items-center justify-between sm:justify-start gap-x-3 gap-y-1">
-                    <div className="flex items-center gap-2">
+            <div className="pt-2.5">
+              {/* Compact Single-Row Readout + Timeline Window Tabs */}
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-4 pb-1.5">
+                {activeFitnessDay ? (
+                  <div className="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs tabular-nums">
+                    <div className="flex items-center gap-2 shrink-0">
                       <strong className="text-[var(--black-ink)]">
                         {formatFullDate(activeFitnessDay.dateIso)}
                       </strong>
@@ -1741,60 +1555,76 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         </button>
                       )}
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
-                      <span
-                        className={
-                          showCtl
-                            ? "text-[var(--orange-safety)] font-bold"
-                            : "text-[var(--grey-mid)] font-normal"
-                        }
-                      >
-                        {activeFitnessDay.ctl.toFixed(1)} fitness
-                      </span>
-                      <span
-                        className={
-                          showAtl
-                            ? "text-[var(--cobalt)] font-bold"
-                            : "text-[var(--grey-mid)] font-normal"
-                        }
-                      >
-                        {activeFitnessDay.atl.toFixed(1)} acute
-                      </span>
-                      <span className="text-[var(--grey-dark)] font-semibold">
-                        {activeFitnessDay.tsb >= 0 ? "+" : ""}
-                        {activeFitnessDay.tsb.toFixed(1)} form
-                      </span>
-                    </div>
+                    <span className="text-[var(--orange-safety)] font-bold shrink-0">
+                      {activeFitnessDay.ctl.toFixed(1)} fitness
+                    </span>
+                    <span className="text-[var(--grey-dark)] font-semibold shrink-0">
+                      {
+                        getReadinessMeta(
+                          activeFitnessDay.tsb,
+                          activeFitnessDay.restStreakDays,
+                          {
+                            ctl: activeFitnessDay.ctl,
+                            peakCtl: fitnessWindowStats.peakCtl,
+                          }
+                        ).label
+                      }
+                    </span>
+                    <span className="text-[11px] text-[var(--grey-mid)] leading-snug truncate max-w-full">
+                      {activeFitnessDay.activities.length > 0 ? (
+                        (() => {
+                          const top = activeFitnessDay.activities
+                            .slice()
+                            .sort((a, b) => b.fitnessLoad - a.fitnessLoad)[0];
+                          return (
+                            <>
+                              <strong className="text-[var(--black-ink)]">{top.name}</strong> ·{" "}
+                              {top.distanceKm.toFixed(1)} km · {top.durationMin}m ·{" "}
+                              <strong className="text-[var(--black-ink)]">
+                                Load {top.fitnessLoad}
+                              </strong>
+                              {top.avgHr != null ? ` (${top.avgHr} bpm)` : ""}
+                              {activeFitnessDay.activities.length > 1
+                                ? ` +${activeFitnessDay.activities.length - 1}`
+                                : ""}
+                            </>
+                          );
+                        })()
+                      ) : activeFitnessDay.restStreakDays > 0 ? (
+                        <>Rest day {activeFitnessDay.restStreakDays}</>
+                      ) : (
+                        <>Recovery day</>
+                      )}
+                    </span>
                   </div>
+                ) : (
+                  <div />
+                )}
 
-                  <div className="text-[11px] text-[var(--grey-mid)] leading-snug sm:truncate sm:max-w-full">
-                    {activeFitnessDay.activities.length > 0 ? (
-                      (() => {
-                        const top = activeFitnessDay.activities
-                          .slice()
-                          .sort((a, b) => b.fitnessLoad - a.fitnessLoad)[0];
-                        return (
-                          <span>
-                            <strong className="text-[var(--black-ink)]">{top.name}</strong> ·{" "}
-                            {top.distanceKm.toFixed(1)} km · {top.durationMin}m ·{" "}
-                            <strong className="text-[var(--black-ink)]">
-                              Load {top.fitnessLoad}
-                            </strong>
-                            {top.avgHr != null ? ` (${top.avgHr} bpm)` : ""}
-                            {activeFitnessDay.activities.length > 1
-                              ? ` +${activeFitnessDay.activities.length - 1}`
-                              : ""}
-                          </span>
-                        );
-                      })()
-                    ) : activeFitnessDay.restStreakDays > 0 ? (
-                      <span>Rest day {activeFitnessDay.restStreakDays}</span>
-                    ) : (
-                      <span>Recovery day</span>
-                    )}
-                  </div>
+                <div
+                  className="grid grid-cols-5 w-full sm:w-auto sm:inline-flex items-center sm:gap-0.5 shrink-0 border-b border-[var(--black-ink)]/12 sm:border-b-0"
+                  role="group"
+                  aria-label="Timeline window"
+                >
+                  {RANGE_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => {
+                        setRange(opt.id);
+                        setHoverIdx(null);
+                      }}
+                      className={`min-h-[36px] sm:min-h-[26px] px-2 text-[11px] sm:text-xs font-bold cursor-pointer whitespace-nowrap transition-colors border-b-2 ${
+                        range === opt.id
+                          ? "border-[var(--black-ink)] text-[var(--black-ink)]"
+                          : "border-transparent text-[var(--grey-mid)] hover:text-[var(--black-ink)]"
+                      }`}
+                    >
+                      {opt.shortLabel}
+                    </button>
+                  ))}
                 </div>
-              )}
+              </div>
 
               {/* SVG Fitness Timeline Canvas */}
               <div className="mt-2 sm:mt-1.5 w-full overflow-hidden">
@@ -1808,7 +1638,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     if (!isMobile) setHoverIdx(null);
                   }}
                   role="img"
-                  aria-label="Fitness (42-day CTL) and acute load (7-day ATL) timeline"
+                  aria-label="Fitness over time timeline"
                 >
                   <defs>
                     <linearGradient id="fitnessAreaFill" x1="0" y1="0" x2="0" y2="1">
@@ -1818,7 +1648,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   </defs>
 
                   {/* Peak fitness zone band relative to window peak */}
-                  {showCtl && fitnessWindowStats.peakCtl > 0 && (() => {
+                  {fitnessWindowStats.peakCtl > 0 && (() => {
                     const yMax = Math.max(1, fitnessYAxisMax);
                     const bandTopVal = Math.min(yMax, fitnessWindowStats.peakCtl * 1.02);
                     const bandBotVal = Math.max(0, fitnessWindowStats.peakCtl * 0.85);
@@ -1832,16 +1662,16 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           y={yTop}
                           width={plotW}
                           height={Math.max(4, yBot - yTop)}
-                          fill="#e4daad"
-                          fillOpacity="0.5"
+                          fill="var(--cream-tab)"
+                          fillOpacity="0.55"
                         />
                         <text
                           x={W - PAD_R - 4}
                           y={labelY}
                           textAnchor="end"
                           fontSize={isMobile ? "9.5" : "10"}
-                          fill="#525457"
-                          stroke="#ffffff"
+                          fill="var(--grey-mid)"
+                          stroke="var(--white)"
                           strokeWidth="3"
                           paintOrder="stroke"
                           fontFamily="JetBrains Mono, monospace"
@@ -1872,7 +1702,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           x2={W - PAD_R}
                           y1={y}
                           y2={y}
-                          stroke="#040301"
+                          stroke="var(--black-ink)"
                           strokeOpacity={val === 0 ? 0.5 : 0.14}
                           strokeWidth={val === 0 ? 1.2 : 1}
                           strokeDasharray={val === 0 ? undefined : "3 3"}
@@ -1882,7 +1712,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           y={y + 3.5}
                           textAnchor="end"
                           fontSize={isMobile ? "10.5" : "10"}
-                          fill="#252525"
+                          fill="var(--grey-dark)"
                           fontFamily="JetBrains Mono, monospace"
                         >
                           {val}
@@ -1892,21 +1722,20 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   })}
 
                   {/* Daily Run Load Stems */}
-                  {showLoadBars &&
-                    fitnessChartGeometry.loadBars.map((bar) => (
-                      <rect
-                        key={bar.idx}
-                        x={bar.x - barWidth / 2}
-                        y={bar.yTop}
-                        width={barWidth}
-                        height={bar.h}
-                        fill={bar.color}
-                        fillOpacity={hoverIdx === bar.idx ? 0.92 : 0.36}
-                      />
-                    ))}
+                  {fitnessChartGeometry.loadBars.map((bar) => (
+                    <rect
+                      key={bar.idx}
+                      x={bar.x - barWidth / 2}
+                      y={bar.yTop}
+                      width={barWidth}
+                      height={bar.h}
+                      fill={bar.color}
+                      fillOpacity={hoverIdx === bar.idx ? 0.92 : 0.36}
+                    />
+                  ))}
 
                   {/* Fitness (CTL) Area + Line */}
-                  {showCtl && fitnessChartGeometry.ctlPath && (
+                  {fitnessChartGeometry.ctlPath && (
                     <>
                       <path d={fitnessChartGeometry.ctlArea} fill="url(#fitnessAreaFill)" />
                       <path
@@ -1918,18 +1747,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         strokeLinecap="round"
                       />
                     </>
-                  )}
-
-                  {/* Acute Load (ATL) Dashed Line */}
-                  {showAtl && fitnessChartGeometry.atlPath && (
-                    <path
-                      d={fitnessChartGeometry.atlPath}
-                      fill="none"
-                      stroke="#2b16ba"
-                      strokeWidth={isMobile ? "1.6" : range === "730" ? "1.35" : "1.75"}
-                      strokeDasharray="5 4"
-                      strokeLinejoin="round"
-                    />
                   )}
 
                   {/* X-Axis Labels */}
@@ -1944,7 +1761,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           x2={t.x}
                           y1={PAD_T + plotH}
                           y2={PAD_T + plotH + 5}
-                          stroke="#040301"
+                          stroke="var(--black-ink)"
                           strokeOpacity="0.4"
                         />
                         <text
@@ -1952,7 +1769,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           y={H - 7}
                           textAnchor={anchor}
                           fontSize="10.5"
-                          fill="#252525"
+                          fill="var(--grey-dark)"
                           fontFamily="JetBrains Mono, monospace"
                         >
                           {t.label}
@@ -1969,30 +1786,18 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         x2={fitnessHoverCoords.x}
                         y1={PAD_T}
                         y2={PAD_T + plotH}
-                        stroke="#040301"
+                        stroke="var(--black-ink)"
                         strokeWidth="1.1"
                         strokeDasharray="2 2"
                       />
-                      {showCtl && (
-                        <circle
-                          cx={fitnessHoverCoords.x}
-                          cy={fitnessHoverCoords.yC}
-                          r={isMobile ? "4.8" : "4.5"}
-                          fill="#f15007"
-                          stroke="#040301"
-                          strokeWidth="1.5"
-                        />
-                      )}
-                      {showAtl && (
-                        <circle
-                          cx={fitnessHoverCoords.x}
-                          cy={fitnessHoverCoords.yA}
-                          r={isMobile ? "3.8" : "3.5"}
-                          fill="#2b16ba"
-                          stroke="#f5f5f3"
-                          strokeWidth="1.5"
-                        />
-                      )}
+                      <circle
+                        cx={fitnessHoverCoords.x}
+                        cy={fitnessHoverCoords.yC}
+                        r={isMobile ? "4.8" : "4.5"}
+                        fill="var(--orange-safety)"
+                        stroke="var(--black-ink)"
+                        strokeWidth="1.5"
+                      />
                     </g>
                   )}
                 </svg>

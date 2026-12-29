@@ -6,59 +6,99 @@ export interface ReadinessMeta {
   badgeTextClass: string;
 }
 
+export interface ReadinessContext {
+  ctl?: number;
+  peakCtl?: number;
+}
+
 /**
- * Classifies current training readiness from Banister TSB (Fitness CTL - Acute ATL)
- * and recent consecutive rest days.
+ * Classifies current training readiness in plain English from Banister TSB
+ * (long-term fitness minus short-term fatigue), rest streak, and proximity to peak fitness.
+ * Aligned with TrainingPeaks / Friel TSB zones (Peaking/Fresh, Steady/Maintaining, Tired/Optimal load, Very tired).
  */
-export function getReadinessMeta(tsb: number, restStreakDays = 0): ReadinessMeta {
+export function getReadinessMeta(
+  tsb: number,
+  restStreakDays = 0,
+  ctx?: ReadinessContext
+): ReadinessMeta {
+  const isNearPeakFitness =
+    ctx?.peakCtl != null &&
+    ctx.peakCtl >= 10 &&
+    ctx?.ctl != null &&
+    ctx.ctl >= ctx.peakCtl * 0.85;
+
   if (restStreakDays >= 7 && tsb >= 0) {
     return {
       label: "Well rested",
-      shortHint: "Ease back in after time off",
+      shortHint: "Back after a break",
       toneClass: "text-[var(--cobalt)]",
       badgeBgClass: "bg-[var(--cobalt)]",
       badgeTextClass: "text-[var(--white)]",
     };
   }
   if (tsb >= 10) {
-    return {
-      label: "Peak ready",
-      shortHint: "Fresh for a hard effort or race",
-      toneClass: "text-[var(--orange-safety)]",
-      badgeBgClass: "bg-[var(--orange-safety)]",
-      badgeTextClass: "text-[var(--black-ink)]",
-    };
+    return isNearPeakFitness
+      ? {
+          label: "Peaking",
+          shortHint: "Top shape and fresh",
+          toneClass: "text-[var(--orange-safety)]",
+          badgeBgClass: "bg-[var(--orange-safety)]",
+          badgeTextClass: "text-[var(--black-ink)]",
+        }
+      : {
+          label: "Very fresh",
+          shortHint: "Ready to go hard",
+          toneClass: "text-[var(--orange-safety)]",
+          badgeBgClass: "bg-[var(--orange-safety)]",
+          badgeTextClass: "text-[var(--black-ink)]",
+        };
   }
   if (tsb >= 2) {
-    return {
-      label: "Fresh",
-      shortHint: "Good day for quality or steady miles",
-      toneClass: "text-[#15803d]",
-      badgeBgClass: "bg-[#15803d]",
-      badgeTextClass: "text-[var(--white)]",
-    };
+    return isNearPeakFitness
+      ? {
+          label: "Peaking",
+          shortHint: "Fresh near top fitness",
+          toneClass: "text-[var(--orange-safety)]",
+          badgeBgClass: "bg-[var(--orange-safety)]",
+          badgeTextClass: "text-[var(--black-ink)]",
+        }
+      : {
+          label: "Fresh",
+          shortHint: "Good day to push",
+          toneClass: "text-[#15803d]",
+          badgeBgClass: "bg-[#15803d]",
+          badgeTextClass: "text-[var(--white)]",
+        };
   }
   if (tsb >= -10) {
-    return {
-      label: "Balanced",
-      shortHint: "Normal training day",
-      toneClass: "text-[var(--black-ink)]",
-      badgeBgClass: "bg-[var(--black-ink)]",
-      badgeTextClass: "text-[var(--white)]",
-    };
+    return isNearPeakFitness
+      ? {
+          label: "In shape",
+          shortHint: "Holding peak fitness",
+          toneClass: "text-[var(--black-ink)]",
+          badgeBgClass: "bg-[var(--black-ink)]",
+          badgeTextClass: "text-[var(--white)]",
+        }
+      : {
+          label: "Steady",
+          shortHint: "Holding your fitness",
+          toneClass: "text-[var(--black-ink)]",
+          badgeBgClass: "bg-[var(--black-ink)]",
+          badgeTextClass: "text-[var(--white)]",
+        };
   }
-  if (tsb >= -20) {
+  if (tsb >= -22) {
     return {
       label: "Tired",
-      shortHint: "Productive load — favor easy pace",
+      shortHint: "Working hard — go easy",
       toneClass: "text-[#b45309]",
       badgeBgClass: "bg-[#b45309]",
       badgeTextClass: "text-[var(--white)]",
     };
   }
   return {
-    label: "Fatigued",
-    shortHint: "Heavy load — prioritize recovery",
+    label: "Very tired",
+    shortHint: "Take a rest day",
     toneClass: "text-[#b91c1c]",
     badgeBgClass: "bg-[#b91c1c]",
     badgeTextClass: "text-[var(--white)]",

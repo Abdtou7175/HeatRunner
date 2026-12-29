@@ -556,10 +556,10 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       {children}
 
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
-      <div className="bg-[var(--black-carbon)] text-[var(--grey-paper)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-4">
+      <div className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-4">
         <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-4 border-b border-white/10 pb-3">
           <div>
-            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--white)]">
+            <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--fixed-white)]">
               Activity Telemetry
             </h2>
           </div>
@@ -578,8 +578,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                     !ch.available
                       ? "border-white/10 text-[#989a9b] opacity-35 cursor-not-allowed"
                       : active
-                        ? "bg-white/[0.06] text-[var(--white)] cursor-pointer"
-                        : "border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--white)] cursor-pointer"
+                        ? "bg-white/[0.06] text-[var(--fixed-white)] cursor-pointer"
+                        : "border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--fixed-white)] cursor-pointer"
                   }`}
                   style={active ? { borderColor: ch.color } : undefined}
                 >
@@ -849,7 +849,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   : { right: hasMultiAxis ? "78px" : "28px" }
               }
             >
-              <div className="font-bold text-[var(--white)] border-b border-[var(--grey-dark)] pb-1 mb-1">
+              <div className="font-bold text-[var(--fixed-white)] border-b border-[#3a3a3e] pb-1 mb-1">
                 {activeKm} km · Seg #{activeSeg.idx}
               </div>
               <div className="space-y-0.5">
@@ -858,7 +858,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   return (
                     <div key={ch.key} className="flex justify-between gap-3">
                       <span style={{ color: ch.color }}>{ch.label}</span>
-                      <strong className="text-[var(--white)]">
+                      <strong className="text-[var(--fixed-white)]">
                         {val != null ? ch.formatVal(val) : "--"}
                       </strong>
                     </div>
@@ -874,8 +874,8 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             <span className="text-[10px] text-[#8a8c8e]">Slide graph to scrub</span>
           )}
           <span>
-            Air <strong className="text-[var(--white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
-            <strong className="text-[var(--white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
+            Air <strong className="text-[var(--fixed-white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
+            <strong className="text-[var(--fixed-white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
             <strong className="text-[#22d3ee]">{activeSeg.v_app_ms} m/s</strong>
             {activeSeg.deadzone && (
               <strong className="text-[var(--orange-vivid)]"> · [Dead-zone]</strong>

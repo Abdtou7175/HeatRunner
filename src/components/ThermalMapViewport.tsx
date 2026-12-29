@@ -1756,6 +1756,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   const [colorMode, setColorMode] = useState<MapColorMode>("effort");
   const [splitLanes, setSplitLanes] = useState<boolean>(true);
   const [showWindFlow, setShowWindFlow] = useState<boolean>(false);
+  const windFlowAutoEnabledRef = useRef<boolean>(false);
   const [hoveredSeg, setHoveredSeg] = useState<{
     seg: DisplaySegment;
     x: number;
@@ -3170,10 +3171,111 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const map = mapRef.current;
     if (!map) return;
 
+    let autoReturnTimerId: number | null = null;
+
+    const clearAutoReturn = () => {
+      if (autoReturnTimerId !== null) {
+        window.clearTimeout(autoReturnTimerId);
+        autoReturnTimerId = null;
+      }
+    };
+
+    const getRouteBounds = () => {
+      const segs = analysisRef.current.segments;
+      if (segs.length < 2) return null;
+      let minLat = Infinity;
+      let maxLat = -Infinity;
+      let minLon = Infinity;
+      let maxLon = -Infinity;
+      for (const s of segs) {
+        if (s.visLat < minLat) minLat = s.visLat;
+        if (s.visLat > maxLat) maxLat = s.visLat;
+        if (s.visLon < minLon) minLon = s.visLon;
+        if (s.visLon > maxLon) maxLon = s.visLon;
+      }
+      return { segs, minLat, maxLat, minLon, maxLon };
+    };
+
+    const isMovedAwayFromRoute = (m: typeof map, boundsInfo: NonNullable<ReturnType<typeof getRouteBounds>>) => {
+      const { segs, minLat, maxLat, minLon, maxLon } = boundsInfo;
+      const vb = m.getBounds();
+      const west = vb.getWest();
+      const east = vb.getEast();
+      const south = vb.getSouth();
+      const north = vb.getNorth();
+
+      // Quick full-outside check
+      if (maxLon < west || minLon > east || maxLat < south || minLat > north) {
+        return true;
+      }
+
+      // Check fraction of route points visible inside current viewport
+      const sampleCount = Math.min(segs.length, 60);
+      const step = Math.max(1, segs.length / sampleCount);
+      let visibleCount = 0;
+      let totalSampled = 0;
+      for (let i = 0; i < segs.length; i += step) {
+        const s = segs[Math.floor(i)];
+        totalSampled++;
+        if (s.visLon >= west && s.visLon <= east && s.visLat >= south && s.visLat <= north) {
+          visibleCount++;
+        }
+      }
+      if (totalSampled > 0 && visibleCount / totalSampled < 0.2) {
+        return true;
+      }
+
+      // Check if user zoomed way out so the route is barely visible (< 4% of viewport span)
+      const viewSpanLon = Math.max(1e-6, east - west);
+      const viewSpanLat = Math.max(1e-6, north - south);
+      const routeSpanLon = Math.max(0, maxLon - minLon);
+      const routeSpanLat = Math.max(0, maxLat - minLat);
+      if (Math.max(routeSpanLon / viewSpanLon, routeSpanLat / viewSpanLat) < 0.04) {
+        return true;
+      }
+
+      return false;
+    };
+
+    const scheduleAutoReturn = () => {
+      clearAutoReturn();
+      if (replayRef.current.active || showcaseRef.current) return;
+      autoReturnTimerId = window.setTimeout(() => {
+        autoReturnTimerId = null;
+        if (
+          replayRef.current.active ||
+          showcaseRef.current ||
+          idlePanInteractingRef.current ||
+          unrollMorphRef.current
+        ) {
+          return;
+        }
+        const boundsInfo = getRouteBounds();
+        if (!boundsInfo || !isMovedAwayFromRoute(map, boundsInfo)) return;
+        const avgStep = analysisRef.current.totalDistM / Math.max(1, boundsInfo.segs.length);
+        const trackMode = avgStep < 15;
+        idlePanPausedUntilRef.current = performance.now() + 1250;
+        map.fitBounds(
+          [
+            [boundsInfo.minLon, boundsInfo.minLat],
+            [boundsInfo.maxLon, boundsInfo.maxLat],
+          ],
+          {
+            padding: trackMode ? 48 : 56,
+            pitch: trackMode ? 18 : 54,
+            bearing: -15,
+            duration: 900,
+            maxZoom: trackMode ? 18.2 : 15.5,
+          }
+        );
+      }, 4000);
+    };
+
     const enterFreeLook = (ev?: { originalEvent?: Event }) => {
       if (ev?.originalEvent) {
         idlePanInteractingRef.current = true;
         idlePanPausedUntilRef.current = performance.now() + 6500;
+        clearAutoReturn();
       }
       const r = replayRef.current;
       if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
@@ -3187,6 +3289,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       if (!ev || ev.originalEvent) {
         idlePanInteractingRef.current = false;
         idlePanPausedUntilRef.current = performance.now() + 6500;
+        scheduleAutoReturn();
       }
       const r = replayRef.current;
       if (!r.active) return;
@@ -3196,7 +3299,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
 
     const releasePointerSafety = () => {
-      idlePanInteractingRef.current = false;
+      if (idlePanInteractingRef.current) {
+        idlePanInteractingRef.current = false;
+        scheduleAutoReturn();
+      }
       const r = replayRef.current;
       if (!r.active || !r.userInteracting) return;
       r.userInteracting = false;
@@ -3205,6 +3311,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
     const onWheel = () => {
       idlePanPausedUntilRef.current = performance.now() + 5000;
+      scheduleAutoReturn();
       const r = replayRef.current;
       if (!r.active) return;
       // Preserve the animation AND keep side-following while honoring the user's chosen zoom
@@ -3214,6 +3321,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     const onZoomStart = (ev?: { originalEvent?: Event }) => {
       if (ev?.originalEvent) {
         idlePanPausedUntilRef.current = performance.now() + 5000;
+        clearAutoReturn();
       }
       const r = replayRef.current;
       if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
@@ -3221,6 +3329,9 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     };
 
     const onZoomEnd = (ev?: { originalEvent?: Event }) => {
+      if (!ev || ev.originalEvent) {
+        scheduleAutoReturn();
+      }
       const r = replayRef.current;
       if (!r.active || r.isProgrammaticMove || !ev?.originalEvent) return;
       r.userInteracting = false;
@@ -3244,6 +3355,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
     window.addEventListener("touchcancel", releasePointerSafety);
 
     return () => {
+      clearAutoReturn();
       map.off("dragstart", enterFreeLook);
       map.off("rotatestart", enterFreeLook);
       map.off("pitchstart", enterFreeLook);
@@ -4102,10 +4214,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       className="col-span-12 relative z-[1] -my-[1px] bg-[var(--grey-paper)] flex justify-center md:scroll-mt-14"
       aria-label="3D Thermal Ribbon Visualization"
     >
-      <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--grey-paper)] flex flex-col min-h-0 sm:min-h-[540px]">
+      <div className="w-full max-w-[1080px] bg-[var(--black-carbon)] text-[var(--fixed-paper)] flex flex-col min-h-0 sm:min-h-[540px]">
       {/* Top bar: Route Map on left, subtle Dark/Satellite and single flat 3D RUN CTA on right */}
-      <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-[var(--grey-dark)] flex flex-wrap items-center justify-between gap-3 font-mono-tech">
-        <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--white)] whitespace-nowrap shrink-0">
+      <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-[#333438] flex flex-wrap items-center justify-between gap-3 font-mono-tech">
+        <span className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[var(--fixed-white)] whitespace-nowrap shrink-0">
           Route Map
         </span>
 
@@ -4126,12 +4238,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 type="button"
                 aria-pressed={basemap === id}
                 onClick={() => setBasemap(id)}
-                className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
+                className={`min-h-[38px] px-3 sm:px-3.5 py-1.5 text-xs sm:text-[13px] cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
                   idx > 0 ? "border-l border-white/15" : ""
                 } ${
                   basemap === id
-                    ? "bg-[#2a2a2a] text-[var(--white)] font-semibold"
-                    : "text-[#9ea2a8] font-medium hover:bg-white/[0.06] hover:text-[var(--white)]"
+                    ? "bg-[#2a2a2a] text-[var(--fixed-white)] font-semibold"
+                    : "text-[#9ea2a8] font-medium hover:bg-white/[0.06] hover:text-[var(--fixed-white)]"
                 }`}
               >
                 {label}
@@ -4143,7 +4255,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             type="button"
             onClick={() => (replayState.active ? stopReplay(true) : startReplay())}
             disabled={analysis.segments.length < 4}
-            className="inline-flex items-center justify-center gap-2 min-h-[38px] px-4 sm:px-5 py-2 border border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--black-ink)] text-xs sm:text-[13px] font-black uppercase tracking-[0.05em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 hover:bg-[#ff6a38] hover:border-[#ff6a38] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)]"
+            className="inline-flex items-center justify-center gap-2 min-h-[38px] px-4 sm:px-5 py-2 border border-[var(--orange-vivid)] bg-[var(--orange-vivid)] text-[var(--fixed-black)] text-xs sm:text-[13px] font-black uppercase tracking-[0.05em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 hover:bg-[#ff6a38] hover:border-[#ff6a38] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)]"
           >
             {replayState.active ? (
               <X className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" strokeWidth={3} />
@@ -4156,7 +4268,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       </div>
 
       {/* Bottom bar: Layer radio group (white active) on left, quiet dot-indicator toggles on right */}
-      <div className="px-4 py-2.5 sm:px-5 border-b border-[var(--grey-dark)] bg-[#141414] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 font-mono-tech text-xs">
+      <div className="px-4 py-2.5 sm:px-5 border-b border-[#333438] bg-[#141414] flex flex-wrap items-center justify-between gap-2.5 sm:gap-3 font-mono-tech text-xs">
         <div
           role="radiogroup"
           aria-label="Map layer"
@@ -4179,13 +4291,19 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               onClick={() => {
                 setColorMode(modeId);
                 if (modeId === "wind") {
-                  setShowWindFlow(true);
+                  if (!showWindFlow) {
+                    windFlowAutoEnabledRef.current = true;
+                    setShowWindFlow(true);
+                  }
+                } else if (windFlowAutoEnabledRef.current || colorMode === "wind") {
+                  windFlowAutoEnabledRef.current = false;
+                  setShowWindFlow(false);
                 }
               }}
-              className={`min-h-[34px] border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
+              className={`min-h-[34px] border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
                 colorMode === modeId
-                  ? "border-[var(--white)] bg-[var(--white)] text-[var(--black-ink)] font-bold"
-                  : "border-[var(--grey-dark)] bg-transparent text-[#c5c7ca] font-medium hover:border-[var(--grey-mid)] hover:text-[var(--white)]"
+                  ? "border-[var(--fixed-white)] bg-[var(--fixed-white)] text-[var(--fixed-black)] font-bold"
+                  : "border-[#3a3b40] bg-transparent text-[#c5c7ca] font-medium hover:border-[var(--grey-mid)] hover:text-[var(--fixed-white)]"
               }`}
             >
               {label}
@@ -4197,12 +4315,15 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           <button
             type="button"
             aria-pressed={showWindFlow}
-            onClick={() => setShowWindFlow((v) => !v)}
+            onClick={() => {
+              windFlowAutoEnabledRef.current = false;
+              setShowWindFlow((v) => !v);
+            }}
             title="Toggle live directional wind streamlines on the map"
-            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
+            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
               showWindFlow
-                ? "border-white/35 bg-white/[0.08] text-[var(--white)] font-semibold"
-                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--white)]"
+                ? "border-white/35 bg-white/[0.08] text-[var(--fixed-white)] font-semibold"
+                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--fixed-white)]"
             }`}
           >
             <span
@@ -4227,10 +4348,10 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               setSplitLanes((v) => !v);
             }}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
-            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
+            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
               !unrollLanes && splitLanes
-                ? "border-white/35 bg-white/[0.08] text-[var(--white)] font-semibold"
-                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--white)]"
+                ? "border-white/35 bg-white/[0.08] text-[var(--fixed-white)] font-semibold"
+                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--fixed-white)]"
             }`}
           >
             <span
@@ -4255,16 +4376,16 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               setUnrollLanes((v) => !v);
             }}
             title="Stretch overlapping loops into one continuous non-overlapping 3D line on the map"
-            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--white)] ${
+            className={`min-h-[34px] inline-flex items-center gap-2 border px-3 py-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
               unrollLanes
-                ? "border-white/35 bg-white/[0.08] text-[var(--white)] font-semibold"
-                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--white)]"
+                ? "border-white/35 bg-white/[0.08] text-[var(--fixed-white)] font-semibold"
+                : "border-white/15 bg-transparent text-[#aeb2b8] font-medium hover:border-white/30 hover:text-[var(--fixed-white)]"
             }`}
           >
             <span
               aria-hidden="true"
               className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
-                unrollLanes ? "bg-[var(--cream-tab)]" : "bg-white/25"
+                unrollLanes ? "bg-[#e4daad]" : "bg-white/25"
               }`}
             />
             <span>Unroll</span>
@@ -4360,7 +4481,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
 
           return (
             <div
-              className="absolute z-20 pointer-events-none bg-[#040301]/95 text-[var(--white)] border px-3 py-2.5 sm:px-4 sm:py-3 min-w-[184px] sm:min-w-[232px] shadow-[4px_4px_0_rgba(4,3,1,0.7)] tabular-nums"
+              className="absolute z-20 pointer-events-none bg-[#040301]/95 text-[var(--fixed-white)] border px-3 py-2.5 sm:px-4 sm:py-3 min-w-[184px] sm:min-w-[232px] shadow-[4px_4px_0_rgba(4,3,1,0.7)] tabular-nums"
               style={{
                 left: `${tooltipLeft}px`,
                 top: `${tooltipTop}px`,
@@ -4435,14 +4556,14 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         {/* Desktop floating preview transition comparison bar */}
         {(previewPending || bannerState) && (
           <div
-            className={`hidden sm:block absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#040301]/95 border px-4 py-2.5 font-mono-tech text-xs text-[var(--white)] shadow-[4px_4px_0_rgba(4,3,1,0.75)] tabular-nums max-w-[calc(100%-24px)] ${
-              colorMode === "wind" ? "border-[#38bdf8]" : "border-[var(--cream-tab)]"
+            className={`hidden sm:block absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 bg-[#040301]/95 border px-4 py-2.5 font-mono-tech text-xs text-[var(--fixed-white)] shadow-[4px_4px_0_rgba(4,3,1,0.75)] tabular-nums max-w-[calc(100%-24px)] ${
+              colorMode === "wind" ? "border-[#38bdf8]" : "border-[#e4daad]"
             }`}
           >
             {previewPending ? (
               <div className="flex items-center gap-3 whitespace-nowrap">
                 <span className="text-[#c9cac8]">
-                  Showing <strong className="text-[var(--white)]">{formatHourClock(previewPending.fromHour)}</strong>
+                  Showing <strong className="text-[var(--fixed-white)]">{formatHourClock(previewPending.fromHour)}</strong>
                   {summary
                     ? colorMode === "wind"
                       ? ` (${summary.v_app_mean_ms.toFixed(1)} m/s · ${summary.mean_wbgt_c.toFixed(1)} °C)`
@@ -4452,7 +4573,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
                   →
                 </span>
-                <span className={colorMode === "wind" ? "text-[#bae6fd] font-bold" : "text-[var(--cream-tab)] font-bold"}>
+                <span className={colorMode === "wind" ? "text-[#bae6fd] font-bold" : "text-[#e4daad] font-bold"}>
                   Transitioning to {formatHourClock(previewPending.toHour)}...
                 </span>
               </div>
@@ -4468,7 +4589,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
                     →
                   </span>
-                  <span className={`font-bold ${colorMode === "wind" ? "text-[#bae6fd]" : "text-[var(--cream-tab)]"}`}>
+                  <span className={`font-bold ${colorMode === "wind" ? "text-[#bae6fd]" : "text-[#e4daad]"}`}>
                     {formatHourClock(bannerState.toHour)}{" "}
                     {colorMode === "wind"
                       ? `(${
@@ -4513,7 +4634,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                             setBannerState(null);
                             onRevertPreview(revertHr);
                           }}
-                          className="ml-1 border border-[var(--grey-mid)] px-2 py-0.5 text-[11px] text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
+                          className="ml-1 border border-[var(--grey-mid)] px-2 py-0.5 text-[11px] text-[var(--fixed-white)] hover:bg-[var(--fixed-white)] hover:text-[var(--fixed-black)] cursor-pointer transition-colors"
                         >
                           Revert
                         </button>
@@ -4544,7 +4665,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
       {/* Mobile docked preview comparison bar (zero map occlusion) */}
       {(previewPending || bannerState) && (
         <div
-          className={`sm:hidden border-t bg-[#0a0a0a] px-3 py-2 font-mono-tech text-[11px] text-[var(--white)] tabular-nums ${
+          className={`sm:hidden border-t bg-[#0a0a0a] px-3 py-2 font-mono-tech text-[11px] text-[var(--fixed-white)] tabular-nums ${
             colorMode === "wind" ? "border-[#38bdf8]/70" : "border-[var(--orange-safety)]/70"
           }`}
         >
@@ -4555,7 +4676,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
                   →
                 </span>{" "}
-                <strong className={colorMode === "wind" ? "text-[#bae6fd]" : "text-[var(--cream-tab)]"}>
+                <strong className={colorMode === "wind" ? "text-[#bae6fd]" : "text-[#e4daad]"}>
                   {formatHourClock(previewPending.toHour)}
                 </strong>
               </span>
@@ -4570,7 +4691,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                     <span className={colorMode === "wind" ? "text-[#38bdf8] font-bold" : "text-[var(--orange-vivid)] font-bold"}>
                       →
                     </span>
-                    <strong className={colorMode === "wind" ? "text-[#bae6fd]" : "text-[var(--cream-tab)]"}>
+                    <strong className={colorMode === "wind" ? "text-[#bae6fd]" : "text-[#e4daad]"}>
                       {formatHourClock(bannerState.toHour)}
                     </strong>
                     {bannerState.phase === "done" && (
@@ -4622,7 +4743,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                           setBannerState(null);
                           onRevertPreview(revertHr);
                         }}
-                        className="border border-[var(--grey-mid)] px-2.5 py-1 text-[11px] font-bold text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
+                        className="border border-[var(--grey-mid)] px-2.5 py-1 text-[11px] font-bold text-[var(--fixed-white)] hover:bg-[var(--fixed-white)] hover:text-[var(--fixed-black)] cursor-pointer transition-colors"
                       >
                         Revert
                       </button>
@@ -4631,7 +4752,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                       type="button"
                       onClick={() => setBannerState(null)}
                       aria-label="Dismiss comparison"
-                      className="border border-[var(--grey-dark)] px-2 py-1 text-[11px] text-[var(--grey-mid)] hover:text-[var(--white)] cursor-pointer"
+                      className="border border-[#3a3b40] px-2 py-1 text-[11px] text-[var(--grey-mid)] hover:text-[var(--fixed-white)] cursor-pointer"
                     >
                       ×
                     </button>
@@ -4678,7 +4799,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 : "Wind";
 
         return (
-          <div className="border-t border-[var(--orange-safety)]/80 bg-[#0b0b0b] px-3.5 sm:px-5 py-2.5 font-mono-tech text-[11px] sm:text-xs text-[var(--white)] tabular-nums space-y-2">
+          <div className="border-t border-[var(--orange-safety)]/80 bg-[#0b0b0b] px-3.5 sm:px-5 py-2.5 font-mono-tech text-[11px] sm:text-xs text-[var(--fixed-white)] tabular-nums space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
                 {hl ? (
@@ -4689,7 +4810,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                     >
                       {hl.label}
                     </span>
-                    <span className="font-bold text-[var(--white)]">{curKm} km</span>
+                    <span className="font-bold text-[var(--fixed-white)]">{curKm} km</span>
                     <span className="text-[#c9cac8]">{hl.detail}</span>
                   </>
                 ) : (
@@ -4698,7 +4819,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                       {layerBadge}
                     </span>
                     <span className="font-bold text-[var(--orange-vivid)]">{curKm} km</span>
-                    <span className="text-[var(--white)] font-semibold">{livePace}</span>
+                    <span className="text-[var(--fixed-white)] font-semibold">{livePace}</span>
                     {curSeg && colorMode === "wind" && (
                       <span className="text-[#38bdf8]">
                         {degToCardinal(curSeg.wind_from_deg)} {curSeg.wind_from_deg}°
@@ -4716,7 +4837,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   <button
                     type="button"
                     onClick={handleRecenterReplay}
-                    className="inline-flex items-center gap-1 border border-[var(--orange-safety)] px-2 py-1 text-[10px] font-bold text-[var(--orange-vivid)] hover:bg-[var(--orange-safety)] hover:text-[var(--black-ink)] cursor-pointer"
+                    className="inline-flex items-center gap-1 border border-[var(--orange-safety)] px-2 py-1 text-[10px] font-bold text-[var(--orange-vivid)] hover:bg-[var(--orange-safety)] hover:text-[var(--fixed-black)] cursor-pointer"
                   >
                     Follow
                   </button>
@@ -4725,7 +4846,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   <button
                     type="button"
                     onClick={handleSkipHighlight}
-                    className="inline-flex items-center gap-1 border border-[var(--grey-mid)] px-2 py-1 text-[10px] font-bold text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer"
+                    className="inline-flex items-center gap-1 border border-[var(--grey-mid)] px-2 py-1 text-[10px] font-bold text-[var(--fixed-white)] hover:bg-[var(--fixed-white)] hover:text-[var(--fixed-black)] cursor-pointer"
                   >
                     <SkipForward className="w-3 h-3" />
                     <span>Next</span>
@@ -4734,7 +4855,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 <button
                   type="button"
                   onClick={handleToggleReplayPause}
-                  className="inline-flex items-center gap-1 border border-[var(--grey-mid)] px-2 py-1 text-[10px] font-bold text-[var(--white)] hover:bg-[var(--white)] hover:text-[var(--black-ink)] cursor-pointer"
+                  className="inline-flex items-center gap-1 border border-[var(--grey-mid)] px-2 py-1 text-[10px] font-bold text-[var(--fixed-white)] hover:bg-[var(--fixed-white)] hover:text-[var(--fixed-black)] cursor-pointer"
                 >
                   {replayState.paused ? (
                     <Play className="w-3 h-3 fill-current" />
@@ -4747,7 +4868,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   type="button"
                   onClick={() => stopReplay(true)}
                   aria-label="Exit 3D Run replay"
-                  className="border border-[var(--grey-dark)] px-2 py-1 text-[10px] text-[var(--grey-mid)] hover:text-[var(--white)] cursor-pointer"
+                  className="border border-[#3a3b40] px-2 py-1 text-[10px] text-[var(--grey-mid)] hover:text-[var(--fixed-white)] cursor-pointer"
                 >
                   Exit
                 </button>
@@ -4794,7 +4915,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         );
       })()}
 
-      <div className="flex flex-wrap justify-between items-center gap-2 sm:gap-3 border-t border-[var(--grey-dark)] px-3.5 sm:px-5 py-2 sm:py-2.5 bg-[#0a0a0a] font-mono-tech text-[10px] sm:text-[11px]">
+      <div className="flex flex-wrap justify-between items-center gap-2 sm:gap-3 border-t border-[#333438] px-3.5 sm:px-5 py-2 sm:py-2.5 bg-[#0a0a0a] font-mono-tech text-[10px] sm:text-[11px]">
         {colorMode === "effort" && (
           <div className="flex items-center justify-between w-full gap-2 tabular-nums">
             <div className="flex items-center gap-1.5 sm:gap-2">
@@ -4809,7 +4930,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             {mapMetrics.effortScore.length > 0 && (
               <span className="text-[#a1a4a9]">
                 This {mode === "cycling" ? "ride" : "run"}:{" "}
-                <strong className="text-[var(--white)]">
+                <strong className="text-[var(--fixed-white)]">
                   {mapMetrics.effortMinScore}–{mapMetrics.effortMaxScore}/100
                 </strong>
               </span>

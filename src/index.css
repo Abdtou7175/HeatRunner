@@ -1,16 +1,93 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
+  /* Fixed brand/invariant tokens (never invert across Light/Dark themes) */
+  --fixed-white: #f5f5f3;
+  --fixed-black: #040301;
+  --fixed-paper: #d7d8d8;
   --orange-vivid: #f8521e;
   --orange-safety: #f15007;
-  --black-ink: #040301;
   --black-carbon: #0f0f0f;
+
+  /* Light Mode (Architectural Paper & Carbon) */
+  --white: #f5f5f3;
+  --surface-sub: #eeede8;
+  --surface-card-hi: #fffaf2;
+  --page-frame: #040301;
+  --bento-gap: rgba(4, 3, 1, 0.14);
+  --black-ink: #040301;
   --grey-paper: #d7d8d8;
   --grey-mid: #6a6c6f;
   --grey-dark: #252525;
   --cobalt: #2b16ba;
   --cream-tab: #e4daad;
-  --white: #f5f5f3;
+
+  /* Semantic UI chrome tokens */
+  --top-bar-bg: #f8521e;
+  --top-bar-ink: #040301;
+  --top-bar-muted: rgba(4, 3, 1, 0.7);
+  --top-bar-border: rgba(4, 3, 1, 0.2);
+  --top-bar-pill-bg: rgba(245, 245, 243, 0.42);
+  --top-bar-pill-border: rgba(4, 3, 1, 0.25);
+  --top-bar-pill-hover-bg: rgba(245, 245, 243, 0.78);
+  --top-bar-pill-hover-border: rgba(4, 3, 1, 0.6);
+  --top-bar-active-bg: #040301;
+  --top-bar-active-text: #f5f5f3;
+  --top-bar-active-border: #040301;
+
+  --ctrl-active-bg: #040301;
+  --ctrl-active-text: #f5f5f3;
+  --ctrl-active-border: #040301;
+  --banner-bg: #040301;
+  --banner-text: #f5f5f3;
+  --banner-muted: rgba(215, 216, 216, 0.88);
+  --panel-border: rgba(4, 3, 1, 0.18);
+  --input-border: rgba(4, 3, 1, 0.28);
+  color-scheme: light;
+}
+
+html.dark {
+  /* Dark Mode (Warm Matte Graphite — soft stone ink, zero stark white-on-black) */
+  --orange-vivid: #e86231;
+  --orange-safety: #dc5829;
+  --black-carbon: #13151a;
+
+  --white: #1c1f26;
+  --surface-sub: #22262f;
+  --surface-card-hi: #292a2e;
+  --page-frame: #12141a;
+  --bento-gap: rgba(255, 255, 255, 0.065);
+  --black-ink: #cbc8c0;
+  --grey-paper: #2b2f38;
+  --grey-mid: #86847d;
+  --grey-dark: #a6a39a;
+  --cobalt: #8c9eff;
+  --cream-tab: #2c2822;
+
+  /* Cohesive anodized graphite header with quiet orange accent line */
+  --top-bar-bg: #17191f;
+  --top-bar-ink: #e4e1d9;
+  --top-bar-muted: #8b8880;
+  --top-bar-border: rgba(232, 98, 49, 0.32);
+  --top-bar-pill-bg: rgba(255, 255, 255, 0.035);
+  --top-bar-pill-border: rgba(255, 255, 255, 0.1);
+  --top-bar-pill-hover-bg: rgba(255, 255, 255, 0.08);
+  --top-bar-pill-hover-border: rgba(255, 255, 255, 0.2);
+  --top-bar-active-bg: #2f333d;
+  --top-bar-active-text: #ebe8e1;
+  --top-bar-active-border: rgba(232, 98, 49, 0.65);
+
+  /* Raised gunmetal active controls (eliminates blinding inverted white bricks) */
+  --ctrl-active-bg: #323640;
+  --ctrl-active-text: #e8e5dd;
+  --ctrl-active-border: rgba(232, 98, 49, 0.65);
+  --banner-bg: #252932;
+  --banner-text: #dfdcd4;
+  --banner-muted: #a6a39a;
+  --panel-border: rgba(255, 255, 255, 0.09);
+  --input-border: rgba(255, 255, 255, 0.14);
+  color-scheme: dark;
 }
 
 * {
@@ -24,7 +101,7 @@ html {
 }
 
 body {
-  background-color: var(--black-ink);
+  background-color: var(--page-frame);
   color: var(--black-ink);
   font-family: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
   line-height: 1.35;
@@ -66,8 +143,8 @@ body {
   display: grid;
   grid-template-columns: repeat(12, 1fr);
   gap: 1px;
-  background-color: rgba(4, 3, 1, 0.14);
-  border-bottom: 1px solid rgba(4, 3, 1, 0.14);
+  background-color: var(--bento-gap);
+  border-bottom: 1px solid var(--bento-gap);
 }
 
 .dossier-barcode {
@@ -145,6 +222,50 @@ button:active:not(:disabled) {
 
 .btn-3d-run-idle {
   animation: runBtnPulse 2.8s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* ===== View Transitions API — Thermal Eclipse Wave ===== */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9998;
+}
+
+/* Luminous thermodynamic corona ring riding the expanding clip-path wave */
+.theme-eclipse-ring {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9999;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  width: 0;
+  height: 0;
+  opacity: 0;
+  will-change: width, height, opacity;
+}
+
+.theme-eclipse-ring--to-dark {
+  border: 2.5px solid #ff5b24;
+  box-shadow:
+    0 0 18px 3px rgba(255, 91, 36, 0.75),
+    0 0 54px 10px rgba(252, 176, 69, 0.38),
+    inset 0 0 28px rgba(255, 91, 36, 0.35);
+}
+
+.theme-eclipse-ring--to-light {
+  border: 2.5px solid #fff3c4;
+  box-shadow:
+    0 0 20px 4px rgba(255, 224, 130, 0.85),
+    0 0 60px 12px rgba(255, 107, 53, 0.45),
+    inset 0 0 28px rgba(255, 243, 196, 0.32);
 }
 
 @media (prefers-reduced-motion: reduce) {
