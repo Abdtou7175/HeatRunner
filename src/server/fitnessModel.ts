@@ -13,18 +13,17 @@ const ATL_TAU_DAYS = 7; // fast acute strain / rapid plasma-volume responsivenes
 const CTL_HALF_LIFE_DAYS = Number((CTL_TAU_DAYS * Math.LN2).toFixed(1)); // ~29.1 days
 const ATL_HALF_LIFE_DAYS = Number((ATL_TAU_DAYS * Math.LN2).toFixed(1)); // ~4.9 days
 
-// VO2 max state kinetics — Firstbeat-inspired multi-point extrapolation:
-// - Collects steady-state (HR, flat-equivalent speed) pairs across a 70-day rolling window
-//   (including easy aerobic runs >= 62% HRmax so they anchor the slope rather than lowering VO2).
-// - Fits a two-pass robust linear regression (v = a + b * HR) that down-weights downward
-//   noise (fatigue, heat, wind, warmups) and extrapolates to HRmax:
-//     vMax   = a + b * HRmax
-//     VO2max = -4.6 + 0.182258 * vMax + 0.000104 * vMax²
-// - Smooths asymmetrically: rises cleanly on fitter blocks, shields against fatigue masking
-//   during heavy builds/peaks (TSB < -5 or rising CTL), and decays gently after > 10d off.
+// VO2 max state kinetics — Firstbeat-inspired robust upper-band extrapolation:
+// - Learns the athlete's own (HR -> flat-equivalent speed) slope across a 70-day rolling window
+//   (including steady aerobic runs >= 68% HRmax so easy runs anchor the slope without lowering VO2).
+// - Uses the IQR-trimmed 80th percentile of efficiency residuals (v - slope * HR) instead of the
+//   mean line so tired/hot/warmup runs below the line never drag VO2 max down, while isolated
+//   optical HR/GPS spikes (e.g. 68-70 on sparse early history) are cleanly rejected.
+// - Couples confidence & responsiveness to chronic training load (CTL) and sample density:
+//   sparse early data cannot spike wildly; active building blocks lift cleanly without fatigue dips.
 const VO2_REG_WINDOW_DAYS = 70;
 const VO2_HALF_LIFE_DAYS = 35;
-const VO2_TAU_UP_DAYS = 16;
+const VO2_TAU_UP_DAYS = 14;
 const VO2_TAU_DOWN_DAYS = 45;
 const VO2_DETRAIN_DELAY_DAYS = 10;
 const VO2_DETRAIN_PER_DAY = 0.06; // mL/kg/min/day after delay (capped to realistic floor)
@@ -66,87 +65,99 @@ function percentile(values: number[], p: number): number {
   return sorted[idx];
 }
 
+function weightedPercentile(items: Array<{ value: number; weight: number }>, p: number): number {
+  if (items.length === 0) return 0;
+  const sorted = items.slice().sort((a, b) => a.value - b.value);
+  const totalW = sorted.reduce((sum, x) => sum + x.weight, 0);
+  if (totalW <= 0) return sorted[sorted.length - 1].value;
+  const target = totalW * Math.max(0, Math.min(1, p));
+  let acc = 0;
+  for (const x of sorted) {
+    acc += x.weight;
+    if (acc >= target) return x.value;
+  }
+  return sorted[sorted.length - 1].value;
+}
+
 /**
- * Two-pass robust Bayesian-ridge linear regression mapping Heart Rate (bpm) -> flat-equivalent
- * running velocity (m/min), then extrapolating to HRmax to estimate VO2 max (Firstbeat US20110040193A1).
- *
- * Pass 1 anchors the slope toward a resting-HR baseline prior when the athlete's HR spread is narrow,
- * so early/easy-only blocks don't explode or invert. As soon as runs span easy -> tempo/race intensities,
- * the athlete's own physiological (HR -> pace) slope takes over.
- *
- * Pass 2 applies asymmetric robust weighting so tired/hot/warmup-diluted runs below the line
- * and rare optical/GPS glitches far above the line do not corrupt the slope or pull VO2 max down.
+ * Firstbeat-inspired robust regression + clean upper-band extrapolation:
+ * 1. Fits a Bayesian-ridge slope (m/min per bpm) across recent (HR, flat speed) pairs so
+ *    easy aerobic runs anchor the curve instead of lowering VO2 max.
+ * 2. Computes each run's efficiency intercept (a_i = v_i - slope * hr_i), applies IQR upper-outlier
+ *    rejection to strip rare optical HR/GPS glitches (like 68-70 spikes), and picks the
+ *    time-weighted 80th percentile of clean efficiency intercepts — so tired/hot/warmup runs
+ *    below the band never pull VO2 max down toward the middle.
+ * 3. Extrapolates straight to HRmax: vMax = a_clean + slope * HRmax -> Daniels oxygen cost.
  */
 function fitFirstbeatRegression(
   obs: Array<{ hr: number; vMPerMin: number; weight: number; paceFloor: number }>,
   hrMax: number,
   hrRestPrior: number
 ): { intercept: number; slope: number; vo2Max: number; maxPaceFloor: number } {
-  const fitOnce = (weights: number[]) => {
-    let wSum = 0;
-    let hrSum = 0;
-    let vSum = 0;
-    for (let i = 0; i < obs.length; i++) {
-      const w = weights[i];
-      wSum += w;
-      hrSum += w * obs[i].hr;
-      vSum += w * obs[i].vMPerMin;
-    }
-    const safeWSum = Math.max(1e-6, wSum);
-    const hrMean = hrSum / safeWSum;
-    const vMean = vSum / safeWSum;
+  let wSum = 0;
+  let hrSum = 0;
+  let vSum = 0;
+  for (let i = 0; i < obs.length; i++) {
+    const w = obs[i].weight;
+    wSum += w;
+    hrSum += w * obs[i].hr;
+    vSum += w * obs[i].vMPerMin;
+  }
+  const safeWSum = Math.max(1e-6, wSum);
+  const hrMean = hrSum / safeWSum;
+  const vMean = vSum / safeWSum;
 
-    let sxx = 0;
-    let sxy = 0;
-    for (let i = 0; i < obs.length; i++) {
-      const w = weights[i];
-      const dh = obs[i].hr - hrMean;
-      sxx += w * dh * dh;
-      sxy += w * dh * (obs[i].vMPerMin - vMean);
-    }
-
-    // Prior slope from centroid down to (hrRestPrior, 0 m/min) — keeps narrow-HR spans sane
-    const priorSlope = Math.max(1.0, Math.min(2.8, vMean / Math.max(55, hrMean - hrRestPrior)));
-    // Shrinkage proportional to average weight so larger datasets smoothly release the prior
-    const avgW = safeWSum / Math.max(1, obs.length);
-    const lambda = 750 * avgW;
-    const rawSlope = (sxy + lambda * priorSlope) / (sxx + lambda);
-    const slope = Math.max(priorSlope * 0.65, Math.min(priorSlope * 1.45, Math.max(0.85, Math.min(3.2, rawSlope))));
-    const intercept = vMean - slope * hrMean;
-    return { intercept, slope };
-  };
-
-  const baseWeights = obs.map((o) => o.weight);
-  const pass1 = fitOnce(baseWeights);
-
-  let finalFit = pass1;
-  if (obs.length >= 4) {
-    const robustWeights = obs.map((o, i) => {
-      const predV = pass1.intercept + pass1.slope * o.hr;
-      const resid = o.vMPerMin - predV; // m/min (+ means faster than expected / fitter)
-      if (resid < -4) {
-        // Fatigued, hot, windy, or warmup-diluted run: softly down-weight downward pull
-        const scale = Math.abs(resid) / 10;
-        return baseWeights[i] / (1 + scale * scale);
-      }
-      if (resid > 20) {
-        // Extreme positive outlier (likely optical HR dropout or GPS glitch)
-        return baseWeights[i] * 0.15;
-      }
-      if (resid > 10) {
-        return baseWeights[i] * 0.55;
-      }
-      return baseWeights[i];
-    });
-    finalFit = fitOnce(robustWeights);
+  let sxx = 0;
+  let sxy = 0;
+  for (let i = 0; i < obs.length; i++) {
+    const w = obs[i].weight;
+    const dh = obs[i].hr - hrMean;
+    sxx += w * dh * dh;
+    sxy += w * dh * (obs[i].vMPerMin - vMean);
   }
 
-  const vMax = Math.max(140, Math.min(430, finalFit.intercept + finalFit.slope * hrMax));
+  // Prior slope from centroid down to (hrRestPrior, 0 m/min) — keeps narrow-HR spans sane
+  const priorSlope = Math.max(1.0, Math.min(2.6, vMean / Math.max(55, hrMean - hrRestPrior)));
+  const avgW = safeWSum / Math.max(1, obs.length);
+  const lambda = 900 * avgW;
+  const rawSlope = (sxy + lambda * priorSlope) / (sxx + lambda);
+  const slope = Math.max(
+    priorSlope * 0.72,
+    Math.min(priorSlope * 1.32, Math.max(0.9, Math.min(3.0, rawSlope)))
+  );
+
+  // Convert each run to its individual VO2max-extrapolated efficiency intercept (v - slope * hr)
+  const interceptItems = obs.map((o) => ({
+    value: o.vMPerMin - slope * o.hr,
+    weight: o.weight,
+    paceFloor: o.paceFloor,
+  }));
+
+  // Strip isolated high-end optical/GPS glitches when we have enough samples
+  let cleanItems = interceptItems;
+  if (interceptItems.length >= 4) {
+    const vals = interceptItems.map((x) => x.value).sort((a, b) => a - b);
+    const q1 = percentile(vals, 0.25);
+    const q3 = percentile(vals, 0.75);
+    const iqr = Math.max(12, q3 - q1);
+    const upperFence = q3 + 1.5 * iqr;
+    const filtered = interceptItems.filter((x) => x.value <= upperFence);
+    if (filtered.length >= 3) cleanItems = filtered;
+  }
+
+  // Upper steady-state band: 80th percentile when well-sampled (>= 5 runs), median when sparse!
+  const targetP = cleanItems.length >= 6 ? 0.8 : cleanItems.length >= 4 ? 0.65 : 0.5;
+  const intercept = weightedPercentile(
+    cleanItems.map((x) => ({ value: x.value, weight: x.weight })),
+    targetP
+  );
+
+  const vMax = Math.max(140, Math.min(430, intercept + slope * hrMax));
   const rawVo2 = danielsVo2Cost(vMax);
   const maxPaceFloor = obs.reduce((m, o) => Math.max(m, o.paceFloor), 0);
   const vo2Max = Math.max(24, Math.min(86, Math.max(rawVo2, maxPaceFloor)));
 
-  return { intercept: finalFit.intercept, slope: finalFit.slope, vo2Max, maxPaceFloor };
+  return { intercept, slope, vo2Max, maxPaceFloor };
 }
 
 /**
@@ -269,8 +280,8 @@ function extractRunVo2Sample(
   const avgHr = hasValidHr ? (act.avgHr as number) : null;
   const pctHrMax = avgHr != null ? avgHr / estHrMaxBpm : null;
 
-  // Reject obvious optical HR dropouts (< 62% HRmax) unless raw pace itself proves a high VDOT
-  if (pctHrMax != null && pctHrMax < 0.62) {
+  // Reject optical HR dropouts (< 68% HRmax) unless raw pace itself proves a high VDOT
+  if (pctHrMax != null && pctHrMax < 0.68) {
     if (isRace || (paceFloor >= 44 && durationMin >= 18)) {
       return {
         result: {
@@ -523,25 +534,14 @@ export function computeFitnessReport(opts: {
   }
   const seedDailyLoad = earlyLoadSum / Math.max(1, Math.min(28, windowDays + warmupDays));
 
-  // Seed VO2 max cleanly from the actual early Firstbeat regression estimate (no artificial inflation)
+  // Seed VO2 max conservatively from the MEDIAN of early runs (totally immune to 68/70 glitches!)
   const allVo2Sorted = scoredItems
     .filter((s) => s.vo2Result !== null)
     .sort((a, b) => a.point.dateIso.localeCompare(b.point.dateIso));
-  const earlyHrObs = allVo2Sorted
-    .slice(0, Math.min(10, allVo2Sorted.length))
-    .filter((s) => s.vo2Result!.avgHr != null)
-    .map((s) => ({
-      hr: s.vo2Result!.avgHr as number,
-      vMPerMin: s.vo2Result!.vMPerMin,
-      weight: s.vo2Result!.weight,
-      paceFloor: s.vo2Result!.paceFloor,
-    }));
-  let vo2State: number | null =
-    earlyHrObs.length > 0
-      ? fitFirstbeatRegression(earlyHrObs, estHrMaxBpm, estHrRestBpm).vo2Max
-      : allVo2Sorted.length > 0
-        ? allVo2Sorted[0].vo2Result!.vo2
-        : null;
+  const earlyVals = allVo2Sorted
+    .slice(0, Math.min(12, allVo2Sorted.length))
+    .map((s) => s.vo2Result!.vo2);
+  let vo2State: number | null = earlyVals.length > 0 ? percentile(earlyVals, 0.5) : null;
   const vo2MinFloor = 28;
 
   const ctlAlpha = 1 - Math.exp(-1 / CTL_TAU_DAYS);
@@ -638,10 +638,22 @@ export function computeFitnessReport(opts: {
         const isBuildingOrFatigued =
           ctl >= 12 && (tsb < -5 || (prev28dCtl > 5 && ctl >= prev28dCtl * 1.01));
 
+        // Sample-density confidence factor: when history is sparse (< 5 runs in 70 days,
+        // like early low-mileage months), heavily damp single-run jumps so 1-2 optical glitches
+        // can NEVER launch VO2 max to 60+!
+        const confidence = Math.min(1.0, Math.max(0.18, (regBuf.length - 1) / 5));
+
         if (vo2State === null) {
           vo2State = fit.vo2Max;
         } else if (fit.vo2Max > vo2State) {
-          vo2State = vo2State + (fit.vo2Max - vo2State) * Math.min(0.45, vo2AlphaUp * 2.2);
+          // Guard sparse-window spikes: cap non-race single-step upward target delta when < 5 runs
+          const cappedTarget =
+            regBuf.length < 5 && !hasRace
+              ? Math.min(vo2State + 2.5, fit.vo2Max)
+              : fit.vo2Max;
+          const upAlpha =
+            (ctl >= prev28dCtl * 1.01 ? vo2AlphaUp * 2.8 : vo2AlphaUp * 2.1) * confidence;
+          vo2State = vo2State + (cappedTarget - vo2State) * Math.min(0.45, upAlpha);
         } else if (!isBuildingOrFatigued && regBuf.length >= 6) {
           const dropAlpha =
             prev28dCtl > 5 && ctl < prev28dCtl * 0.94 ? vo2AlphaDown * 1.35 : vo2AlphaDown * 0.7;
