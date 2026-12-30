@@ -16,9 +16,8 @@ import {
 import { SlideEffort } from "./SlideEffort";
 import { SlideFinale } from "./SlideFinale";
 import { SlideFitness } from "./SlideFitness";
-import { SlideHeartRate } from "./SlideHeartRate";
 import { SlideIntro } from "./SlideIntro";
-import { SlideRouteMoment } from "./SlideRouteMoment";
+import { SlideMapShowcase } from "./SlideMapShowcase";
 import { SlideVo2Trends } from "./SlideVo2Trends";
 import { WrappedFluidCanvas } from "./WrappedFluidCanvas";
 import { WrappedProgressBar } from "./WrappedProgressBar";
@@ -40,9 +39,9 @@ interface RunWrappedOverlayProps {
   onShareCard: () => void;
 }
 
-const TOTAL_SLIDES = 7;
-// Duration (seconds) each slide auto-advances; Slide 7 (index 6) rests cleanly
-const SLIDE_DURATIONS_SEC = [6.5, 7.5, 7.5, 9.0, 8.0, 9.0, 999];
+const TOTAL_SLIDES = 8;
+// Duration (seconds) each slide auto-advances; Slide 8 (index 7) rests cleanly
+const SLIDE_DURATIONS_SEC = [6.0, 7.5, 9.0, 8.0, 9.5, 9.0, 8.5, 999];
 
 function formatDateBadge(iso: string): string {
   if (!iso || iso.length < 10) return iso;
@@ -361,13 +360,24 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           waveB: "#f8521e",
           glowA: "#f59e0b",
           glowB: "#7c2d12",
-          glowOpacity: 0.2,
+          glowOpacity: 0.22,
           intensity: 0.09,
           isLight: false,
         };
       case 2:
         return {
-          bg: "#0e0b0d",
+          bg: "#0a0c12",
+          waveA: "#f8521e",
+          waveB: "#e4daad",
+          glowA: "#f8521e",
+          glowB: "#7c2d12",
+          glowOpacity: 0.22,
+          intensity: 0.09,
+          isLight: false,
+        };
+      case 3:
+        return {
+          bg: "#0e0a0d",
           waveA: "#e11d48",
           waveB: "#fb7185",
           glowA: "#be123c",
@@ -376,18 +386,18 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           intensity: 0.1,
           isLight: false,
         };
-      case 3:
+      case 4:
         return {
           bg: "#0a0c12",
           waveA: "#38bdf8",
-          waveB: "#f8521e",
+          waveB: "#ef4444",
           glowA: "#0284c7",
-          glowB: "#f8521e",
+          glowB: "#b91c1c",
           glowOpacity: 0.2,
-          intensity: 0.08,
+          intensity: 0.09,
           isLight: false,
         };
-      case 4:
+      case 5:
         return {
           bg: "#0c0f16",
           waveA: "#f8521e",
@@ -398,7 +408,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           intensity: 0.08,
           isLight: false,
         };
-      case 5:
+      case 6:
         return {
           bg: "#f7f5f0",
           waveA: "#f8521e",
@@ -596,39 +606,48 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
                     />
                   )}
                   {slideIdx === 1 && (
-                    <SlideEffort
-                      data={insights}
-                      mode={mode}
-                      paused={isPaused}
-                      onInteractChange={() => {}}
-                    />
+                    <SlideEffort data={insights} mode={mode} />
                   )}
                   {slideIdx === 2 && (
-                    <SlideHeartRate data={insights} paused={isPaused} />
-                  )}
-                  {slideIdx === 3 && (
-                    <SlideRouteMoment
+                    <SlideMapShowcase
+                      kind="unroll"
                       data={insights}
                       mode={mode}
                       paused={isPaused}
-                      onInteractChange={() => {}}
+                    />
+                  )}
+                  {slideIdx === 3 && (
+                    <SlideMapShowcase
+                      kind="hr"
+                      data={insights}
+                      mode={mode}
+                      paused={isPaused}
                     />
                   )}
                   {slideIdx === 4 && (
+                    <SlideMapShowcase
+                      kind="wind"
+                      data={insights}
+                      mode={mode}
+                      paused={isPaused}
+                    />
+                  )}
+                  {slideIdx === 5 && (
                     <SlideFitness
                       data={insights}
                       paused={isPaused}
                       onInteractChange={() => {}}
                     />
                   )}
-                  {slideIdx === 5 && (
+                  {slideIdx === 6 && (
                     <SlideVo2Trends
                       data={insights}
                       acclimReport={acclimReport}
+                      paused={isPaused}
                       onInteractChange={() => {}}
                     />
                   )}
-                  {slideIdx === 6 && (
+                  {slideIdx === 7 && (
                     <SlideFinale
                       data={insights}
                       dateLabel={dateLabel}

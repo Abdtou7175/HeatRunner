@@ -105,9 +105,14 @@ export const HR_STOPS: Array<[number, string]> = [
 
 export const WIND_STOPS: Array<[number, string]> = [
   [0.0, "#b91c1c"],
+  [0.11, "#ef4444"],
   [0.22, "#f97316"],
+  [0.33, "#facc15"],
   [0.44, "#f8fafc"],
+  [0.53, "#bae6fd"],
+  [0.63, "#60a5fa"],
   [0.74, "#2589e6"],
+  [0.86, "#1d4ed8"],
   [1.0, "#143bb8"],
 ];
 
@@ -238,61 +243,144 @@ export function degToCardinal(deg: number): string {
 
 export interface WrappedSegmentMetrics {
   effortNorm: number[];
+  effortScore: number[];
   paceNorm: number[];
   hrNorm: number[];
+  hrSmooth: number[] | null;
   windNorm: number[];
   wbgtNorm: number[];
   hasHr: boolean;
   peakEffortIdx: number;
   peakPaceIdx: number;
   peakHrIdx: number;
+  peakHrBpm: number | null;
 }
 
 export function computeWrappedSegmentMetrics(
   segs: DisplaySegment[],
   isTrack: boolean,
   mode: DisciplineMode,
-  rawSegments?: RouteSegment[]
+  _rawSegments?: RouteSegment[],
+  fitnessContext?: {
+    estHrMaxBpm?: number;
+    medianRunSpeedMs?: number;
+    medianRideSpeedMs?: number;
+  }
 ): WrappedSegmentMetrics {
   const n = segs.length;
-  const smoothR = isTrack ? 3 : 2;
+  if (n === 0) {
+    return {
+      effortNorm: [],
+      effortScore: [],
+      paceNorm: [],
+      hrNorm: [],
+      hrSmooth: null,
+      windNorm: [],
+      wbgtNorm: [],
+      hasHr: false,
+      peakEffortIdx: 0,
+      peakPaceIdx: 0,
+      peakHrIdx: 0,
+      peakHrBpm: null,
+    };
+  }
 
-  const speeds = segs.map((s) => Math.max(0.4, s.v_seg_ms || 3.0));
-  const sSpeeds = smoothSeriesMulti(speeds, smoothR, 2);
-  const paceNorm = normalizePercentile(sSpeeds, 0.05, 0.95, 0.05);
+  // Exact match to ThermalMapViewport.tsx computeMapSegmentMetrics
+  const rawGrade = new Array<number>(n).fill(0);
+  for (let i = 0; i < n; i++) {
+    const prev = segs[Math.max(0, i - 1)];
+    const next = segs[Math.min(n - 1, i + 1)];
+    const dDist = Math.max(10, next.cumDistM - prev.cumDistM);
+    const dEle = (next.ele ?? 0) - (prev.ele ?? 0);
+    rawGrade[i] = Math.max(-0.22, Math.min(0.22, dEle / dDist));
+  }
+  const grade = isTrack ? smoothSeries(rawGrade, 1) : smoothSeriesMulti(rawGrade, 3, 2);
 
-  const rawHrs = segs.map((s) => (s.hr != null && s.hr > 30 ? s.hr : NaN));
-  const validHrCount = rawHrs.filter((v) => Number.isFinite(v)).length;
-  const hasHr = validHrCount >= Math.max(3, Math.floor(n * 0.2));
-  const meanHr = hasHr
-    ? rawHrs.filter((v) => Number.isFinite(v)).reduce((a, b) => a + b, 0) / validHrCount
-    : 150;
-  const filledHrs = rawHrs.map((v) => (Number.isFinite(v) ? v : meanHr));
-  const sHrs = smoothSeriesMulti(filledHrs, smoothR, 2);
-  const hrNorm = hasHr ? normalizePercentile(sHrs, 0.05, 0.95, 2) : segs.map(() => 0.45);
+  const rawSpeed = segs.map((s) => Math.max(0.6, Math.min(18, s.v_seg_ms || 3.0)));
+  const speed = isTrack ? rawSpeed : smoothSeriesMulti(rawSpeed, 2, 2);
+  const paceNorm = normalizePercentile(speed, 0.08, 0.92, 0.08);
 
-  // Composite effort combining normalized pace, grade cost, thermal load, and HR if available
-  const rawEffort = segs.map((s, i) => {
-    const grade = rawSegments?.[i]?.grade ?? 0;
-    const gCost = mode === "running" ? (minettiFactor(grade) - 1) * 0.45 : Math.max(-0.2, grade * 4);
-    const heatCost = Math.max(0, (s.wbgt_eff - 16) / 18) * 0.4;
-    const basePace = paceNorm[i] ?? 0.5;
-    if (hasHr) {
-      return basePace * 0.42 + (hrNorm[i] ?? 0.5) * 0.4 + heatCost * 0.55 + gCost * 0.5;
-    }
-    return basePace * 0.62 + heatCost * 0.7 + gCost * 0.65;
+  const gapRaw = speed.map((v, i) => {
+    const g = grade[i];
+    const slopeFactor = g >= 0 ? 1 + g * 4.5 : Math.max(0.75, 1 + g * 1.8);
+    return v * slopeFactor;
   });
-  const sEffort = smoothSeriesMulti(rawEffort, smoothR, 2);
-  const effortNorm = normalizePercentile(sEffort, 0.05, 0.95, 0.02);
 
-  const windNorm = segs.map((s) => {
-    if (s.deadzone || s.v_app_ms <= 0.65) return 0.1;
-    if (s.windAlign < 0) {
-      const head = Math.max(0, -s.windAlign * s.wind_10m_ms);
-      return 0.45 + 0.55 * Math.min(1, head / 6.5);
+  const aeroRaw = segs.map((s) => Math.max(0, s.p_aero_w ?? 0));
+  const aeroSmooth = isTrack ? aeroRaw : smoothSeriesMulti(aeroRaw, 2, 2);
+
+  // Heart rate channel: exact ThermalMapViewport rules (>=45 && <=220, >=30% coverage, forward/back fill)
+  const validHrCount = segs.filter((s) => s.hr != null && s.hr >= 45 && s.hr <= 220).length;
+  const hasHr = n >= 2 && validHrCount >= Math.max(2, Math.floor(n * 0.3));
+  let hrNorm = new Array<number>(n).fill(0.45);
+  let hrSmooth: number[] | null = null;
+  let routePeakHr = 0;
+  let peakHrIdx = 0;
+
+  if (hasHr) {
+    const filledHr = new Array<number>(n).fill(NaN);
+    let lastValid = NaN;
+    for (let i = 0; i < n; i++) {
+      const h = segs[i].hr;
+      if (h != null && h >= 45 && h <= 220) {
+        filledHr[i] = h;
+        lastValid = h;
+      } else if (Number.isFinite(lastValid)) {
+        filledHr[i] = lastValid;
+      }
     }
-    return 0.18 + 0.27 * Math.min(1, s.v_app_ms / 5.5);
-  });
+    const firstValid = filledHr.find((h) => Number.isFinite(h)) ?? 140;
+    for (let i = 0; i < n; i++) {
+      if (!Number.isFinite(filledHr[i])) filledHr[i] = firstValid;
+    }
+    hrSmooth = isTrack ? filledHr : smoothSeriesMulti(filledHr, 2, 2);
+    hrNorm = normalizePercentile(hrSmooth, 0.06, 0.94, 3.0);
+
+    for (let i = 0; i < n; i++) {
+      if (hrSmooth[i] > routePeakHr) {
+        routePeakHr = hrSmooth[i];
+        peakHrIdx = i;
+      }
+    }
+  }
+
+  // Physiologically anchored Effort matching ThermalMapViewport.tsx
+  const REST_HR_BPM = 55;
+  const effectiveHrMax = Math.max(fitnessContext?.estHrMaxBpm ?? 188, routePeakHr, 170);
+  const refSpeedMs =
+    mode === "cycling"
+      ? (fitnessContext?.medianRideSpeedMs ?? 7.5)
+      : (fitnessContext?.medianRunSpeedMs ?? 3.2);
+  const aeroCeilingW = mode === "cycling" ? 260 : 65;
+
+  const absBlended = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const gapRatio = gapRaw[i] / Math.max(1.2, refSpeedMs);
+    const gapAbs = Math.max(0, Math.min(1, (gapRatio - 0.58) / 0.8));
+    const aeroAbs = Math.max(0, Math.min(1, aeroSmooth[i] / aeroCeilingW));
+    if (hasHr && hrSmooth) {
+      const hrr = Math.max(
+        0,
+        Math.min(1.06, (hrSmooth[i] - REST_HR_BPM) / Math.max(90, effectiveHrMax - REST_HR_BPM))
+      );
+      const hrAbs = Math.max(0, Math.min(1, (hrr - 0.3) / 0.68));
+      absBlended[i] = Math.max(0, Math.min(1, 0.22 * hrAbs + 0.64 * gapAbs + 0.14 * aeroAbs));
+    } else {
+      absBlended[i] = Math.max(0, Math.min(1, 0.86 * gapAbs + 0.14 * aeroAbs));
+    }
+  }
+
+  const effortRaw = isTrack ? absBlended : smoothSeriesMulti(absBlended, 2, 2);
+  const effortScore = effortRaw.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 100));
+  const relEffort = normalizePercentile(effortRaw, 0.05, 0.95, 0.04);
+  const effortNorm = effortRaw.map((absV, i) =>
+    Math.max(0, Math.min(1, 0.38 * absV + 0.62 * relEffort[i]))
+  );
+
+  // Wind height norm matching ThermalMapViewport.tsx: lower v_app (deadzone/still) = TALLER red barrier!
+  const windNorm = segs.map((s) =>
+    Math.max(0, Math.min(1, (6.5 - Math.min(6.0, s.v_app_ms)) / 6.5))
+  );
 
   const wbgtNorm = normalizePercentile(
     segs.map((s) => s.wbgt_eff),
@@ -303,23 +391,24 @@ export function computeWrappedSegmentMetrics(
 
   let peakEffortIdx = 0;
   let peakPaceIdx = 0;
-  let peakHrIdx = 0;
   for (let i = 1; i < n; i++) {
-    if (effortNorm[i] > effortNorm[peakEffortIdx]) peakEffortIdx = i;
-    if (paceNorm[i] > paceNorm[peakPaceIdx]) peakPaceIdx = i;
-    if (hrNorm[i] > hrNorm[peakHrIdx]) peakHrIdx = i;
+    if (effortRaw[i] > effortRaw[peakEffortIdx]) peakEffortIdx = i;
+    if (speed[i] > speed[peakPaceIdx]) peakPaceIdx = i;
   }
 
   return {
     effortNorm,
+    effortScore,
     paceNorm,
     hrNorm,
+    hrSmooth,
     windNorm,
     wbgtNorm,
     hasHr,
     peakEffortIdx,
     peakPaceIdx,
     peakHrIdx,
+    peakHrBpm: hasHr && routePeakHr > 0 ? Math.round(routePeakHr) : null,
   };
 }
 
@@ -408,6 +497,7 @@ export interface FitnessHistoryPoint {
   atl: number;
   tsb: number;
   dailyLoad: number;
+  band: FitnessStimulusBand;
   isThisRun: boolean;
   activityName?: string;
 }
@@ -427,7 +517,13 @@ export interface FitnessDeltaSummary {
   newTsb: number;
   delta7dCtl: number;
   conditionLabel: string;
+  prevConditionLabel: string;
+  conditionScalePct: number;
+  prevConditionScalePct: number;
   fitnessPeakLabel: string;
+  prevFitnessPeakLabel: string;
+  fitnessScalePct: number;
+  prevFitnessScalePct: number;
   sessionLoad: number;
   stimulusBand: FitnessStimulusBand;
   takeawayTitle: string;
@@ -659,8 +755,16 @@ function buildFitnessDelta(
     matchedActivityName = cleanTitle;
   }
 
-  // Build exact 30-day history slice ending on this run's day
+  // Build exact 30-day history slice ending on this run's day (matching dashboard daily load bands)
   const isExactMatch = matchIdx >= 0 && matchedAct !== null;
+  const pickDayBand = (d: { dailyLoad: number; activities: FitnessActivityPoint[] }): FitnessStimulusBand => {
+    if (d.activities.length > 0) {
+      const top = d.activities.reduce((a, b) => (b.fitnessLoad > a.fitnessLoad ? b : a));
+      return top.stimulusBand;
+    }
+    return classifySingleSessionBand(d.dailyLoad, medianLoad);
+  };
+
   let history30d: FitnessHistoryPoint[];
   if (isExactMatch) {
     const startI = Math.max(0, matchIdx - 29);
@@ -670,6 +774,7 @@ function buildFitnessDelta(
       atl: Number(d.atl.toFixed(2)),
       tsb: Number(d.tsb.toFixed(1)),
       dailyLoad: Math.round(d.dailyLoad),
+      band: pickDayBand(d),
       isThisRun: k === arr.length - 1,
       activityName:
         k === arr.length - 1
@@ -684,6 +789,7 @@ function buildFitnessDelta(
       atl: Number(d.atl.toFixed(2)),
       tsb: Number(d.tsb.toFixed(1)),
       dailyLoad: Math.round(d.dailyLoad),
+      band: pickDayBand(d),
       isThisRun: false,
       activityName: d.activities[0]?.name,
     }));
@@ -693,6 +799,7 @@ function buildFitnessDelta(
       atl: newAtl,
       tsb: newTsb,
       dailyLoad: sessionLoad,
+      band: stimulusBand,
       isThisRun: true,
       activityName: cleanTitle,
     });
@@ -705,11 +812,25 @@ function buildFitnessDelta(
   }
   const day7Back = history30d[Math.max(0, history30d.length - 8)];
   const delta7dCtl = Number((newCtl - (day7Back?.ctl ?? newCtl)).toFixed(1));
+  const prevDelta7dCtl = Number((prevCtl - (day7Back?.ctl ?? prevCtl)).toFixed(1));
 
+  const prevPeakMeta = getFitnessPeakMeta({
+    ctl: prevCtl,
+    priorPeakCtl,
+    delta7dCtl: prevDelta7dCtl,
+  });
   const peakMeta = getFitnessPeakMeta({
     ctl: newCtl,
     priorPeakCtl,
     delta7dCtl,
+  });
+  const prevCondMeta = getConditionMeta({
+    ctl: prevCtl,
+    atl: prevAtl,
+    tsb: prevTsb,
+    restStreakDays: 1,
+    lastRunLoad: null,
+    daysSinceLastRun: 1,
   });
   const condMeta = getConditionMeta({
     ctl: newCtl,
@@ -731,16 +852,16 @@ function buildFitnessDelta(
         : `eased ${ctlDelta.toFixed(1)}`;
 
   let takeawayTitle = "Steady miles in the bank";
-  let takeawayLine = `Your ${smartDistStr} ${ctlDeltaText} on the 30-day curve without beating up your legs.`;
+  let takeawayLine = `Your ${smartDistStr} ${ctlDeltaText} on the 30-day curve.`;
   if (stimulusBand === "high") {
     takeawayTitle = "Big day for your legs";
-    takeawayLine = `That ${smartDistStr} gave your fitness a real kick — take an easy day tomorrow to absorb it.`;
+    takeawayLine = `That ${smartDistStr} gave your fitness a real push — go easy tomorrow.`;
   } else if (stimulusBand === "threshold") {
     takeawayTitle = "Right in the sweet spot";
-    takeawayLine = `Hard enough to move the needle (${ctlDelta >= 0 ? "+" : ""}${ctlDelta.toFixed(1)}), smooth enough to bounce back quick.`;
+    takeawayLine = `Hard enough to build fitness (${ctlDelta >= 0 ? "+" : ""}${ctlDelta.toFixed(1)}), easy enough to bounce back.`;
   } else if (stimulusBand === "easy") {
     takeawayTitle = "Shakeout miles";
-    takeawayLine = `Light ${smartDistStr} to keep the legs loose and let recent soreness clear out.`;
+    takeawayLine = `Light ${smartDistStr} to keep the legs moving and clear soreness.`;
   }
 
   return {
@@ -758,7 +879,13 @@ function buildFitnessDelta(
     newTsb,
     delta7dCtl,
     conditionLabel: condMeta.label,
+    prevConditionLabel: prevCondMeta.label,
+    conditionScalePct: condMeta.scalePct,
+    prevConditionScalePct: prevCondMeta.scalePct,
     fitnessPeakLabel: peakMeta.label,
+    prevFitnessPeakLabel: prevPeakMeta.label,
+    fitnessScalePct: peakMeta.scalePct,
+    prevFitnessScalePct: prevPeakMeta.scalePct,
     sessionLoad,
     stimulusBand,
     takeawayTitle,
@@ -872,12 +999,49 @@ export function computeWrappedInsights(params: {
   const segs = simData.segments;
   const n = segs.length;
 
-  const avgStep =
-    n > 0 ? segs.reduce((acc, s) => acc + (s.dist_m && s.dist_m > 0 ? s.dist_m : 50), 0) / n : 50;
-  const isTrack = avgStep < 15;
-
   const geometry = analyzeRouteGeometry(segs, true);
-  const metrics = computeWrappedSegmentMetrics(geometry.segments, isTrack, mode, rawSegments);
+  const isTrack = Boolean(geometry.isTrack);
+  let fitnessContext:
+    | {
+        estHrMaxBpm?: number;
+        medianRunSpeedMs?: number;
+        medianRideSpeedMs?: number;
+      }
+    | undefined;
+  if (acclimReport?.fitness) {
+    const runSpeeds: number[] = [];
+    const rideSpeeds: number[] = [];
+    for (const day of acclimReport.fitness.timeline) {
+      for (const act of day.activities) {
+        if (act.distanceKm > 0.4 && act.durationMin > 2) {
+          const spd = (act.distanceKm * 1000) / (act.durationMin * 60);
+          if (act.sport === "running" && spd >= 1.5 && spd <= 7.0) {
+            runSpeeds.push(spd);
+          } else if (act.sport === "cycling" && spd >= 3.0 && spd <= 18.0) {
+            rideSpeeds.push(spd);
+          }
+        }
+      }
+    }
+    const medianOf = (arr: number[]): number | undefined => {
+      if (arr.length < 3) return undefined;
+      const s = arr.slice().sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) * 0.5;
+    };
+    fitnessContext = {
+      estHrMaxBpm: acclimReport.fitness.model.estHrMaxBpm,
+      medianRunSpeedMs: medianOf(runSpeeds),
+      medianRideSpeedMs: medianOf(rideSpeeds),
+    };
+  }
+  const metrics = computeWrappedSegmentMetrics(
+    geometry.segments,
+    isTrack,
+    mode,
+    rawSegments,
+    fitnessContext
+  );
   const hotSpots = detectRouteHotSpots(segs);
 
   const distanceM = geometry.totalDistM;
@@ -998,10 +1162,15 @@ export function computeWrappedInsights(params: {
       hr2Cnt++;
     }
   }
-  const hasHr = hrPairs.length >= Math.max(3, Math.floor(n * 0.2));
-  const avgHr = hasHr
-    ? Math.round(hrPairs.reduce((acc, p) => acc + p.hr, 0) / hrPairs.length)
-    : null;
+  const hasHr = metrics.hasHr;
+  const avgHr =
+    hasHr && hrPairs.length > 0
+      ? Math.round(hrPairs.reduce((acc, p) => acc + p.hr, 0) / hrPairs.length)
+      : null;
+  // Use the exact same smoothed HR peak index as the dashboard map
+  if (hasHr && metrics.hrSmooth && metrics.hrSmooth[metrics.peakHrIdx] != null) {
+    peakHrKm = (geometry.segments[metrics.peakHrIdx]?.cumDistM ?? 0) / 1000;
+  }
   const hrDriftBpm =
     hasHr && hr1Cnt > 0 && hr2Cnt > 0
       ? Number((hr2Sum / hr2Cnt - hr1Sum / hr1Cnt).toFixed(1))
@@ -1045,7 +1214,7 @@ export function computeWrappedInsights(params: {
     hasHr,
     avgHr,
     minHr: hasHr ? Math.round(hrMin) : null,
-    maxHr: hasHr ? Math.round(hrMax) : null,
+    maxHr: hasHr ? (metrics.peakHrBpm ?? Math.round(hrMax)) : null,
     peakHrKm: hasHr ? Number(peakHrKm.toFixed(1)) : null,
     hrDriftBpm,
     cadenceMean: sum.cadence_mean != null ? Math.round(sum.cadence_mean) : null,

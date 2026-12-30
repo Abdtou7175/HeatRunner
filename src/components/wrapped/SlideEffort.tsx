@@ -11,16 +11,11 @@ import { WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
 interface SlideEffortProps {
   data: WrappedInsightsData;
   mode: DisciplineMode;
-  paused: boolean;
-  onInteractChange: (interacting: boolean) => void;
 }
 
 type BreakdownTab = "heat" | "wind" | "grade";
 
-export const SlideEffort: React.FC<SlideEffortProps> = ({
-  data,
-  mode,
-}) => {
+export const SlideEffort: React.FC<SlideEffortProps> = ({ data, mode }) => {
   const [revealedCool, setRevealedCool] = useState(false);
   const [activeTab, setActiveTab] = useState<BreakdownTab>("heat");
   const { effort } = data;
@@ -28,7 +23,7 @@ export const SlideEffort: React.FC<SlideEffortProps> = ({
   const metricWord = isCycling ? "speed" : "pace";
 
   useEffect(() => {
-    const t = window.setTimeout(() => setRevealedCool(true), 450);
+    const t = window.setTimeout(() => setRevealedCool(true), 420);
     return () => window.clearTimeout(t);
   }, []);
 
@@ -91,14 +86,14 @@ export const SlideEffort: React.FC<SlideEffortProps> = ({
           </h2>
         </motion.div>
 
-        {/* Side-by-side comparison cards even on mobile so both read instantly in one glance */}
+        {/* Side-by-side comparison cards (dark vs warm sand highlight) */}
         <div className="flex-1 min-h-0 flex items-center">
           <div className="w-full grid grid-cols-2 gap-2.5 sm:gap-6 items-stretch">
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.38, delay: 0.08, ease: WRAPPED_EASE }}
-              className="border border-[#2f3033] bg-[#141519] p-3.5 sm:p-7 flex flex-col justify-between gap-3 sm:gap-5 min-h-[140px] sm:min-h-[200px]"
+              className="border border-[#2f3033] bg-[#141519] p-3.5 sm:p-7 flex flex-col justify-between gap-3 sm:gap-5 min-h-[140px] sm:min-h-[205px]"
             >
               <span className="font-mono-tech text-[10px] sm:text-xs font-bold uppercase tracking-[0.08em] text-white/55">
                 Your {metricWord}
@@ -115,7 +110,7 @@ export const SlideEffort: React.FC<SlideEffortProps> = ({
               initial={{ opacity: 0, y: 16, scale: 0.98 }}
               animate={{ opacity: 1, y: 0, scale: revealedCool ? 1 : 0.99 }}
               transition={{ ...WRAPPED_SPRING, delay: 0.18 }}
-              className="border-2 border-[#f8521e] bg-[#e4daad] text-[#090909] p-3.5 sm:p-7 flex flex-col justify-between gap-3 sm:gap-5 min-h-[140px] sm:min-h-[200px]"
+              className="border-2 border-[#f8521e] bg-[#e4daad] text-[#090909] p-3.5 sm:p-7 flex flex-col justify-between gap-3 sm:gap-5 min-h-[140px] sm:min-h-[205px]"
             >
               <div className="flex flex-wrap items-center justify-between gap-1">
                 <span className="font-mono-tech text-[10px] sm:text-xs font-bold uppercase tracking-[0.08em] text-[#363636]">

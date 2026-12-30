@@ -135,7 +135,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onOpenWrapped}
             disabled={!canOpenWrapped}
-            className="h-8 px-3 inline-flex items-center gap-1.5 font-mono-tech text-xs font-extrabold whitespace-nowrap cursor-pointer border border-[var(--top-bar-active-border)] bg-[var(--top-bar-active-bg)] text-[var(--top-bar-active-text)] hover:opacity-90 disabled:opacity-45 transition-opacity ml-0.5"
+            className="h-8 px-3.5 inline-flex items-center gap-1.5 font-mono-tech text-xs font-extrabold whitespace-nowrap cursor-pointer border border-[#f8521e] bg-[#f8521e] text-[#090909] hover:bg-[#ff6a38] hover:border-[#ff6a38] disabled:opacity-45 transition-colors ml-0.5"
           >
             <Play className="w-3 h-3 shrink-0 fill-current" />
             <span>Wrapped</span>
@@ -146,14 +146,14 @@ export const TopBar: React.FC<TopBarProps> = ({
         <ThemeToggle />
       </div>
 
-      {/* Mobile Wrapped trigger + compact eclipse toggle */}
+      {/* Mobile single main Wrapped trigger + compact eclipse toggle */}
       <div className="md:hidden flex items-center gap-2 min-w-0">
         {onOpenWrapped ? (
           <button
             type="button"
             onClick={onOpenWrapped}
             disabled={!canOpenWrapped}
-            className="h-8 px-2.5 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border border-[var(--top-bar-active-border)] bg-[var(--top-bar-active-bg)] text-[var(--top-bar-active-text)] disabled:opacity-45 shrink-0"
+            className="h-8 px-3 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border border-[#f8521e] bg-[#f8521e] text-[#090909] disabled:opacity-45 shrink-0"
           >
             <Play className="w-2.5 h-2.5 shrink-0 fill-current" />
             <span>Wrapped</span>
