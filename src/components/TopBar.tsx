@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from "react";
-import { Activity, Flame, Map as MapIcon, Share2 } from "lucide-react";
+import { Activity, Flame, Map as MapIcon, Play, Share2 } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface TopBarProps {
   routeName?: string;
+  onOpenWrapped?: () => void;
+  canOpenWrapped?: boolean;
 }
 
 type DesktopSectionId = "route" | "insights" | "acclim" | "share";
@@ -20,7 +22,11 @@ const DESKTOP_SECTIONS: Array<{
   { id: "share", label: "Share", targetId: "sec-share-card", Icon: Share2 },
 ];
 
-export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
+export const TopBar: React.FC<TopBarProps> = ({
+  routeName,
+  onOpenWrapped,
+  canOpenWrapped = false,
+}) => {
   const [activeSection, setActiveSection] = useState<DesktopSectionId>("route");
   const shortRoute = routeName
     ? routeName.replace(/\s*\([^)]*km\)\s*$/i, "").trim()
@@ -124,16 +130,40 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
           })}
         </nav>
 
+        {onOpenWrapped && (
+          <button
+            type="button"
+            onClick={onOpenWrapped}
+            disabled={!canOpenWrapped}
+            className="h-8 px-3 inline-flex items-center gap-1.5 font-mono-tech text-xs font-extrabold whitespace-nowrap cursor-pointer border border-[var(--top-bar-active-border)] bg-[var(--top-bar-active-bg)] text-[var(--top-bar-active-text)] hover:opacity-90 disabled:opacity-45 transition-opacity ml-0.5"
+          >
+            <Play className="w-3 h-3 shrink-0 fill-current" />
+            <span>Wrapped</span>
+          </button>
+        )}
+
         <span className="w-px h-5 bg-[var(--top-bar-pill-border)] mx-1" aria-hidden="true" />
         <ThemeToggle />
       </div>
 
-      {/* Mobile route label + compact eclipse toggle */}
-      <div className="md:hidden flex items-center gap-2.5 min-w-0">
-        {shortRoute && (
-          <span className="font-mono-tech text-xs font-bold text-[var(--top-bar-muted)] truncate max-w-[44vw] text-right">
-            {shortRoute}
-          </span>
+      {/* Mobile Wrapped trigger + compact eclipse toggle */}
+      <div className="md:hidden flex items-center gap-2 min-w-0">
+        {onOpenWrapped ? (
+          <button
+            type="button"
+            onClick={onOpenWrapped}
+            disabled={!canOpenWrapped}
+            className="h-8 px-2.5 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border border-[var(--top-bar-active-border)] bg-[var(--top-bar-active-bg)] text-[var(--top-bar-active-text)] disabled:opacity-45 shrink-0"
+          >
+            <Play className="w-2.5 h-2.5 shrink-0 fill-current" />
+            <span>Wrapped</span>
+          </button>
+        ) : (
+          shortRoute && (
+            <span className="font-mono-tech text-xs font-bold text-[var(--top-bar-muted)] truncate max-w-[44vw] text-right">
+              {shortRoute}
+            </span>
+          )
         )}
         <ThemeToggle />
       </div>

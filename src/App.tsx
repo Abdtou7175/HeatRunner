@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   CheckCircle2,
   Link2,
+  Play,
   Route,
   Upload,
 } from "lucide-react";
@@ -25,9 +26,11 @@ import {
 } from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
 import { TrueEffortPaceSection } from "./components/TrueEffortPaceSection";
+import { RunWrappedOverlay } from "./components/wrapped/RunWrappedOverlay";
 import type {
   DisciplineMode,
   EnrichResponse,
+  HeatAcclimatizationReport,
   RouteSegment,
   SimulateResponse,
 } from "./types/telemetry";
@@ -85,6 +88,12 @@ export default function App() {
     startEpochSec: number | null;
   } | null>(null);
   const [fitnessSummary, setFitnessSummary] = useState<FitnessSummarySnapshot | null>(null);
+  const [acclimReport, setAcclimReport] = useState<HeatAcclimatizationReport | null>(null);
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [requestedCardFormat, setRequestedCardFormat] = useState<{
+    format: "square" | "story" | "wide";
+    seq: number;
+  } | null>(null);
   const stravaPopupRef = useRef<Window | null>(null);
   const stravaPollRef = useRef<number | null>(null);
 
@@ -789,9 +798,25 @@ export default function App() {
     if (activeSlotId === id) setActiveSlotId(null);
   };
 
+  const handleShareCardFromWrapped = useCallback(() => {
+    setWrappedOpen(false);
+    setRequestedCardFormat({ format: "story", seq: Date.now() });
+    window.setTimeout(() => {
+      document
+        .getElementById("sec-share-card")
+        ?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 180);
+  }, []);
+
+  const canOpenWrapped = Boolean(simData && simData.segments.length >= 2);
+
   return (
     <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--page-frame)] text-[var(--black-ink)]">
-      <TopBar routeName={routeName} />
+      <TopBar
+        routeName={routeName}
+        canOpenWrapped={canOpenWrapped}
+        onOpenWrapped={() => setWrappedOpen(true)}
+      />
 
       <main className="bento-grid-shell">
         {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
@@ -806,7 +831,7 @@ export default function App() {
             onChange={handleFileChange}
             className="hidden"
           />
-          <div className="grid grid-cols-3 gap-2 md:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 md:gap-3">
             <button
               type="button"
               onClick={handleUploadClick}
@@ -868,6 +893,18 @@ export default function App() {
                 <span className="hidden md:inline">Load Demo Route</span>
               </span>
             </button>
+
+            <button
+              type="button"
+              onClick={() => setWrappedOpen(true)}
+              disabled={!canOpenWrapped}
+              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] hover:opacity-90 text-[var(--ctrl-active-text)] px-3 py-2.5 md:px-5 disabled:opacity-45 transition-opacity cursor-pointer"
+            >
+              <Play className="w-4 h-4 shrink-0 fill-current text-[var(--orange-vivid)]" />
+              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+                Run Wrapped
+              </span>
+            </button>
           </div>
 
           {savedRoutes.length > 0 && (
@@ -926,6 +963,7 @@ export default function App() {
           previewPending={previewPending}
           previewTransition={previewTransition}
           onRevertPreview={handlePreviewStartHour}
+          onOpenWrapped={() => setWrappedOpen(true)}
         />
 
         <SimulationControls
@@ -1016,6 +1054,7 @@ export default function App() {
           stravaConnecting={stravaConnecting}
           onConnectStrava={startStravaOAuthPopup}
           onFitnessSummary={setFitnessSummary}
+          onReportUpdate={setAcclimReport}
         />
 
         {/* TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}
@@ -1052,6 +1091,7 @@ export default function App() {
           targetSpeedMs={targetSpeedMs}
           mode={mode}
           fitnessContext={fitnessSummary}
+          requestedFormat={requestedCardFormat}
         />
 
         {/* FOOTER */}
@@ -1074,6 +1114,22 @@ export default function App() {
         onRefreshStrava={() => openStravaActivities(true)}
         onDisconnectStrava={handleDisconnectStrava}
         onPullStravaStream={handlePullStravaStream}
+      />
+
+      <RunWrappedOverlay
+        open={wrappedOpen}
+        routeName={routeName}
+        rawSegments={segments}
+        simData={simData}
+        hourlyWeather={enrichData?.hourly_weather ?? []}
+        dateIso={dateIso}
+        startHour={startHour}
+        targetSpeedMs={targetSpeedMs}
+        mode={mode}
+        acclimReport={acclimReport}
+        activeStravaActivityId={activeStravaActivity?.id ?? null}
+        onClose={() => setWrappedOpen(false)}
+        onShareCard={handleShareCardFromWrapped}
       />
     </div>
   );

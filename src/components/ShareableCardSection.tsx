@@ -29,6 +29,7 @@ interface ShareableCardSectionProps {
   targetSpeedMs: number;
   mode: DisciplineMode;
   fitnessContext?: MapFitnessContext | null;
+  requestedFormat?: { format: CardFormat; seq: number } | null;
 }
 
 type CardFormat = "square" | "story" | "wide";
@@ -465,8 +466,14 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
   targetSpeedMs,
   mode,
   fitnessContext = null,
+  requestedFormat = null,
 }) => {
   const [format, setFormat] = useState<CardFormat>("square");
+
+  useEffect(() => {
+    if (!requestedFormat) return;
+    setFormat(requestedFormat.format);
+  }, [requestedFormat]);
   const [colorMode, setColorMode] = useState<CardColorMode>("effort");
   const [customTitle, setCustomTitle] = useState("");
   const [customSubtitle, setCustomSubtitle] = useState("");

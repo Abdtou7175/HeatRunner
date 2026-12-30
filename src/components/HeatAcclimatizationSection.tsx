@@ -38,6 +38,7 @@ interface HeatAcclimatizationSectionProps {
   onConnectStrava: () => void;
   requestedViewMode?: { mode: "heat" | "fitness"; seq: number } | null;
   onFitnessSummary?: (summary: FitnessSummarySnapshot | null) => void;
+  onReportUpdate?: (report: HeatAcclimatizationReport | null) => void;
 }
 
 type RangeWindow = "730" | "365" | "180" | "90" | "30";
@@ -185,6 +186,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
   onConnectStrava,
   requestedViewMode = null,
   onFitnessSummary,
+  onReportUpdate,
 }) => {
   const [report, setReport] = useState<HeatAcclimatizationReport | null>(null);
   const [loading, setLoading] = useState(true);
@@ -272,6 +274,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
       medianRideSpeedMs: medianOf(rideSpeeds),
     });
   }, [report, onFitnessSummary]);
+
+  useEffect(() => {
+    if (!onReportUpdate) return;
+    onReportUpdate(report);
+  }, [report, onReportUpdate]);
 
   const clearPollTimer = useCallback(() => {
     if (pollTimerRef.current !== null) {
@@ -1702,7 +1709,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               {/* 1. Long-term FITNESS vs prior best */}
               {fitnessHeroMeta && (
                 <div className="md:pr-7 flex flex-col justify-between gap-3">
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="font-display text-[15px] sm:text-sm font-bold tracking-tight text-[var(--grey-dark)] leading-none">
+                      Fitness
+                    </span>
                     <span
                       className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${
                         fitnessHeroMeta.isNewPeak
@@ -1711,9 +1721,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       }`}
                     >
                       {fitnessHeroMeta.label}
-                    </span>
-                    <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
-                      Fitness
                     </span>
                   </div>
 
@@ -1758,14 +1765,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               {/* 2. Daily CONDITION (Tired -> Steady -> Fresh -> Fully ready) */}
               {conditionHeroMeta && (
                 <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:px-7 flex flex-col justify-between gap-3">
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-col gap-1.5">
+                    <span className="font-display text-[15px] sm:text-sm font-bold tracking-tight text-[var(--grey-dark)] leading-none">
+                      Condition
+                    </span>
                     <span
                       className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${conditionHeroMeta.toneClass}`}
                     >
                       {conditionHeroMeta.label}
-                    </span>
-                    <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
-                      Condition
                     </span>
                   </div>
 
@@ -1813,7 +1820,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
               {/* 3. Estimated VO2 Max + Clean Numeric Scale */}
               <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:pl-7 flex flex-col justify-between gap-3">
-                <div className="flex items-baseline justify-between gap-3">
+                <div className="flex flex-col gap-1.5">
+                  <span className="font-display text-[15px] sm:text-sm font-bold tracking-tight text-[var(--grey-dark)] leading-none">
+                    VO2 max
+                  </span>
                   <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
                     <span className="font-display text-4xl sm:text-[34px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                       {vo2Summary ? vo2Summary.current.toFixed(1) : "--"}
@@ -1824,9 +1834,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       </span>
                     )}
                   </div>
-                  <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
-                    VO2 max
-                  </span>
                 </div>
 
                 <div className="pt-0.5">

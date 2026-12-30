@@ -50,6 +50,7 @@ interface ThermalMapViewportProps {
   previewPending?: MapPreviewPending | null;
   previewTransition?: MapPreviewTransition | null;
   onRevertPreview?: (hour: number) => void;
+  onOpenWrapped?: () => void;
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -1744,6 +1745,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
   previewPending = null,
   previewTransition = null,
   onRevertPreview,
+  onOpenWrapped,
 }) => {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const windCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -4243,6 +4245,18 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               </button>
             ))}
           </div>
+
+          {onOpenWrapped && (
+            <button
+              type="button"
+              onClick={onOpenWrapped}
+              disabled={analysis.segments.length < 4}
+              className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[38px] px-3.5 py-2 border border-white/25 bg-[#1a1a1d] text-[var(--fixed-white)] text-xs font-bold uppercase tracking-[0.04em] cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-45 hover:bg-[#2a2a30] hover:border-white/50 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)]"
+            >
+              <Play className="w-3.5 h-3.5 shrink-0 fill-current text-[var(--orange-vivid)]" />
+              <span>Wrapped</span>
+            </button>
+          )}
 
           <button
             type="button"
