@@ -31,10 +31,10 @@ export const TrueEffortPaceSection: React.FC<TrueEffortPaceSectionProps> = ({
   const coolLabel = formatPaceOrSpeedValue(analysis.coolEquivalentSpeedMs, mode);
 
   const deltaDisplay = analysis.isCoolConditions
-    ? "Minimal heat penalty"
+    ? "No heat penalty"
     : mode === "cycling"
-      ? `+${analysis.deltaKmh.toFixed(1)} km/h effort`
-      : `${analysis.deltaSecPerKm} sec/km faster feel`;
+      ? `+${analysis.deltaKmh.toFixed(1)} km/h`
+      : `${analysis.deltaSecPerKm} s/km faster`;
 
   return (
     <section
@@ -50,7 +50,7 @@ export const TrueEffortPaceSection: React.FC<TrueEffortPaceSectionProps> = ({
           <strong className="text-[var(--black-ink)]">
             {simData.summary.mean_wbgt_c.toFixed(1)}°C
           </strong>{" "}
-          perceived · {analysis.impactLabel}
+          perceived
         </span>
       </div>
 
@@ -68,16 +68,13 @@ export const TrueEffortPaceSection: React.FC<TrueEffortPaceSectionProps> = ({
           <div className="font-display text-[40px] sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
             {actualLabel}
           </div>
-          <span className="hidden sm:inline text-[11px] text-[var(--grey-mid)] tabular-nums">
-            Airflow {simData.summary.v_app_mean_ms.toFixed(1)} m/s
-          </span>
         </div>
 
         {/* Column 2: Cool-Day Equivalent ("True Effort") */}
         <div className="border border-[var(--black-ink)]/20 bg-[var(--cream-tab)]/75 p-5 flex flex-col justify-between gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
             <span className="text-[13px] sm:text-xs font-bold text-[var(--black-ink)]">
-              Cool-day equivalent (12°C)
+              Cool equivalent
             </span>
             <span className="text-xs font-bold text-[var(--orange-safety)] tabular-nums">
               {deltaDisplay}
@@ -86,9 +83,6 @@ export const TrueEffortPaceSection: React.FC<TrueEffortPaceSectionProps> = ({
           <div className="font-display text-[40px] sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
             {coolLabel}
           </div>
-          <span className="hidden sm:inline text-[11px] text-[var(--grey-dark)]/80 leading-snug">
-            What this exact effort would clock on a crisp morning
-          </span>
         </div>
       </div>
     </section>

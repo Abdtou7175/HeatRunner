@@ -124,10 +124,8 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
             <span>Activity date ({tzLabel})</span>
             {isForecast ? (
               <span className="text-[11px] text-[var(--cobalt)] font-bold tabular-nums">
-                Forecast (+{Math.abs(deltaDays)}d)
+                +{Math.abs(deltaDays)}d forecast
               </span>
-            ) : dateSource === "file" ? (
-              <span className="text-[11px] text-[var(--orange-safety)]">From activity</span>
             ) : null}
           </label>
           <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:items-center">
@@ -203,9 +201,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               <label className="font-mono-tech text-xs font-bold text-[var(--grey-dark)]" htmlFor="start-time">
                 Start time
               </label>
-              <span className="font-mono-tech text-[11px] text-[var(--grey-mid)]">
-                {tzLabel}
-              </span>
             </div>
             <div className="font-display text-3xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
               {formatHourClock(startHour)}
@@ -247,10 +242,6 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                 >
                   Sync {formatPaceOrSpeed(recordedMeanSpeedMs, mode)}
                 </button>
-              ) : hasRecordedPace && simData ? (
-                <span className="font-mono-tech text-xs sm:text-[11px] text-[var(--grey-mid)] tabular-nums">
-                  {simData.summary.pace_scale_factor.toFixed(2)}× recorded
-                </span>
               ) : null}
             </div>
             <div className="font-display text-3xl sm:text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
@@ -288,13 +279,13 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           <strong className="font-display text-3xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
             {summary ? `${summary.peak_wbgt_c.toFixed(1)}°C` : "--°C"}
           </strong>
-          <span className="text-xs text-[var(--grey-mid)]">Peak perceived temp</span>
+          <span className="text-xs text-[var(--grey-mid)]">Peak perceived</span>
         </div>
         <div className="pl-8 flex items-baseline justify-between gap-4">
           <strong className="font-display text-3xl font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
             {summary ? `${summary.ta_max_c.toFixed(1)}°C` : "--°C"}
           </strong>
-          <span className="text-xs text-[var(--grey-mid)]">Peak air temp</span>
+          <span className="text-xs text-[var(--grey-mid)]">Peak air</span>
         </div>
       </div>
     </section>

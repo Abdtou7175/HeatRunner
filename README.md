@@ -20,7 +20,6 @@ HeatRunner takes a `.gpx` file or a Strava activity and pairs your actual GPS tr
 - **Heat acclimatization & fitness tracking:** Connect Strava to track heat exposure, estimated blood plasma changes, and training load over up to two years (using a Banister fitness model), or preview it with simulated demo data.
 - **Better start times & telemetry:** Compares the rest of the day to suggest cooler morning/evening alternatives, estimates true-effort pace, and lines up pace, heart rate, cadence, perceived temp, and wind relief in one chart.
 - **Shareable summary cards:** Export a clean PNG summary card or copy it to your clipboard.
-- **Optional AI insights:** Uses Gemini (when `GEMINI_API_KEY` is set) to summarize how heat, wind, and acclimatization affected the session.
 
 ### Heat acclimatization tracker
 
@@ -34,7 +33,7 @@ HeatRunner takes a `.gpx` file or a Strava activity and pairs your actual GPS tr
 
 - **Frontend:** React 19, Vite 8, TypeScript, Tailwind CSS v4, MapLibre GL, deck.gl
 - **Backend:** Express, `tsx` (dev), `esbuild` bundle (Docker/prod), Web Worker offloading for heavy route math
-- **APIs:** Open-Meteo ERA5 weather, Strava OAuth, Google Gemini (`@google/genai`, optional)
+- **APIs:** Open-Meteo ERA5 weather, Strava OAuth
 - **Deploy:** Multi-stage Docker image built for Cloud Run
 
 ## Run it locally
@@ -45,16 +44,13 @@ cd HeatRunner
 npm install
 ```
 
-Create a `.env` file in the root directory if you want Strava OAuth or AI insights (the demo route and `.gpx` upload work without them):
+Create a `.env` file in the root directory if you want Strava OAuth (the demo route and `.gpx` upload work without it):
 
 ```env
 # Optional — Strava OAuth
 STRAVA_CLIENT_ID="your_client_id"
 STRAVA_CLIENT_SECRET="your_client_secret"
 APP_URL="http://localhost:3000"
-
-# Optional — Gemini-powered activity insights
-GEMINI_API_KEY="your_gemini_api_key"
 ```
 
 Start the dev server:

@@ -4396,7 +4396,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             <span className="hidden sm:inline">
               Air <strong className="text-[var(--orange-safety)]">{summary ? `${summary.ta_mean_c}°C` : "--"}</strong>
               {" · "}
-              Humidity <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
+              RH <strong className="text-[var(--orange-safety)]">{summary ? `${summary.rh_mean_pct}%` : "--"}</strong>
               {" · "}
               Dew <strong className="text-[var(--orange-safety)]">{summary ? `${summary.td_mean_c}°C` : "--"}</strong>
             </span>
@@ -4537,7 +4537,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             {previewPending ? (
               <div className="flex items-center gap-3 whitespace-nowrap">
                 <span className="text-[#c9cac8]">
-                  Showing <strong className="text-[var(--fixed-white)]">{formatHourClock(previewPending.fromHour)}</strong>
+                  <strong className="text-[var(--fixed-white)]">{formatHourClock(previewPending.fromHour)}</strong>
                   {summary
                     ? colorMode === "wind"
                       ? ` (${summary.v_app_mean_ms.toFixed(1)} m/s · ${summary.mean_wbgt_c.toFixed(1)} °C)`
@@ -4548,7 +4548,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                   →
                 </span>
                 <span className={colorMode === "wind" ? "text-[#bae6fd] font-bold" : "text-[#e4daad] font-bold"}>
-                  Transitioning to {formatHourClock(previewPending.toHour)}...
+                  {formatHourClock(previewPending.toHour)}...
                 </span>
               </div>
             ) : bannerState ? (
@@ -4893,7 +4893,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         {colorMode === "effort" && (
           <div className="flex items-center justify-between w-full gap-2 tabular-nums">
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline">Effort:</span>
               <span>Easy</span>
               <div
                 className="w-[100px] sm:w-[170px] h-3 sm:h-2.5 border border-[var(--grey-mid)]"
@@ -4903,7 +4902,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
             </div>
             {mapMetrics.effortScore.length > 0 && (
               <span className="text-[#a1a4a9]">
-                <span className="hidden sm:inline">This {mode === "cycling" ? "ride" : "run"}: </span>
                 <strong className="text-[var(--fixed-white)]">
                   {mapMetrics.effortMinScore}–{mapMetrics.effortMaxScore}/100
                 </strong>
@@ -4914,7 +4912,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         {colorMode === "pace" && (
           <div className="flex items-center justify-between w-full gap-2 tabular-nums">
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline">{mode === "cycling" ? "Speed:" : "Pace:"}</span>
               <span>
                 {mode === "cycling"
                   ? `${mapMetrics.speedLowKmh} km/h`
@@ -4935,7 +4932,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         {colorMode === "hr" && (
           <div className="flex items-center justify-between w-full gap-2 tabular-nums">
             <div className="flex items-center gap-2">
-              <span className="hidden sm:inline">Heart Rate:</span>
               <span>{mapMetrics.hrLowBpm} bpm</span>
               <div
                 className="w-[100px] sm:w-[170px] h-3 sm:h-2.5 border border-[var(--grey-mid)]"
@@ -4947,7 +4943,6 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         )}
         {colorMode === "wind" && (
           <div className="flex items-center gap-2">
-            <span className="hidden sm:inline">Wind Relief:</span>
             <span>Tail</span>
             <div
               className="w-[100px] sm:w-[170px] h-3 sm:h-2.5 border border-[var(--grey-mid)]"

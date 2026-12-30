@@ -1018,15 +1018,11 @@ export default function App() {
           onFitnessSummary={setFitnessSummary}
         />
 
-        {/* DEDICATED EFFORT INSIGHTS, TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}
+        {/* TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}
         <ActivityTelemetrySection
           segments={segments}
           simData={simData}
           mode={mode}
-          activityName={routeName}
-          stravaActivityId={activeStravaActivity?.id ?? null}
-          activityStartEpochSec={activeStravaActivity?.startEpochSec ?? null}
-          activityDateIso={dateIso}
         >
           {/* HEAT-ADJUSTED TRUE EFFORT PACE */}
           <TrueEffortPaceSection
@@ -1059,21 +1055,13 @@ export default function App() {
         />
 
         {/* FOOTER */}
-        <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-5 py-6 md:px-8 md:py-5 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] md:pb-5 flex items-center justify-between gap-3">
+        <footer className="col-span-12 bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-5 py-5 md:px-8 pb-[calc(1.25rem+env(safe-area-inset-bottom,0px))] md:pb-5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span className="h-2.5 w-2.5 shrink-0 bg-[var(--orange-vivid)]" aria-hidden="true" />
             <span className="font-display font-bold text-sm tracking-tight text-[var(--fixed-white)]">
               HeatRunner
             </span>
-            <span className="hidden md:inline text-[var(--grey-mid)]" aria-hidden="true">·</span>
-            <span className="hidden md:inline font-mono-tech text-xs text-[var(--fixed-paper)]/80">
-              Thermodynamic Analysis for Runners &amp; Cyclists
-            </span>
           </div>
-          <p className="font-mono-tech text-xs text-[var(--fixed-paper)]/70">
-            <span className="md:hidden">Heat &amp; pacing</span>
-            <span className="hidden md:inline">Route heat, wind &amp; pacing analysis</span>
-          </p>
         </footer>
       </main>
 

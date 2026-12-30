@@ -1,5 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, Copy, Download, GripVertical, RotateCcw, Share2 } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  GripVertical,
+  RotateCcw,
+  SlidersHorizontal,
+} from "lucide-react";
 import type { DisciplineMode, SimulateResponse } from "../types/telemetry";
 import type { MapFitnessContext } from "./ThermalMapViewport";
 import {
@@ -463,6 +472,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
   const [customSubtitle, setCustomSubtitle] = useState("");
   const [metricOrder, setMetricOrder] = useState<MetricKey[]>(DEFAULT_METRIC_ORDER);
   const [activeMetrics, setActiveMetrics] = useState<MetricKey[]>(DEFAULT_ACTIVE_METRICS);
+  const [showCustomize, setShowCustomize] = useState(false);
 
   const [dragKey, setDragKey] = useState<MetricKey | null>(null);
   const [dragOverKey, setDragOverKey] = useState<MetricKey | null>(null);
@@ -616,6 +626,87 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
     if (!geometry?.segments.length) return null;
     return computeCardMetrics(geometry.segments, isTrack, mode, fitnessContext);
   }, [geometry, isTrack, mode, fitnessContext]);
+
+  const routeMiniMaps = useMemo(() => {
+    const segs = geometry?.segments;
+    if (!segs || segs.length < 2 || !cardMetrics) return null;
+
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    for (const s of segs) {
+      if (s.visLat < minLat) minLat = s.visLat;
+      if (s.visLat > maxLat) maxLat = s.visLat;
+      if (s.visLon < minLon) minLon = s.visLon;
+      if (s.visLon > maxLon) maxLon = s.visLon;
+    }
+
+    const W = 64;
+    const H = 44;
+    const padX = 7;
+    const padY = 6;
+    const midLat = (minLat + maxLat) * 0.5;
+    const cosLat = Math.max(0.2, Math.cos((midLat * Math.PI) / 180));
+    const spanLon = Math.max(1e-5, (maxLon - minLon) * cosLat);
+    const spanLat = Math.max(1e-5, maxLat - minLat);
+    const scale = Math.min((W - padX * 2) / spanLon, (H - padY * 2) / spanLat);
+    const ox = (W - spanLon * scale) * 0.5;
+    const oy = (H - spanLat * scale) * 0.5;
+
+    const project = (s: DisplaySegment) => ({
+      x: ox + (s.visLon - minLon) * cosLat * scale,
+      y: oy + (maxLat - s.visLat) * scale,
+    });
+
+    const maxSegs = 64;
+    const step = Math.max(1, Math.floor((segs.length - 1) / maxSegs));
+    const sampleIdx: number[] = [];
+    for (let i = 0; i < segs.length - 1; i += step) sampleIdx.push(i);
+    if (sampleIdx[sampleIdx.length - 1] !== segs.length - 1) {
+      sampleIdx.push(segs.length - 1);
+    }
+
+    const pts = sampleIdx.map((i) => project(segs[i]));
+    const outlinePath = pts
+      .map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+      .join(" ");
+
+    type ColoredSeg = { x1: number; y1: number; x2: number; y2: number; color: string };
+    const buildMode = (m: CardColorMode): ColoredSeg[] => {
+      const out: ColoredSeg[] = [];
+      for (let k = 0; k < sampleIdx.length - 1; k++) {
+        const i = sampleIdx[k];
+        const a = pts[k];
+        const b = pts[k + 1];
+        let color = "#ff5f1f";
+        if (m === "effort") {
+          color = interpolateStops(cardMetrics.effortNorm[i] ?? 0.45, EFFORT_STOPS);
+        } else if (m === "pace") {
+          color = interpolateStops(cardMetrics.paceNorm[i] ?? 0.45, PACE_STOPS);
+        } else if (m === "hr") {
+          color = hasHr ? interpolateStops(cardMetrics.hrNorm[i] ?? 0.45, HR_STOPS) : "#525252";
+        } else {
+          color = getRouteSegmentColor(segs[i], m);
+        }
+        out.push({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, color });
+      }
+      return out;
+    };
+
+    return {
+      width: W,
+      height: H,
+      outlinePath,
+      byMode: {
+        effort: buildMode("effort"),
+        pace: buildMode("pace"),
+        hr: buildMode("hr"),
+        wind: buildMode("wind"),
+        wbgt: buildMode("wbgt"),
+      } as Record<CardColorMode, ColoredSeg[]>,
+    };
+  }, [geometry, cardMetrics, hasHr]);
 
   const effectiveColorMode: CardColorMode =
     colorMode === "hr" && !hasHr ? "effort" : colorMode;
@@ -1495,14 +1586,16 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
         <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Shareable summary card
         </h2>
-        <button
-          type="button"
-          onClick={handleReset}
-          className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1.5 text-xs sm:text-[11px] font-bold text-[var(--grey-mid)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
-        >
-          <RotateCcw className="w-3.5 h-3.5" />
-          <span>Reset</span>
-        </button>
+        {showCustomize && (
+          <button
+            type="button"
+            onClick={handleReset}
+            className="min-h-[36px] sm:min-h-0 inline-flex items-center gap-1.5 text-xs sm:text-[11px] font-bold text-[var(--grey-mid)] hover:text-[var(--black-ink)] cursor-pointer transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
+        )}
       </div>
 
       <div className="mt-5 sm:mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
@@ -1532,154 +1625,212 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
             }`}
             aria-label="Preview of shareable HeatRunner summary image. Drag stat cards to rearrange them."
           />
-          {activeMetrics.length > 1 && (
-            <p className="hidden sm:block mt-3 text-[11px] text-[var(--grey-mid)]">
-              Drag stats on the preview or below to rearrange
-            </p>
-          )}
         </div>
 
         {/* Customization & Export Controls */}
-        <div className="lg:col-span-5 flex flex-col gap-4">
-          <div className="hidden sm:flex items-center gap-2 text-xs font-bold text-[var(--black-ink)] border-b border-[var(--black-ink)]/15 pb-2.5">
-            <Share2 className="w-4 h-4 text-[var(--orange-safety)]" strokeWidth={2.2} />
-            <span>Customize card</span>
-          </div>
+        <div className="lg:col-span-5 flex flex-col gap-3.5 sm:gap-3">
+          {/* Collapsible Customize Toggle */}
+          <button
+            type="button"
+            onClick={() => setShowCustomize((prev) => !prev)}
+            aria-expanded={showCustomize}
+            className={`w-full min-h-[46px] sm:min-h-[40px] inline-flex items-center justify-between gap-2 border px-3.5 text-sm sm:text-xs font-bold cursor-pointer transition-colors ${
+              showCustomize
+                ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
+                : "border-[var(--input-border)] bg-[var(--surface-sub)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
+            }`}
+          >
+            <span className="inline-flex items-center gap-2">
+              <SlidersHorizontal className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={2.2} />
+              <span>Customize</span>
+            </span>
+            {showCustomize ? (
+              <ChevronUp className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={2.2} />
+            ) : (
+              <ChevronDown className="w-4 h-4 sm:w-3.5 sm:h-3.5" strokeWidth={2.2} />
+            )}
+          </button>
 
-          {/* Format */}
-          <div className="flex flex-col gap-1.5 sm:gap-1">
-            <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Format</span>
-            <div className="grid grid-cols-3 border border-[var(--input-border)] divide-x divide-[var(--panel-border)] bg-[var(--surface-sub)]">
-              <button
-                type="button"
-                onClick={() => setFormat("square")}
-                className={btnClass(format === "square")}
-              >
-                <span className="sm:hidden">1:1</span>
-                <span className="hidden sm:inline">Square 1:1</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormat("story")}
-                className={btnClass(format === "story")}
-              >
-                <span className="sm:hidden">9:16</span>
-                <span className="hidden sm:inline">Story 9:16</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setFormat("wide")}
-                className={btnClass(format === "wide")}
-              >
-                <span className="sm:hidden">16:9</span>
-                <span className="hidden sm:inline">Wide 16:9</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Route Color Map Layer */}
-          <div className="flex flex-col gap-1.5 sm:gap-1">
-            <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Route map</span>
-            <div className="grid grid-cols-5 border border-[var(--input-border)] divide-x divide-[var(--panel-border)] bg-[var(--surface-sub)]">
-              {colorOptions.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  disabled={opt.disabled}
-                  onClick={() => setColorMode(opt.id)}
-                  className={`${btnClass(effectiveColorMode === opt.id)} px-1 sm:px-1.5 disabled:opacity-35 disabled:cursor-not-allowed`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {/* Draggable & Toggleable Stat Chips */}
-          <div className="flex flex-col gap-2 sm:gap-1.5 pt-2 sm:pt-1 border-t border-[var(--black-ink)]/10">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Stats shown</span>
-              <span className="hidden sm:inline text-[10px] text-[var(--grey-mid)]">Drag to reorder</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {orderedAvailableMetrics.map((key) => {
-                const active = activeMetrics.includes(key);
-                const isDragging = dragKey === key;
-                const isDropTarget = dragOverKey === key && dragKey !== null && dragKey !== key;
-                return (
+          {showCustomize && (
+            <div className="flex flex-col gap-4 border border-[var(--black-ink)]/15 bg-[var(--surface-sub)]/60 p-3.5 sm:p-4">
+              {/* Format */}
+              <div className="flex flex-col gap-1.5 sm:gap-1">
+                <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Format</span>
+                <div className="grid grid-cols-3 border border-[var(--input-border)] divide-x divide-[var(--panel-border)] bg-[var(--white)]">
                   <button
-                    key={key}
                     type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      setDragKey(key);
-                      setDragOverKey(key);
-                      e.dataTransfer.effectAllowed = "move";
-                      e.dataTransfer.setData("text/plain", key);
-                    }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = "move";
-                      if (dragOverKey !== key) setDragOverKey(key);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const fromKey = (dragKey || e.dataTransfer.getData("text/plain")) as MetricKey;
-                      if (fromKey && fromKey !== key) {
-                        setMetricOrder((prev) => reorderKeys(prev, fromKey, key));
-                      }
-                      setDragKey(null);
-                      setDragOverKey(null);
-                    }}
-                    onDragEnd={() => {
-                      setDragKey(null);
-                      setDragOverKey(null);
-                    }}
-                    onClick={() => toggleMetric(key)}
-                    aria-pressed={active}
-                    className={`min-h-[40px] sm:min-h-[32px] px-3 sm:pl-1.5 sm:pr-2.5 inline-flex items-center gap-1 text-xs sm:text-[11px] font-bold border cursor-grab active:cursor-grabbing whitespace-nowrap transition-all ${
-                      active
-                        ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
-                        : "border-[var(--panel-border)] bg-[var(--white)] text-[var(--grey-dark)] hover:border-[var(--input-border)] hover:text-[var(--black-ink)]"
-                    } ${isDragging ? "opacity-45 scale-95" : ""} ${
-                      isDropTarget ? "ring-2 ring-[var(--orange-safety)] ring-offset-1" : ""
-                    }`}
+                    onClick={() => setFormat("square")}
+                    className={btnClass(format === "square")}
                   >
-                    <GripVertical
-                      className={`hidden sm:block w-3 h-3 shrink-0 ${active ? "text-white/60" : "text-[var(--grey-mid)]"}`}
-                    />
-                    <span>{metricLabel(key)}</span>
+                    <span className="sm:hidden">1:1</span>
+                    <span className="hidden sm:inline">Square 1:1</span>
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                  <button
+                    type="button"
+                    onClick={() => setFormat("story")}
+                    className={btnClass(format === "story")}
+                  >
+                    <span className="sm:hidden">9:16</span>
+                    <span className="hidden sm:inline">Story 9:16</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFormat("wide")}
+                    className={btnClass(format === "wide")}
+                  >
+                    <span className="sm:hidden">16:9</span>
+                    <span className="hidden sm:inline">Wide 16:9</span>
+                  </button>
+                </div>
+              </div>
 
-          {/* Optional Custom Title & Subtitle */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-2.5 pt-2 sm:pt-1 border-t border-[var(--black-ink)]/10">
-            <label className="flex flex-col gap-1">
-              <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Custom title</span>
-              <input
-                type="text"
-                value={customTitle}
-                onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder={routeName.replace(/\s*\([^)]*km\)\s*$/i, "").trim() || "Route name"}
-                maxLength={48}
-                className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 text-[16px] sm:text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Custom note</span>
-              <input
-                type="text"
-                value={customSubtitle}
-                onChange={(e) => setCustomSubtitle(e.target.value)}
-                placeholder="Optional note"
-                maxLength={56}
-                className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 text-[16px] sm:text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
-              />
-            </label>
-          </div>
+              {/* Route Color Map Layer with Mini Colored Route Previews */}
+              <div className="flex flex-col gap-1.5 sm:gap-1">
+                <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Route map</span>
+                <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
+                  {colorOptions.map((opt) => {
+                    const active = effectiveColorMode === opt.id;
+                    const miniSegs = routeMiniMaps?.byMode[opt.id] ?? [];
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        disabled={opt.disabled}
+                        onClick={() => setColorMode(opt.id)}
+                        aria-pressed={active}
+                        className={`flex flex-col items-stretch overflow-hidden border cursor-pointer transition-colors disabled:opacity-35 disabled:cursor-not-allowed ${
+                          active
+                            ? "border-[var(--orange-vivid)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] shadow-[inset_0_-2px_0_var(--orange-vivid)]"
+                            : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/50"
+                        }`}
+                      >
+                        <div className="w-full bg-[#0b0b0b] border-b border-black/40 p-1">
+                          {routeMiniMaps ? (
+                            <svg
+                              viewBox={`0 0 ${routeMiniMaps.width} ${routeMiniMaps.height}`}
+                              className="w-full h-auto block"
+                              aria-hidden="true"
+                            >
+                              <path
+                                d={routeMiniMaps.outlinePath}
+                                fill="none"
+                                stroke="#000000"
+                                strokeWidth={4.2}
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                              {miniSegs.map((seg, idx) => (
+                                <line
+                                  key={idx}
+                                  x1={seg.x1}
+                                  y1={seg.y1}
+                                  x2={seg.x2}
+                                  y2={seg.y2}
+                                  stroke={seg.color}
+                                  strokeWidth={2.5}
+                                  strokeLinecap="round"
+                                />
+                              ))}
+                            </svg>
+                          ) : (
+                            <div className="w-full aspect-[64/44] bg-[#161616]" />
+                          )}
+                        </div>
+                        <span className="py-1.5 px-1 text-[11px] sm:text-[10px] font-bold text-center whitespace-nowrap">
+                          {opt.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Draggable & Toggleable Stat Chips */}
+              <div className="flex flex-col gap-2 sm:gap-1.5 pt-2 sm:pt-1 border-t border-[var(--black-ink)]/10">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Stats shown</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {orderedAvailableMetrics.map((key) => {
+                    const active = activeMetrics.includes(key);
+                    const isDragging = dragKey === key;
+                    const isDropTarget = dragOverKey === key && dragKey !== null && dragKey !== key;
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        draggable
+                        onDragStart={(e) => {
+                          setDragKey(key);
+                          setDragOverKey(key);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", key);
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          if (dragOverKey !== key) setDragOverKey(key);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const fromKey = (dragKey || e.dataTransfer.getData("text/plain")) as MetricKey;
+                          if (fromKey && fromKey !== key) {
+                            setMetricOrder((prev) => reorderKeys(prev, fromKey, key));
+                          }
+                          setDragKey(null);
+                          setDragOverKey(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragKey(null);
+                          setDragOverKey(null);
+                        }}
+                        onClick={() => toggleMetric(key)}
+                        aria-pressed={active}
+                        className={`min-h-[40px] sm:min-h-[32px] px-3 sm:pl-1.5 sm:pr-2.5 inline-flex items-center gap-1 text-xs sm:text-[11px] font-bold border cursor-grab active:cursor-grabbing whitespace-nowrap transition-all ${
+                          active
+                            ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
+                            : "border-[var(--panel-border)] bg-[var(--white)] text-[var(--grey-dark)] hover:border-[var(--input-border)] hover:text-[var(--black-ink)]"
+                        } ${isDragging ? "opacity-45 scale-95" : ""} ${
+                          isDropTarget ? "ring-2 ring-[var(--orange-safety)] ring-offset-1" : ""
+                        }`}
+                      >
+                        <GripVertical
+                          className={`hidden sm:block w-3 h-3 shrink-0 ${active ? "text-white/60" : "text-[var(--grey-mid)]"}`}
+                        />
+                        <span>{metricLabel(key)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Optional Custom Title & Subtitle */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-2.5 pt-2 sm:pt-1 border-t border-[var(--black-ink)]/10">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Custom title</span>
+                  <input
+                    type="text"
+                    value={customTitle}
+                    onChange={(e) => setCustomTitle(e.target.value)}
+                    placeholder={routeName.replace(/\s*\([^)]*km\)\s*$/i, "").trim() || "Route name"}
+                    maxLength={48}
+                    className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 text-[16px] sm:text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Custom note</span>
+                  <input
+                    type="text"
+                    value={customSubtitle}
+                    onChange={(e) => setCustomSubtitle(e.target.value)}
+                    placeholder="Optional note"
+                    maxLength={56}
+                    className="min-h-[44px] sm:min-h-[34px] px-3 sm:px-2.5 text-[16px] sm:text-xs bg-[var(--white)] border border-[var(--input-border)] text-[var(--black-ink)] placeholder:text-[var(--grey-mid)]/70 focus:outline-none focus:border-[var(--orange-safety)]"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
 
           {/* Export Actions */}
           <div className="pt-3 border-t border-[var(--panel-border)] flex flex-col gap-2.5 sm:gap-2">

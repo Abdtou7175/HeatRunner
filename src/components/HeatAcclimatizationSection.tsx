@@ -194,8 +194,9 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
 
   const [viewMode, setViewMode] = useState<"heat" | "fitness">("fitness");
   const [range, setRange] = useState<RangeWindow>("180");
-  const [vo2Range, setVo2Range] = useState<"730" | "365" | "180">("180");
   const isMobile = useIsMobile();
+  const [vo2RangeChoice, setVo2Range] = useState<"730" | "365" | "180" | null>(null);
+  const vo2Range = vo2RangeChoice ?? (isMobile ? "180" : "730");
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
   const [vo2HoverIdx, setVo2HoverIdx] = useState<number | null>(null);
   const [showScoreInfo, setShowScoreInfo] = useState(false);
@@ -1208,24 +1209,18 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               </div>
             )}
           </div>
-          <p className="mt-0.5 text-[13px] sm:text-xs text-[var(--grey-mid)] tabular-nums truncate">
-            {isBusy ? (
-              <>Loading full activity history...</>
-            ) : report?.source === "strava" ? (
-              <>
-                {activeRangeMeta.shortLabel} ·{" "}
-                {viewMode === "fitness"
-                  ? `${fitnessWindowStats.runsCount} runs & rides`
-                  : `${windowStats.weatherMatchedSessions} outdoor sessions`}
-                <span className="hidden sm:inline"> · {report.athleteName ?? "Strava"}</span>
-              </>
-            ) : (
-              <>
-                <span className="hidden sm:inline">Demo preview · </span>
-                {activeRangeMeta.shortLabel}
-              </>
-            )}
-          </p>
+          {isBusy ? (
+            <p className="mt-0.5 text-[13px] sm:text-xs text-[var(--grey-mid)] tabular-nums truncate">
+              Loading activity history...
+            </p>
+          ) : report?.source === "strava" ? (
+            <p className="mt-0.5 text-[13px] sm:text-xs text-[var(--grey-mid)] tabular-nums truncate">
+              {activeRangeMeta.shortLabel} ·{" "}
+              {viewMode === "fitness"
+                ? `${fitnessWindowStats.runsCount} sessions`
+                : `${windowStats.weatherMatchedSessions} sessions`}
+            </p>
+          ) : null}
         </div>
 
         <div className="flex items-end justify-between sm:justify-end gap-5 shrink-0">
@@ -1353,10 +1348,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               strokeWidth={2.25}
             />
             <p className="text-[13px] sm:text-xs leading-snug text-[var(--banner-muted)] min-w-0">
-              <strong className="text-[var(--orange-vivid)] font-bold">Demo data.</strong>{" "}
-              {viewMode === "fitness"
-                ? "Connect Strava to load your real 2-year fitness history."
-                : "Connect Strava to load your real 2-year heat acclimatization history."}
+              <strong className="text-[var(--orange-vivid)] font-bold">Demo data</strong>
             </p>
           </div>
 
@@ -1400,18 +1392,15 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 <span className={`text-sm sm:text-[13px] font-bold leading-snug ${statusToneClass(report.current.status)}`}>
                   {report.current.status}
                 </span>
-                <span className="text-xs text-[var(--grey-mid)] tabular-nums">
-                  {report.current.delta7dPct > 0
-                    ? `+${report.current.delta7dPct}% past 7d`
-                    : report.current.delta7dPct < 0
-                      ? `${report.current.delta7dPct}% past 7d`
-                      : "Steady over 7d"}
-                </span>
+                {report.current.delta7dPct !== 0 && (
+                  <span className="text-xs text-[var(--grey-mid)] tabular-nums">
+                    {report.current.delta7dPct > 0
+                      ? `+${report.current.delta7dPct}% 7d`
+                      : `${report.current.delta7dPct}% 7d`}
+                  </span>
+                )}
               </div>
             </div>
-            <span className="hidden sm:inline text-xs text-[var(--grey-mid)] tabular-nums">
-              {isDemo ? "Demo acclimatization score" : "Current acclimatization"}
-            </span>
           </div>
 
           {/* Seamless Timeline Chart — edge to edge inside section */}
@@ -1458,13 +1447,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         );
                       })()
                     ) : activeDay.coolStreakDays > 0 ? (
-                      <>
-                        Cool/rest day {activeDay.coolStreakDays}
-                        {activeDay.coolStreakDays <= 2 ? " · retention" : " · gradual decay"}
-                      </>
-                    ) : (
-                      <>Baseline day</>
-                    )}
+                      <>Rest day {activeDay.coolStreakDays}</>
+                    ) : null}
                   </span>
                 </div>
               ) : (
@@ -1534,7 +1518,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   fill="var(--grey-mid)"
                   fontFamily="JetBrains Mono, monospace"
                 >
-                  {isMobile ? "Adapted 80–100%" : "Heat adapted zone (80–100%)"}
+                  {isMobile ? "Adapted zone" : "Heat adapted zone"}
                 </text>
 
                 {/* Horizontal Gridlines & Y-Axis Labels */}
@@ -1656,7 +1640,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                 Thermal exposure
               </h3>
               <span className="text-[11px] text-[var(--grey-mid)] tabular-nums whitespace-nowrap">
-                {totalMatched} {isDemo ? "demo" : "sessions"} · {activeRangeMeta.shortLabel}
+                {activeRangeMeta.shortLabel}
               </span>
             </div>
 
@@ -1697,7 +1681,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     <div className="mt-1 font-display text-[28px] sm:text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
                       {b.count}
                     </div>
-                    <div className="hidden sm:block mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
                   </div>
                 );
               })}
@@ -1720,22 +1703,17 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               {fitnessHeroMeta && (
                 <div className="md:pr-7 flex flex-col justify-between gap-3">
                   <div className="flex items-baseline justify-between gap-3">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                      <span
-                        className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${
-                          fitnessHeroMeta.isNewPeak
-                            ? "text-[var(--orange-safety)]"
-                            : "text-[var(--black-ink)]"
-                        }`}
-                      >
-                        {fitnessHeroMeta.label}
-                      </span>
-                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] leading-snug tabular-nums">
-                        {fitnessHeroMeta.pctOfPriorPeak}% of best
-                      </span>
-                    </div>
+                    <span
+                      className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${
+                        fitnessHeroMeta.isNewPeak
+                          ? "text-[var(--orange-safety)]"
+                          : "text-[var(--black-ink)]"
+                      }`}
+                    >
+                      {fitnessHeroMeta.label}
+                    </span>
                     <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
-                      {isDemo ? "Demo fitness" : "Fitness"}
+                      Fitness
                     </span>
                   </div>
 
@@ -1768,9 +1746,10 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         style={{ left: `${fitnessHeroMeta.scalePct}%` }}
                       />
                     </div>
-                    <div className="mt-1.5 sm:mt-1 relative flex justify-between text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
-                      <span>{fitnessHeroMeta.shortHint}</span>
-                      <span>Best · New peak</span>
+                    <div className="mt-1.5 sm:mt-1 relative h-4 text-xs sm:text-[10px] text-[var(--grey-mid)] tabular-nums">
+                      <span className="absolute -translate-x-1/2" style={{ left: "84%" }}>
+                        Best
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1780,16 +1759,11 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
               {conditionHeroMeta && (
                 <div className="pt-4 border-t border-[var(--panel-border)] md:pt-0 md:border-t-0 md:border-l md:border-[var(--panel-border)] md:px-7 flex flex-col justify-between gap-3">
                   <div className="flex items-baseline justify-between gap-3">
-                    <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-                      <span
-                        className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${conditionHeroMeta.toneClass}`}
-                      >
-                        {conditionHeroMeta.label}
-                      </span>
-                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] leading-snug">
-                        {conditionHeroMeta.shortHint}
-                      </span>
-                    </div>
+                    <span
+                      className={`font-display text-4xl sm:text-[34px] font-extrabold tracking-tight leading-none ${conditionHeroMeta.toneClass}`}
+                    >
+                      {conditionHeroMeta.label}
+                    </span>
                     <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
                       Condition
                     </span>
@@ -1844,24 +1818,14 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                     <span className="font-display text-4xl sm:text-[34px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                       {vo2Summary ? vo2Summary.current.toFixed(1) : "--"}
                     </span>
-                    {vo2Summary ? (
+                    {vo2Summary && (
                       <span className={`text-[13px] sm:text-xs font-bold leading-snug ${vo2Summary.toneClass}`}>
                         {vo2Summary.category}
-                      </span>
-                    ) : (
-                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)]">Needs outdoor runs</span>
-                    )}
-                    {vo2Summary?.delta42d != null && Math.abs(vo2Summary.delta42d) >= 0.2 && (
-                      <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] tabular-nums">
-                        {vo2Summary.delta42d > 0
-                          ? `+${vo2Summary.delta42d.toFixed(1)}`
-                          : vo2Summary.delta42d.toFixed(1)}{" "}
-                        vs 6w
                       </span>
                     )}
                   </div>
                   <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] whitespace-nowrap shrink-0">
-                    {isDemo ? "Demo VO2 max" : "Est. VO2 max"}
+                    VO2 max
                   </span>
                 </div>
 
@@ -1948,11 +1912,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           return (
                             <>
                               <strong className="text-[var(--black-ink)]">{top.name}</strong> ·{" "}
-                              {top.distanceKm.toFixed(1)} km · {top.durationMin}m ·{" "}
-                              <strong className="text-[var(--black-ink)]">
-                                Load {top.fitnessLoad}
-                              </strong>
-                              {top.avgHr != null ? ` (${top.avgHr} bpm)` : ""}
+                              {top.distanceKm.toFixed(1)} km · {top.durationMin}m
                               {activeFitnessDay.activities.length > 1
                                 ? ` +${activeFitnessDay.activities.length - 1}`
                                 : ""}
@@ -1961,9 +1921,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                         })()
                       ) : activeFitnessDay.restStreakDays > 0 ? (
                         <>Rest day {activeFitnessDay.restStreakDays}</>
-                      ) : (
-                        <>Recovery day</>
-                      )}
+                      ) : null}
                     </span>
                   </div>
                 ) : (
@@ -2045,7 +2003,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           paintOrder="stroke"
                           fontFamily="JetBrains Mono, monospace"
                         >
-                          {isMobile ? "Peak 85–100%" : "Peak fitness band (85–100% of max)"}
+                          Peak fitness band
                         </text>
                       </>
                     );
@@ -2187,20 +2145,8 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                           {formatShortDate(activeVo2Day.dateIso, showYearInVo2Dates)}
                         </strong>
                         <span className="text-[var(--orange-safety)] font-bold">
-                          {activeVo2Day.vo2Max.toFixed(1)} mL/kg/min
+                          {activeVo2Day.vo2Max.toFixed(1)}
                         </span>
-                        {(() => {
-                          const anchor = activeVo2Day.activities.find(
-                            (a) => a.runVo2Est != null
-                          );
-                          if (!anchor) return null;
-                          return (
-                            <span className="text-[11px] text-[var(--grey-mid)] truncate max-w-full">
-                              Run est. <strong className="text-[var(--black-ink)]">{anchor.runVo2Est!.toFixed(1)}</strong>
-                              {anchor.vo2IsRace ? " · race" : ""}
-                            </span>
-                          );
-                        })()}
                       </div>
                     )}
                   </div>
@@ -2392,7 +2338,7 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                   Training stimulus
                 </h3>
                 <span className="text-[11px] text-[var(--grey-mid)] tabular-nums whitespace-nowrap">
-                  {fitnessWindowStats.runsCount} {isDemo ? "demo" : "sessions"} · {activeRangeMeta.shortLabel}
+                  {activeRangeMeta.shortLabel}
                 </span>
               </div>
 
@@ -2436,7 +2382,6 @@ export const HeatAcclimatizationSection: React.FC<HeatAcclimatizationSectionProp
                       <div className="mt-1 font-display text-[28px] sm:text-xl font-extrabold text-[var(--black-ink)] tabular-nums leading-none">
                         {b.count}
                       </div>
-                      <div className="hidden sm:block mt-1 text-[10px] text-[var(--grey-mid)]">{b.rangeText}</div>
                     </div>
                   );
                 })}

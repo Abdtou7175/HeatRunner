@@ -1,18 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Loader2, RefreshCw } from "lucide-react";
+import React, { useMemo, useState } from "react";
 import type { DisciplineMode, RouteSegment, SimulateResponse } from "../types/telemetry";
 import { useIsMobile } from "../hooks/useIsMobile";
-import { computeHeatPaceAnalysis, formatPaceOrSpeedValue } from "../utils/heatInsights";
 import { analyzeActivityTelemetry, formatSpeedMetric } from "../utils/telemetryInsights";
 
 interface ActivityTelemetrySectionProps {
   segments: RouteSegment[];
   simData: SimulateResponse | null;
   mode: DisciplineMode;
-  activityName?: string | null;
-  stravaActivityId?: string | null;
-  activityStartEpochSec?: number | null;
-  activityDateIso?: string | null;
   children?: React.ReactNode;
 }
 
@@ -32,10 +26,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   segments,
   simData,
   mode,
-  activityName = null,
-  stravaActivityId = null,
-  activityStartEpochSec = null,
-  activityDateIso = null,
   children,
 }) => {
   const [activeChannels, setActiveChannels] = useState<Record<ChannelKey, boolean>>({
@@ -47,10 +37,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
   });
   const isMobile = useIsMobile();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
-  const [overview, setOverview] = useState<{ headline: string; body: string } | null>(null);
-  const [overviewLoading, setOverviewLoading] = useState<boolean>(false);
-  const [overviewError, setOverviewError] = useState<string | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
 
   const analysis = useMemo(() => {
     if (!simData || simData.segments.length < 2) return null;
@@ -60,220 +46,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       mode,
     });
   }, [segments, simData, mode]);
-
-  const summaryPayload = useMemo(() => {
-    if (!simData || !analysis) return null;
-    const segs = simData.segments;
-    const n = segs.length;
-    const dzPct =
-      simData.summary.deadzone_count > 0
-        ? Math.max(1, Math.round((simData.summary.deadzone_count / Math.max(1, n)) * 100))
-        : 0;
-
-    // Compute rolling 200m (4-segment) speed structure to identify intervals/fartlek vs steady/tempo
-    const win = Math.min(4, Math.max(1, Math.floor(n / 6)));
-    const rollingSpeeds: number[] = [];
-    for (let i = 0; i <= n - win; i++) {
-      let s = 0;
-      for (let j = i; j < i + win; j++) s += segs[j].v_seg_ms;
-      rollingSpeeds.push(s / win);
-    }
-
-    let paceVariabilityPct = 0;
-    let fastSurgeCount = 0;
-    let fastestStretchPace: string | null = null;
-    let slowestStretchPace: string | null = null;
-
-    if (rollingSpeeds.length >= 4) {
-      const meanSpd =
-        rollingSpeeds.reduce((a, b) => a + b, 0) / rollingSpeeds.length;
-      const variance =
-        rollingSpeeds.reduce((acc, v) => acc + (v - meanSpd) ** 2, 0) /
-        rollingSpeeds.length;
-      paceVariabilityPct = Number(
-        ((Math.sqrt(variance) / Math.max(0.5, meanSpd)) * 100).toFixed(1)
-      );
-
-      const sorted = rollingSpeeds.slice().sort((a, b) => a - b);
-      const medianSpd = sorted[Math.floor(sorted.length / 2)];
-      const highThresh = medianSpd * 1.12;
-      const lowThresh = medianSpd * 0.97;
-
-      let inSurge = false;
-      let surgeLen = 0;
-      for (const v of rollingSpeeds) {
-        if (!inSurge && v >= highThresh) {
-          surgeLen++;
-          if (surgeLen >= 2) {
-            fastSurgeCount++;
-            inSurge = true;
-          }
-        } else if (inSurge && v <= lowThresh) {
-          inSurge = false;
-          surgeLen = 0;
-        } else if (!inSurge && v < highThresh) {
-          surgeLen = 0;
-        }
-      }
-
-      // Sustained 500m (10-seg) fastest/slowest stretch
-      const splitWin = Math.min(10, Math.max(2, Math.floor(n / 4)));
-      let maxSplit = -Infinity;
-      let minSplit = Infinity;
-      for (let i = 0; i <= n - splitWin; i++) {
-        let s = 0;
-        for (let j = i; j < i + splitWin; j++) s += segs[j].v_seg_ms;
-        const avg = s / splitWin;
-        if (avg > maxSplit) maxSplit = avg;
-        if (avg < minSplit) minSplit = avg;
-      }
-      if (Number.isFinite(maxSplit) && Number.isFinite(minSplit)) {
-        fastestStretchPace = formatSpeedMetric(maxSplit, mode);
-        slowestStretchPace = formatSpeedMetric(minSplit, mode);
-      }
-    }
-
-    // Second-half average speed & headwind cooling percentage
-    const midIdx = Math.floor(n / 2);
-    let secondHalfSum = 0;
-    let secondHalfCount = 0;
-    let headwindCount = 0;
-    for (let i = 0; i < n; i++) {
-      if (i >= midIdx) {
-        secondHalfSum += segs[i].v_seg_ms;
-        secondHalfCount++;
-      }
-      if (!segs[i].deadzone && segs[i].v_app_ms >= segs[i].v_seg_ms * 1.08) {
-        headwindCount++;
-      }
-    }
-    const secondHalfPaceOrSpeed =
-      secondHalfCount > 0 ? formatSpeedMetric(secondHalfSum / secondHalfCount, mode) : null;
-    const headwindCoolingPct = Math.round((headwindCount / Math.max(1, n)) * 100);
-
-    const paceHeat = computeHeatPaceAnalysis(simData.summary, analysis.meanSpeedMs, mode);
-    const coolEquivalentPaceOrSpeed = formatPaceOrSpeedValue(
-      paceHeat.coolEquivalentSpeedMs,
-      mode
-    );
-    const heatTaxLabel = paceHeat.isCoolConditions
-      ? null
-      : mode === "cycling"
-        ? `+${paceHeat.deltaKmh.toFixed(1)} km/h`
-        : `${paceHeat.deltaSecPerKm} sec/km`;
-
-    return {
-      mode,
-      activityName,
-      distanceKm: Number(
-        (
-          simData.segments.reduce((acc, s) => acc + (s.dist_m && s.dist_m > 0 ? s.dist_m : 50), 0) /
-          1000
-        ).toFixed(1)
-      ),
-      durationMin: simData.summary.est_duration_min,
-      avgPaceOrSpeed: formatSpeedMetric(analysis.meanSpeedMs, mode),
-      coolEquivalentPaceOrSpeed,
-      heatTaxLabel,
-      heatPenaltyPct: paceHeat.penaltyPct,
-      paceFadePct: analysis.paceFadePct,
-      secondHalfPaceOrSpeed,
-      paceVariabilityPct,
-      fastSurgeCount,
-      fastestStretchPace,
-      slowestStretchPace,
-      elevationGainM: simData.summary.ele_gain_m,
-      hrMean: analysis.hrMean,
-      hrMax: analysis.hrMax,
-      hrDriftBpm: analysis.hrDriftBpm,
-      cadenceMean: analysis.cadenceMean,
-      cadenceDrift: analysis.cadenceDrift,
-      cadenceUnit: analysis.cadenceUnit,
-      airTempC: simData.summary.ta_mean_c,
-      humidityPct: Math.round(simData.summary.rh_mean_pct),
-      meanPerceivedTempC: Number(simData.summary.mean_wbgt_c.toFixed(1)),
-      peakPerceivedTempC: Number(simData.summary.peak_wbgt_c.toFixed(1)),
-      sweatLossLHr: simData.summary.mean_sweat_l_hr,
-      meanWindReliefMs: Number(simData.summary.v_app_mean_ms.toFixed(1)),
-      minWindReliefMs: Number(simData.summary.v_app_min_ms.toFixed(1)),
-      deadzonePct: dzPct,
-      headwindCoolingPct,
-      meanSpeedMs: Number(analysis.meanSpeedMs.toFixed(3)),
-      stravaActivityId,
-      activityStartEpochSec,
-      activityDateIso,
-    };
-  }, [simData, analysis, mode, activityName, stravaActivityId, activityStartEpochSec, activityDateIso]);
-
-  const payloadKey = useMemo(
-    () => (summaryPayload ? JSON.stringify(summaryPayload) : null),
-    [summaryPayload]
-  );
-
-  const fetchOverview = useCallback(
-    async (forceRefresh = false) => {
-      if (!summaryPayload) return;
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      setOverviewLoading(true);
-      setOverviewError(null);
-      try {
-        const res = await fetch("/api/effort-summary", {
-          method: "POST",
-          credentials: "include",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ ...summaryPayload, forceRefresh }),
-          signal: controller.signal,
-        });
-        const data = (await res.json()) as {
-          headline?: string;
-          body?: string;
-          summary?: string;
-          error?: string;
-        };
-        if (!res.ok || (!data.headline && !data.summary)) {
-          throw new Error(data.error || "Unable to generate overview.");
-        }
-        if (!controller.signal.aborted) {
-          if (data.headline && data.body) {
-            setOverview({ headline: data.headline, body: data.body });
-          } else {
-            const parts = (data.summary ?? "")
-              .split(/\n{2,}/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-            setOverview({
-              headline: parts[0] ?? "",
-              body: parts.slice(1).join(" "),
-            });
-          }
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setOverviewError(err instanceof Error ? err.message : "Unable to generate overview.");
-      } finally {
-        if (!controller.signal.aborted) {
-          setOverviewLoading(false);
-        }
-      }
-    },
-    [summaryPayload]
-  );
-
-  useEffect(() => {
-    if (!payloadKey) return;
-    setOverview(null);
-    setOverviewError(null);
-    const timer = window.setTimeout(() => {
-      fetchOverview(false);
-    }, 280);
-    return () => {
-      window.clearTimeout(timer);
-      abortRef.current?.abort();
-    };
-  }, [payloadKey, fetchOverview]);
 
   if (!simData || !analysis) {
     return children ? <>{children}</> : null;
@@ -478,78 +250,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       className="col-span-12 scroll-mt-12 flex flex-col bg-[var(--white)]"
       aria-label="Activity Telemetry Overlay"
     >
-      {/* FULL-WIDTH SEAMLESS EFFORT INSIGHTS + OVERVIEW */}
-      <div className="bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-5 font-mono-tech border-b border-[var(--black-ink)]/12">
-        <div className="border-b border-[var(--black-ink)]/15 pb-3 flex justify-between items-center gap-3">
-          <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
-            Effort insights
-          </h2>
-          <button
-            type="button"
-            onClick={() => fetchOverview(true)}
-            disabled={overviewLoading}
-            title="Regenerate overview"
-            className="min-h-[38px] sm:min-h-0 inline-flex items-center gap-1.5 border border-[var(--black-ink)]/20 bg-[var(--white)] hover:border-[var(--black-ink)]/55 px-3 py-1.5 text-xs font-bold text-[var(--black-ink)] disabled:opacity-45 cursor-pointer transition-colors"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${overviewLoading ? "animate-spin" : ""}`} />
-            <span>Refresh</span>
-          </button>
-        </div>
-
-        {/* Open Overview: bold 2–3 line headline + single data-anchored paragraph, zero box */}
-        <div className="max-w-4xl">
-
-          {overviewLoading && !overview ? (
-            <div
-              className="py-1 space-y-3"
-              role="status"
-              aria-live="polite"
-              aria-label="Generating overview"
-            >
-              <div className="flex items-center gap-2 text-xs font-bold text-[var(--orange-safety)]">
-                <Loader2 className="w-4 h-4 animate-spin motion-reduce:animate-none shrink-0" />
-                <span>Putting together your overview...</span>
-              </div>
-              <div className="space-y-2 animate-pulse motion-reduce:animate-none">
-                <div className="h-4 bg-[var(--black-ink)]/18 w-[96%]" />
-                <div className="h-4 bg-[var(--black-ink)]/18 w-[76%]" />
-              </div>
-              <div className="space-y-2 pt-1 animate-pulse motion-reduce:animate-none">
-                <div className="h-3 bg-[var(--black-ink)]/10 w-full" />
-                <div className="h-3 bg-[var(--black-ink)]/10 w-[94%]" />
-                <div className="h-3 bg-[var(--black-ink)]/10 w-[82%]" />
-              </div>
-            </div>
-          ) : overviewError ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--grey-dark)]">
-              <span>{overviewError}</span>
-              <button
-                type="button"
-                onClick={() => fetchOverview(true)}
-                className="underline font-bold text-[var(--black-ink)] cursor-pointer"
-              >
-                Retry
-              </button>
-            </div>
-          ) : overview ? (
-            <div
-              className={`space-y-2 transition-opacity ${
-                overviewLoading ? "opacity-55" : "opacity-100"
-              }`}
-            >
-              <p className="font-display text-lg sm:text-[18px] font-extrabold leading-snug tracking-tight text-[var(--black-ink)]">
-                {overview.headline}
-              </p>
-              {overview.body && (
-                <p className="text-[15px] sm:text-[13.5px] leading-relaxed text-[#222220]">
-                  {overview.body}
-                </p>
-              )}
-            </div>
-          ) : null}
-        </div>
-      </div>
-
       {children}
 
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
@@ -562,33 +262,27 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
-            {channels.map((ch) => {
-              const active = ch.available && activeChannels[ch.key];
+            {channels.filter((ch) => ch.available).map((ch) => {
+              const active = activeChannels[ch.key];
               return (
                 <button
                   key={ch.key}
                   type="button"
-                  disabled={!ch.available}
                   onClick={() => toggleChannel(ch.key)}
                   aria-pressed={active}
-                  className={`min-h-[40px] sm:min-h-[30px] px-3.5 sm:px-2.5 border font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors items-center gap-1.5 ${
-                    !ch.available
-                      ? "hidden sm:flex border-white/10 text-[#989a9b] opacity-35 cursor-not-allowed"
-                      : active
-                        ? "flex bg-white/[0.06] text-[var(--fixed-white)] cursor-pointer"
-                        : "flex border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--fixed-white)] cursor-pointer"
+                  className={`min-h-[40px] sm:min-h-[30px] px-3.5 sm:px-2.5 border font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer ${
+                    active
+                      ? "bg-white/[0.06] text-[var(--fixed-white)]"
+                      : "border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--fixed-white)]"
                   }`}
                   style={active ? { borderColor: ch.color } : undefined}
                 >
                   <span
                     className="w-2 h-2 inline-block shrink-0"
-                    style={{ backgroundColor: ch.available ? ch.color : "#6a6c6f" }}
+                    style={{ backgroundColor: ch.color }}
                     aria-hidden="true"
                   />
-                  <span>
-                    {ch.label}
-                    {!ch.available ? " (N/A)" : ""}
-                  </span>
+                  <span>{ch.label}</span>
                 </button>
               );
             })}

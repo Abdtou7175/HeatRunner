@@ -98,9 +98,6 @@ export const TopBar: React.FC<TopBarProps> = ({ routeName }) => {
         >
           HeatRunner
         </button>
-        <span className="hidden lg:inline font-mono-tech text-[11px] font-medium text-[var(--top-bar-muted)] whitespace-nowrap truncate">
-          Heat, wind &amp; pacing analysis
-        </span>
       </div>
 
       {/* Desktop navigation + Thermal Eclipse theme switch */}
