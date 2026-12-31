@@ -16,6 +16,7 @@ import {
   WIND_STOPS,
   getWrappedSegmentColor,
   getWrappedSegmentHeightNorm,
+  shadeHex,
   type WrappedColorMode,
   type WrappedSegmentMetrics,
 } from "../../utils/wrappedInsights";
@@ -67,6 +68,7 @@ interface WrappedRouteMapProps {
   segments: DisplaySegment[];
   unrollSegments?: DisplaySegment[] | null;
   unrolled?: boolean;
+  unrollSpanRatio?: number;
   isTrack?: boolean;
   metrics: WrappedSegmentMetrics;
   colorMode: WrappedColorMode;
@@ -82,6 +84,10 @@ interface WrappedRouteMapProps {
   initialPitch?: number;
   initialBearing?: number;
   fitPadding?: WrappedMapPadding;
+  /** Optional segment spotlight mask (true = highlighted, false = dimmed) */
+  highlightMask?: boolean[] | null;
+  /** Optional glow color for highlighted segments */
+  highlightColor?: string | null;
   /** Optional index for the pinned peak/defining marker on flat cards */
   pinIdx?: number | null;
   pinLabel?: string;
@@ -213,11 +219,17 @@ function buildMapLibreData(
   morphOverride: Array<[number, number]>,
   unrollFactor: number,
   isTrack: boolean,
-  maxSegIdx?: number
+  maxSegIdx?: number,
+  options?: {
+    unrollSpanRatio?: number;
+    highlightMask?: boolean[] | null;
+    highlightColor?: string | null;
+  }
 ) {
   const n = segs.length;
   if (n < 2 || morphOverride.length !== n) {
     return {
+      glowFC: { type: "FeatureCollection" as const, features: [] },
       lineFC: { type: "FeatureCollection" as const, features: [] },
       ribbonFC: { type: "FeatureCollection" as const, features: [] },
       startEndFC: { type: "FeatureCollection" as const, features: [] },
@@ -238,12 +250,22 @@ function buildMapLibreData(
   const smoothR = Math.min(6, Math.max(2, Math.floor(n / 28)));
   const smoothH = smoothSeries(rawHeights, smoothR, 2);
 
-  // On 400m tracks when rolled, suppress overlapping 3D ribbon walls; fade them in cleanly on unroll
-  const ribbonOpacity = isTrack ? Math.min(0.94, Math.max(0, (unrollFactor - 0.15) * 1.15)) : 0.94;
-  const widthMul = 1 + unrollFactor * 0.58;
-  const heightMul = (isTrack ? 0.55 + unrollFactor * 0.85 : 1 + unrollFactor * 0.4);
-  const halfWidthDeg = (isTrack ? 0.000075 : 0.000125) * widthMul;
+  // Proportional ribbon width & height when unrolled across the map (matching ThermalMapViewport.tsx)
+  const ratio = Math.max(1, options?.unrollSpanRatio ?? 1);
+  const baseRibbonOpacity = isTrack
+    ? Math.min(0.94, Math.max(0, (unrollFactor - 0.15) * 1.15))
+    : 0.94;
+  const widthMul = 1 + unrollFactor * Math.min(1.5, Math.max(0.65, ratio * 0.45));
+  const heightMul = isTrack
+    ? 0.55 + unrollFactor * 0.95
+    : 1 + unrollFactor * Math.min(1.35, Math.max(0.55, Math.sqrt(ratio) * 0.58));
+  const baseHalfWidthDeg = (isTrack ? 0.000075 : 0.000125) * widthMul;
 
+  const mask =
+    options?.highlightMask && options.highlightMask.length === n ? options.highlightMask : null;
+  const highlightColor = options?.highlightColor ?? null;
+
+  const glowFeatures: GeoFeature[] = [];
   const lineFeatures: GeoFeature[] = [];
   const ribbonFeatures: GeoFeature[] = [];
 
@@ -259,12 +281,42 @@ function buildMapLibreData(
       continue;
     }
 
-    const color = getWrappedSegmentColor(segs[i], i, colorMode, metrics);
-    const heightM = Math.max(8, (smoothH[i] ?? 26) * heightMul);
+    const rawColor = getWrappedSegmentColor(segs[i], i, colorMode, metrics);
+    const isHighlighted = mask ? Boolean(mask[i]) : null;
+    const color = isHighlighted === false ? shadeHex(rawColor, 0.55) : rawColor;
+    const lineOpacity = isHighlighted === true ? 0.98 : isHighlighted === false ? 0.26 : 0.96;
+    const ribbonOpacity =
+      isHighlighted === true
+        ? Math.min(0.98, baseRibbonOpacity * 1.04)
+        : isHighlighted === false
+          ? baseRibbonOpacity * 0.16
+          : baseRibbonOpacity;
+    const baseHeightM = Math.max(8, (smoothH[i] ?? 26) * heightMul);
+    const heightM =
+      isHighlighted === true
+        ? baseHeightM * 1.35
+        : isHighlighted === false
+          ? Math.max(6, baseHeightM * 0.42)
+          : baseHeightM;
+    const halfWidthDeg = isHighlighted === true ? baseHalfWidthDeg * 1.22 : baseHalfWidthDeg;
+
+    if (isHighlighted === true) {
+      glowFeatures.push({
+        type: "Feature",
+        properties: { color: highlightColor ?? rawColor, opacity: 0.58 },
+        geometry: {
+          type: "LineString",
+          coordinates: [
+            [aLon, aLat],
+            [bLon, bLat],
+          ],
+        },
+      });
+    }
 
     lineFeatures.push({
       type: "Feature",
-      properties: { color, opacity: 0.96 },
+      properties: { color, opacity: lineOpacity },
       geometry: {
         type: "LineString",
         coordinates: [
@@ -321,6 +373,7 @@ function buildMapLibreData(
   ];
 
   return {
+    glowFC: { type: "FeatureCollection" as const, features: glowFeatures },
     lineFC: { type: "FeatureCollection" as const, features: lineFeatures },
     ribbonFC: { type: "FeatureCollection" as const, features: ribbonFeatures },
     startEndFC: { type: "FeatureCollection" as const, features: startEndFeatures },
@@ -648,6 +701,7 @@ const LiveMapLibreRoute: React.FC<{
   segments: DisplaySegment[];
   unrollSegments?: DisplaySegment[] | null;
   unrolled?: boolean;
+  unrollSpanRatio?: number;
   isTrack?: boolean;
   metrics: WrappedSegmentMetrics;
   colorMode: WrappedColorMode;
@@ -659,6 +713,8 @@ const LiveMapLibreRoute: React.FC<{
   initialPitch?: number;
   initialBearing?: number;
   fitPadding?: WrappedMapPadding;
+  highlightMask?: boolean[] | null;
+  highlightColor?: string | null;
   markers?: WrappedMapMarker[];
   focusCamera?: WrappedFocusCamera | null;
   windFlow?: { fromDeg: number; speedMs: number; tint?: string } | null;
@@ -668,6 +724,7 @@ const LiveMapLibreRoute: React.FC<{
   segments,
   unrollSegments = null,
   unrolled = false,
+  unrollSpanRatio = 1,
   isTrack = false,
   metrics,
   colorMode,
@@ -679,6 +736,8 @@ const LiveMapLibreRoute: React.FC<{
   initialPitch,
   initialBearing = -14,
   fitPadding,
+  highlightMask = null,
+  highlightColor = null,
   markers = [],
   focusCamera = null,
   windFlow = null,
@@ -719,6 +778,16 @@ const LiveMapLibreRoute: React.FC<{
   onRun3dProgressRef.current = onRun3dProgress;
   const baseBearingRef = useRef(initialBearing);
   baseBearingRef.current = initialBearing;
+  const fitPaddingRef = useRef(fitPadding);
+  fitPaddingRef.current = fitPadding;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const unrollSpanRatioRef = useRef(unrollSpanRatio);
+  unrollSpanRatioRef.current = unrollSpanRatio;
+  const highlightMaskRef = useRef(highlightMask);
+  highlightMaskRef.current = highlightMask;
+  const highlightColorRef = useRef(highlightColor);
+  highlightColorRef.current = highlightColor;
 
   const syncProjectedMarkers = useCallback(() => {
     const map = mapRef.current;
@@ -762,9 +831,15 @@ const LiveMapLibreRoute: React.FC<{
         coords,
         factor,
         isTrackRef.current,
-        maxSegIdx
+        maxSegIdx,
+        {
+          unrollSpanRatio: unrollSpanRatioRef.current,
+          highlightMask: highlightMaskRef.current,
+          highlightColor: highlightColorRef.current,
+        }
       );
       try {
+        (map.getSource("w-glow") as GeoJSONSource | undefined)?.setData(data.glowFC as GeoDataArg);
         (map.getSource("w-line") as GeoJSONSource | undefined)?.setData(data.lineFC as GeoDataArg);
         (map.getSource("w-ribbon") as GeoJSONSource | undefined)?.setData(data.ribbonFC as GeoDataArg);
         (map.getSource("w-se") as GeoJSONSource | undefined)?.setData(data.startEndFC as GeoDataArg);
@@ -795,12 +870,18 @@ const LiveMapLibreRoute: React.FC<{
       rolledCoords,
       0,
       isTrackRef.current,
-      cameraMotion === "run3d" ? Math.max(2, Math.floor(rolledCoords.length * 0.04)) : undefined
+      cameraMotion === "run3d" ? Math.max(2, Math.floor(rolledCoords.length * 0.04)) : undefined,
+      {
+        unrollSpanRatio: unrollSpanRatioRef.current,
+        highlightMask: highlightMaskRef.current,
+        highlightColor: highlightColorRef.current,
+      }
     );
 
     let map: MapLibreMap | null = null;
     try {
       const sources: StyleSpecification["sources"] = {
+        "w-glow": { type: "geojson", data: initData.glowFC as GeoDataArg },
         "w-line": { type: "geojson", data: initData.lineFC as GeoDataArg },
         "w-ribbon": { type: "geojson", data: initData.ribbonFC as GeoDataArg },
         "w-se": { type: "geojson", data: initData.startEndFC as GeoDataArg },
@@ -836,6 +917,18 @@ const LiveMapLibreRoute: React.FC<{
         );
       }
       layers.push(
+        {
+          id: "w-highlight-glow",
+          type: "line",
+          source: "w-glow",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": ["get", "color"],
+            "line-width": 24,
+            "line-blur": 10,
+            "line-opacity": ["get", "opacity"],
+          },
+        },
         {
           id: "w-shadow",
           type: "line",
@@ -951,11 +1044,11 @@ const LiveMapLibreRoute: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segments]);
 
-  // Re-push colors & pins whenever state updates
+  // Re-push colors, highlights & pins whenever state updates
   useEffect(() => {
     if (!styleReady || cameraMotion === "run3d") return;
     pushSources(morphCoordsRef.current, morphFactorRef.current);
-  }, [styleReady, colorMode, markers, isTrack, cameraMotion, pushSources]);
+  }, [styleReady, colorMode, markers, isTrack, cameraMotion, highlightMask, highlightColor, unrollSpanRatio, pushSources]);
 
   // Ambient 3D orbit & live progressive 3D Run chase-camera choreography
   useEffect(() => {
@@ -977,11 +1070,13 @@ const LiveMapLibreRoute: React.FC<{
       const tick = (ts: number) => {
         const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
         lastTs = ts;
-        elapsed += dt;
-        try {
-          map.setBearing((startBearing + elapsed * 10.5) % 360);
-        } catch {
-          return;
+        if (!pausedRef.current) {
+          elapsed += dt;
+          try {
+            map.setBearing((startBearing + elapsed * 10.5) % 360);
+          } catch {
+            return;
+          }
         }
         rafId = window.requestAnimationFrame(tick);
       };
@@ -1015,6 +1110,10 @@ const LiveMapLibreRoute: React.FC<{
     const tick = (ts: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
       lastTs = ts;
+      if (pausedRef.current && !finished) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
+      }
       elapsed = Math.min(duration, elapsed + dt);
       const frac = Math.max(0.03, Math.min(1, elapsed / duration));
       const tipIdx = Math.max(1, Math.min(n - 1, Math.floor(frac * (n - 1))));
@@ -1087,12 +1186,10 @@ const LiveMapLibreRoute: React.FC<{
     const targetBounds = computeSegBounds(destCoords, undefined, isTrackRef.current);
     if (targetBounds) {
       map.fitBounds(targetBounds, {
-        padding: unrolled
-          ? { top: 68, bottom: 136, left: 36, right: 36 }
-          : { top: 64, bottom: 132, left: 48, right: 48 },
-        pitch: unrolled ? 54 : isTrackRef.current ? 38 : 50,
-        bearing: unrolled ? 0 : -14,
-        maxZoom: !unrolled && isTrackRef.current ? 17.6 : 15.6,
+        padding: fitPaddingRef.current ?? { top: 96, bottom: 225, left: 42, right: 42 },
+        pitch: unrolled ? 50 : isTrackRef.current ? 38 : 50,
+        bearing: unrolled ? 0 : baseBearingRef.current,
+        maxZoom: unrolled ? 14.8 : isTrackRef.current ? 17.6 : 15.6,
         duration: prefersReduced ? 0 : 1200,
       });
     }
@@ -1267,6 +1364,7 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
   segments,
   unrollSegments = null,
   unrolled = false,
+  unrollSpanRatio = 1,
   isTrack = false,
   metrics,
   colorMode,
@@ -1279,6 +1377,8 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
   initialPitch,
   initialBearing = -14,
   fitPadding,
+  highlightMask = null,
+  highlightColor = null,
   pinIdx = null,
   pinLabel,
   markers,
@@ -1294,6 +1394,7 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
         segments={segments}
         unrollSegments={unrollSegments}
         unrolled={unrolled}
+        unrollSpanRatio={unrollSpanRatio}
         isTrack={isTrack}
         metrics={metrics}
         colorMode={colorMode}
@@ -1305,6 +1406,8 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
         initialPitch={initialPitch}
         initialBearing={initialBearing}
         fitPadding={fitPadding}
+        highlightMask={highlightMask}
+        highlightColor={highlightColor}
         markers={markers}
         focusCamera={focusCamera}
         windFlow={windFlow}

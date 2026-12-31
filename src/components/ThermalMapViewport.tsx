@@ -4893,6 +4893,8 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         {colorMode === "effort" && (
           <div className="flex items-center justify-between w-full gap-2 tabular-nums">
             <div className="flex items-center gap-2">
+              <span className="text-[var(--fixed-white)] font-bold">Effort</span>
+              <span className="opacity-45" aria-hidden="true">·</span>
               <span>Easy</span>
               <div
                 className="w-[100px] sm:w-[170px] h-3 sm:h-2.5 border border-[var(--grey-mid)]"

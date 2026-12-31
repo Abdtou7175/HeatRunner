@@ -26,7 +26,6 @@ import {
   SlideNextTime,
   SlidePace,
   SlideRepeats,
-  SlideSweat,
 } from "./WrappedStatSlides";
 import { SlideCardio, SlideFitness } from "./WrappedTrendSlides";
 import { WRAPPED_EASE } from "./WrappedUI";
@@ -243,12 +242,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
     deck.push({
       id: "unroll",
-      bg: "#0a0b0e",
+      bg: "#0e1015",
       waveA: "#ff5a1f",
       waveB: "#e4daad",
       intensity: 0,
       isLight: false,
-      durationSec: 6.0,
+      durationSec: 6.5,
       render: (d) => <SlideUnroll data={d} paused={manualPaused} />,
     });
 
@@ -260,7 +259,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         waveB: "#bae6fd",
         intensity: 0,
         isLight: false,
-        durationSec: 5.0,
+        durationSec: 10.8,
         render: (d) => <SlideWind3D data={d} paused={manualPaused} />,
       });
     }
@@ -294,26 +293,13 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     if (insights.hr.hasHr && insights.hr.maxHr != null) {
       deck.push({
         id: "heart",
-        bg: "#e6193c",
-        waveA: "#fff8f5",
-        waveB: "#fff8f5",
-        intensity: 0.04,
+        bg: "#14070c",
+        waveA: "#fb7185",
+        waveB: "#e11d48",
+        intensity: 0,
         isLight: false,
-        durationSec: 4.5,
-        render: (d) => <SlideHeart data={d} />,
-      });
-    }
-
-    if (insights.waterBottles >= 0.8) {
-      deck.push({
-        id: "sweat",
-        bg: "#00c2e0",
-        waveA: "#090909",
-        waveB: "#090909",
-        intensity: 0.04,
-        isLight: true,
-        durationSec: 4.2,
-        render: (d) => <SlideSweat data={d} />,
+        durationSec: 5.5,
+        render: (d) => <SlideHeart data={d} paused={manualPaused} />,
       });
     }
 

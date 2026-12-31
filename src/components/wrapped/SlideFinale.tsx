@@ -2,9 +2,15 @@ import React from "react";
 import { motion } from "motion/react";
 import { ArrowRight, RotateCcw, Share2 } from "lucide-react";
 import type { DisciplineMode } from "../../types/telemetry";
-import type { WrappedInsightsData } from "../../utils/wrappedInsights";
+import {
+  EFFORT_STOPS,
+  stopsToCssGradient,
+  type WrappedInsightsData,
+} from "../../utils/wrappedInsights";
 import { WrappedRouteMap } from "./WrappedRouteMap";
-import { WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
+import { RibbonScaleLegend, WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
+
+const EFFORT_GRADIENT = stopsToCssGradient(EFFORT_STOPS);
 
 interface SlideFinaleProps {
   data: WrappedInsightsData;
@@ -58,6 +64,14 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
             className="border-0"
           />
         </div>
+
+        <RibbonScaleLegend
+          title="Effort"
+          leftLabel="Easy"
+          rightLabel="Hard"
+          gradient={EFFORT_GRADIENT}
+          tone="dark"
+        />
 
         <div className="text-center">
           <p className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.1em] text-white/45">

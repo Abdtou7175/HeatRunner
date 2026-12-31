@@ -567,6 +567,25 @@ export interface NextWindowSuggestion {
   headline: string;
 }
 
+export interface WindRegionStretch {
+  kind: "headwind" | "tailwind";
+  startIdx: number;
+  endIdx: number;
+  midIdx: number;
+  startKm: number;
+  endKm: number;
+  lengthM: number;
+}
+
+export interface WindRegionsSummary {
+  headwindMask: boolean[];
+  tailwindMask: boolean[];
+  bestHeadwind: WindRegionStretch | null;
+  bestTailwind: WindRegionStretch | null;
+  headwindPct: number;
+  tailwindPct: number;
+}
+
 export interface WrappedInsightsData {
   cleanTitle: string;
   distanceKm: number;
@@ -606,6 +625,208 @@ export interface WrappedInsightsData {
   fluidLossL: number;
   waterBottles: number;
   hourlyWbgt24: number[];
+  windRegions: WindRegionsSummary;
+}
+
+function detectWindRegions(segments: DisplaySegment[]): WindRegionsSummary {
+  const n = segments.length;
+  const empty: WindRegionsSummary = {
+    headwindMask: new Array<boolean>(n).fill(false),
+    tailwindMask: new Array<boolean>(n).fill(false),
+    bestHeadwind: null,
+    bestTailwind: null,
+    headwindPct: 0,
+    tailwindPct: 0,
+  };
+  if (n < 4) return empty;
+
+  const isHead = segments.map((s) => s.windAlign <= -0.22);
+  const isTail = segments.map((s) => s.windAlign >= 0.22 || s.deadzone);
+
+  // Bridge short 1-2 segment gaps (corners / brief GPS jitters)
+  const bridgeGaps = (flags: boolean[]) => {
+    const out = flags.slice();
+    for (let i = 1; i < n - 1; i++) {
+      if (!out[i] && out[i - 1] && out[i + 1]) {
+        out[i] = true;
+      } else if (
+        i < n - 2 &&
+        !out[i] &&
+        !out[i + 1] &&
+        out[i - 1] &&
+        out[i + 2]
+      ) {
+        out[i] = true;
+        out[i + 1] = true;
+      }
+    }
+    return out;
+  };
+
+  const headBridged = bridgeGaps(isHead);
+  const tailBridged = bridgeGaps(isTail);
+
+  const extractRuns = (
+    flags: boolean[],
+    kind: "headwind" | "tailwind"
+  ): Array<WindRegionStretch & { score: number }> => {
+    const runs: Array<WindRegionStretch & { score: number }> = [];
+    let i = 0;
+    while (i < n) {
+      if (!flags[i]) {
+        i++;
+        continue;
+      }
+      let j = i;
+      let lengthM = 0;
+      let sumVapp = 0;
+      let sumDz = 0;
+      while (j < n && flags[j]) {
+        const seg = segments[j];
+        lengthM += seg.dist_m && seg.dist_m > 0 ? seg.dist_m : 50;
+        sumVapp += seg.v_app_ms;
+        sumDz += seg.deadzone ? 1 : 0;
+        j++;
+      }
+      const endIdx = j - 1;
+      const segCount = endIdx - i + 1;
+      if (segCount >= 3 || lengthM >= 120) {
+        const meanVapp = sumVapp / segCount;
+        const startKm = Number((segments[i].cumDistM / 1000).toFixed(1));
+        const endSeg = segments[endIdx];
+        const endKm = Number(
+          ((endSeg.cumDistM + (endSeg.dist_m && endSeg.dist_m > 0 ? endSeg.dist_m : 50)) / 1000).toFixed(1)
+        );
+        const midIdx = Math.round((i + endIdx) / 2);
+        const score =
+          kind === "headwind"
+            ? lengthM * Math.max(0.5, meanVapp)
+            : lengthM * (Math.max(0.4, 5.5 - Math.min(5.0, meanVapp)) + (sumDz / segCount) * 2.5);
+        runs.push({
+          kind,
+          startIdx: i,
+          endIdx,
+          midIdx,
+          startKm,
+          endKm,
+          lengthM: Math.round(lengthM),
+          score,
+        });
+      }
+      i = j;
+    }
+    return runs;
+  };
+
+  const headRuns = extractRuns(headBridged, "headwind");
+  const tailRuns = extractRuns(tailBridged, "tailwind");
+
+  const headwindMask = new Array<boolean>(n).fill(false);
+  const tailwindMask = new Array<boolean>(n).fill(false);
+
+  for (const r of headRuns) {
+    for (let k = r.startIdx; k <= r.endIdx; k++) headwindMask[k] = true;
+  }
+  for (const r of tailRuns) {
+    for (let k = r.startIdx; k <= r.endIdx; k++) tailwindMask[k] = true;
+  }
+
+  let bestHeadwind: WindRegionStretch | null =
+    headRuns.length > 0
+      ? (() => {
+          const { score: _s, ...rest } = headRuns.reduce((a, b) => (b.score > a.score ? b : a));
+          return rest;
+        })()
+      : null;
+  let bestTailwind: WindRegionStretch | null =
+    tailRuns.length > 0
+      ? (() => {
+          const { score: _s, ...rest } = tailRuns.reduce((a, b) => (b.score > a.score ? b : a));
+          return rest;
+        })()
+      : null;
+
+  // Fallback when route wind is mixed/crosswind but airflow clearly varies
+  let minVapp = Infinity;
+  let maxVapp = -Infinity;
+  let minVIdx = 0;
+  let maxVIdx = 0;
+  for (let i = 0; i < n; i++) {
+    const v = segments[i].v_app_ms;
+    if (v < minVapp) {
+      minVapp = v;
+      minVIdx = i;
+    }
+    if (v > maxVapp) {
+      maxVapp = v;
+      maxVIdx = i;
+    }
+  }
+  const hasAirflowSpread = maxVapp - minVapp >= 0.8;
+  const winHalf = Math.max(2, Math.floor(n * 0.1));
+
+  if (!bestHeadwind && hasAirflowSpread) {
+    const startIdx = Math.max(0, maxVIdx - winHalf);
+    const endIdx = Math.min(n - 1, maxVIdx + winHalf);
+    let lengthM = 0;
+    for (let k = startIdx; k <= endIdx; k++) {
+      headwindMask[k] = true;
+      const dm = segments[k].dist_m ?? 0;
+      lengthM += dm > 0 ? dm : 50;
+    }
+    const endSeg = segments[endIdx];
+    bestHeadwind = {
+      kind: "headwind",
+      startIdx,
+      endIdx,
+      midIdx: Math.round((startIdx + endIdx) / 2),
+      startKm: Number((segments[startIdx].cumDistM / 1000).toFixed(1)),
+      endKm: Number(
+        ((endSeg.cumDistM + (endSeg.dist_m && endSeg.dist_m > 0 ? endSeg.dist_m : 50)) / 1000).toFixed(1)
+      ),
+      lengthM: Math.round(lengthM),
+    };
+  }
+
+  if (!bestTailwind && hasAirflowSpread) {
+    const startIdx = Math.max(0, minVIdx - winHalf);
+    const endIdx = Math.min(n - 1, minVIdx + winHalf);
+    const overlapsBestHead =
+      bestHeadwind != null &&
+      !(endIdx < bestHeadwind.startIdx || startIdx > bestHeadwind.endIdx);
+    if (!overlapsBestHead) {
+      let lengthM = 0;
+      for (let k = startIdx; k <= endIdx; k++) {
+        tailwindMask[k] = true;
+        const dm = segments[k].dist_m ?? 0;
+        lengthM += dm > 0 ? dm : 50;
+      }
+      const endSeg = segments[endIdx];
+      bestTailwind = {
+        kind: "tailwind",
+        startIdx,
+        endIdx,
+        midIdx: Math.round((startIdx + endIdx) / 2),
+        startKm: Number((segments[startIdx].cumDistM / 1000).toFixed(1)),
+        endKm: Number(
+          ((endSeg.cumDistM + (endSeg.dist_m && endSeg.dist_m > 0 ? endSeg.dist_m : 50)) / 1000).toFixed(1)
+        ),
+        lengthM: Math.round(lengthM),
+      };
+    }
+  }
+
+  const headwindPct = Math.round((headwindMask.filter(Boolean).length / n) * 100);
+  const tailwindPct = Math.round((tailwindMask.filter(Boolean).length / n) * 100);
+
+  return {
+    headwindMask,
+    tailwindMask,
+    bestHeadwind,
+    bestTailwind,
+    headwindPct,
+    tailwindPct,
+  };
 }
 
 function interpolateHourly(arr: number[], hourFloat: number): number {
@@ -1459,5 +1680,6 @@ export function computeWrappedInsights(params: {
     fluidLossL,
     waterBottles,
     hourlyWbgt24,
+    windRegions: detectWindRegions(geometry.segments),
   };
 }
