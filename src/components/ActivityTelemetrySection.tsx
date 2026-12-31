@@ -261,7 +261,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
             </h2>
           </div>
 
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap">
+          <div className="flex flex-wrap items-center gap-1.5">
             {channels.filter((ch) => ch.available).map((ch) => {
               const active = activeChannels[ch.key];
               return (
@@ -305,11 +305,9 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                       : "--"
                     : ch.key === "pace"
                       ? formatSpeedMetric(analysis.meanSpeedMs, mode)
-                      : ch.key === "hr" && analysis.hrMean
-                        ? `${analysis.hrMean} bpm`
-                        : ch.key === "cadence" && analysis.cadenceMean
-                          ? `${analysis.cadenceMean} ${analysis.cadenceUnit}`
-                          : `${ch.formatVal(rawMin)} – ${ch.formatVal(rawMax)}`}
+                      : ch.key === "cadence" && analysis.cadenceMean
+                        ? `${analysis.cadenceMean} ${analysis.cadenceUnit}`
+                        : `${ch.formatVal(rawMin)} – ${ch.formatVal(rawMax)}`}
                 </strong>
               </div>
             );

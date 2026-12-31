@@ -152,8 +152,6 @@ export const WrappedFluidCanvas: React.FC<WrappedFluidCanvasProps> = ({
     // Smoothly interpolated RGB triplets so slide mood transitions never snap
     let curA = hexToRgb(propsRef.current.waveColorA);
     let curB = hexToRgb(propsRef.current.waveColorB);
-    let curGA = hexToRgb(propsRef.current.glowColorA);
-    let curGB = hexToRgb(propsRef.current.glowColorB);
     let curBg = hexToRgb(propsRef.current.bgHex);
 
     let simTime = 0;
@@ -165,15 +163,11 @@ export const WrappedFluidCanvas: React.FC<WrappedFluidCanvasProps> = ({
         const p = propsRef.current;
         const targetA = hexToRgb(p.waveColorA);
         const targetB = hexToRgb(p.waveColorB);
-        const targetGA = hexToRgb(p.glowColorA);
-        const targetGB = hexToRgb(p.glowColorB);
         const targetBg = hexToRgb(p.bgHex);
         const blend = 1 - Math.exp(-dt * 5.2);
         for (let c = 0; c < 3; c++) {
           curA[c] += (targetA[c] - curA[c]) * blend;
           curB[c] += (targetB[c] - curB[c]) * blend;
-          curGA[c] += (targetGA[c] - curGA[c]) * blend;
-          curGB[c] += (targetGB[c] - curGB[c]) * blend;
           curBg[c] += (targetBg[c] - curBg[c]) * blend;
         }
 
@@ -199,33 +193,10 @@ export const WrappedFluidCanvas: React.FC<WrappedFluidCanvasProps> = ({
 
         const parX = pointer.active ? pointer.nx * 20 : 0;
         const parY = pointer.active ? pointer.ny * 14 : 0;
-        const maxDim = Math.max(width, height);
 
-        // 0. Lush drifting multi-stop radial color blooms (GPU-cheap giant radial gradients)
-        const go = Math.max(0, Math.min(0.9, Number.isFinite(p.glowOpacity) ? p.glowOpacity : 0.55));
-        if (go > 0.01) {
-          const g1x = width * (0.72 + Math.sin(simTime * 0.28) * 0.14) - parX * 0.6;
-          const g1y = height * (0.28 + Math.cos(simTime * 0.22) * 0.12) - parY * 0.6;
-          const g1r = maxDim * (0.58 + 0.06 * hrPulse);
-          const grad1 = ctx.createRadialGradient(g1x, g1y, 0, g1x, g1y, g1r);
-          grad1.addColorStop(0, `rgba(${curGA[0] | 0}, ${curGA[1] | 0}, ${curGA[2] | 0}, ${(go * 0.92).toFixed(3)})`);
-          grad1.addColorStop(0.5, `rgba(${curGA[0] | 0}, ${curGA[1] | 0}, ${curGA[2] | 0}, ${(go * 0.28).toFixed(3)})`);
-          grad1.addColorStop(1, `rgba(${curGA[0] | 0}, ${curGA[1] | 0}, ${curGA[2] | 0}, 0)`);
-          ctx.fillStyle = grad1;
-          ctx.fillRect(0, 0, width, height);
+        // Flat Swiss aesthetic: zero blurry radial glow blooms — crisp directional contour lines & streamlines only
 
-          const g2x = width * (0.2 + Math.cos(simTime * 0.24) * 0.14) + parX * 0.5;
-          const g2y = height * (0.8 + Math.sin(simTime * 0.3) * 0.1) + parY * 0.5;
-          const g2r = maxDim * 0.56;
-          const grad2 = ctx.createRadialGradient(g2x, g2y, 0, g2x, g2y, g2r);
-          grad2.addColorStop(0, `rgba(${curGB[0] | 0}, ${curGB[1] | 0}, ${curGB[2] | 0}, ${(go * 0.78).toFixed(3)})`);
-          grad2.addColorStop(0.55, `rgba(${curGB[0] | 0}, ${curGB[1] | 0}, ${curGB[2] | 0}, ${(go * 0.22).toFixed(3)})`);
-          grad2.addColorStop(1, `rgba(${curGB[0] | 0}, ${curGB[1] | 0}, ${curGB[2] | 0}, 0)`);
-          ctx.fillStyle = grad2;
-          ctx.fillRect(0, 0, width, height);
-        }
-
-        // 1. Bolder layered harmonic fluid contour ribbons
+        // 1. Subtle crisp harmonic contour lines
         const waveLayers = width < 640 ? 6 : 8;
         const stepX = width < 640 ? 28 : 22;
         const baseIntensity = Number.isFinite(p.intensity) ? Math.max(0.05, Math.min(0.65, p.intensity)) : 0.28;

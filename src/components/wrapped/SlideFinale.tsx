@@ -2,7 +2,6 @@ import React from "react";
 import { motion } from "motion/react";
 import { ArrowRight, RotateCcw, Share2 } from "lucide-react";
 import type { DisciplineMode } from "../../types/telemetry";
-import { formatElapsedTime } from "../../utils/heatInsights";
 import type { WrappedInsightsData } from "../../utils/wrappedInsights";
 import { WrappedRouteMap } from "./WrappedRouteMap";
 import { WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
@@ -11,6 +10,8 @@ interface SlideFinaleProps {
   data: WrappedInsightsData;
   mode: DisciplineMode;
   dateLabel: string;
+  skipAuto: boolean;
+  onToggleSkipAuto: () => void;
   onShareCard: () => void;
   onOpenDashboard: () => void;
   onReplay: () => void;
@@ -19,100 +20,94 @@ interface SlideFinaleProps {
 export const SlideFinale: React.FC<SlideFinaleProps> = ({
   data,
   dateLabel,
+  skipAuto,
+  onToggleSkipAuto,
   onShareCard,
   onOpenDashboard,
   onReplay,
 }) => {
-  const ctlDeltaStr = data.fitness
-    ? Math.abs(data.fitness.ctlDelta) < 0.05
-      ? "Steady"
-      : `${data.fitness.ctlDelta >= 0 ? "+" : ""}${data.fitness.ctlDelta.toFixed(1)}`
-    : null;
-
-  const thirdStat = data.hr.hasHr && data.hr.maxHr != null
-    ? { label: "Peak HR", value: `${data.hr.maxHr} bpm` }
-    : ctlDeltaStr
-      ? { label: "Fitness", value: ctlDeltaStr }
-      : { label: "Time", value: formatElapsedTime(data.durationSec) };
+  const thirdRow =
+    data.routeHistory && !data.routeHistory.isRouteDebut
+      ? { label: "This route", value: `${data.routeHistory.timesRunTotal}×` }
+      : data.hr.hasHr && data.hr.maxHr != null
+        ? { label: "Peak heart", value: `${data.hr.maxHr}` }
+        : { label: "Outside", value: `${Math.round(data.airTempC)}°` };
 
   return (
-    <div className="h-full w-full overflow-hidden px-6 sm:px-12 pt-[calc(5rem+env(safe-area-inset-top,0px))] pb-[calc(1.6rem+env(safe-area-inset-bottom,0px))] flex items-center justify-center">
-      <div className="w-full max-w-4xl mx-auto flex flex-col items-center gap-5 sm:gap-7 min-h-0">
-        {/* Clean keepsake poster card */}
-        <motion.div
-          initial={{ opacity: 0, y: 18, scale: 0.98 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ ...WRAPPED_SPRING }}
-          className="w-full flex flex-col md:grid md:grid-cols-12 border border-white/20 bg-[#0f1014] overflow-hidden"
-        >
-          <div className="h-[22vh] sm:h-[26vh] md:h-auto md:min-h-[280px] md:col-span-5 p-3 bg-[#0a0b0d]">
-            <WrappedRouteMap
-              segments={data.geometry.segments}
-              metrics={data.metrics}
-              colorMode="effort"
-              variant="card"
-              replayKey="finale"
-            />
+    <div className="h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center justify-center gap-6 sm:gap-8">
+      {/* Minimal Spotify-Wrapped-style keepsake receipt — frameless, airy, 3 crisp rows */}
+      <motion.div
+        initial={{ opacity: 0, y: 20, scale: 0.96 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ ...WRAPPED_SPRING }}
+        className="w-full max-w-sm flex flex-col items-center gap-5"
+      >
+        <div className="w-full h-[24vh] sm:h-[26vh] min-h-[155px] max-h-[210px]">
+          <WrappedRouteMap
+            segments={data.geometry.segments}
+            isTrack={data.isTrack}
+            metrics={data.metrics}
+            colorMode="effort"
+            variant="interactive"
+            basemap="none"
+            bgHex="#090909"
+            cameraMotion="orbit"
+            initialPitch={48}
+            initialBearing={-16}
+            fitPadding={{ top: 20, bottom: 20, left: 26, right: 26 }}
+            className="border-0"
+          />
+        </div>
+
+        <div className="text-center">
+          <p className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.1em] text-white/45">
+            {dateLabel}
+          </p>
+          <h2 className="mt-1 font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-[-0.04em] text-white">
+            {data.cleanTitle}
+          </h2>
+        </div>
+
+        <div className="w-full flex flex-col gap-3 pt-4 border-t border-white/15">
+          <div className="flex items-baseline justify-between gap-4">
+            <span className="text-sm font-medium text-white/55">Distance</span>
+            <strong className="font-display text-2xl font-extrabold text-white tabular-nums leading-none">
+              {data.distanceLabel}
+            </strong>
           </div>
-
-          <div className="md:col-span-7 p-5 sm:p-8 flex flex-col justify-between gap-5 sm:gap-7 border-t md:border-t-0 md:border-l border-white/15">
-            <div>
-              <p className="font-mono-tech text-[11px] font-semibold text-white/50">
-                {dateLabel} · {data.cleanTitle}
-              </p>
-              <h2 className="mt-1 font-display font-extrabold text-[clamp(1.85rem,4.5vw,3rem)] leading-[0.94] tracking-[-0.035em] text-white uppercase text-balance">
-                {data.archetype.title}
-              </h2>
-            </div>
-
-            <div className="grid grid-cols-3 gap-4 sm:gap-6 pt-4 border-t border-white/15">
-              <div>
-                <span className="block font-mono-tech text-[10px] font-bold uppercase tracking-[0.08em] text-white/50">
-                  Distance
-                </span>
-                <strong className="mt-1 block font-display font-extrabold text-xl sm:text-3xl text-white tabular-nums leading-none">
-                  {data.distanceLabel}
-                </strong>
-              </div>
-
-              <div>
-                <span className="block font-mono-tech text-[10px] font-bold uppercase tracking-[0.08em] text-white/50">
-                  Cool pace
-                </span>
-                <strong className="mt-1 block font-display font-extrabold text-xl sm:text-3xl text-[#e4daad] tabular-nums leading-none">
-                  {data.effort.coolPaceLabel}
-                </strong>
-              </div>
-
-              <div>
-                <span className="block font-mono-tech text-[10px] font-bold uppercase tracking-[0.08em] text-white/50">
-                  {thirdStat.label}
-                </span>
-                <strong className="mt-1 block font-display font-extrabold text-xl sm:text-3xl text-[#f8521e] tabular-nums leading-none">
-                  {thirdStat.value}
-                </strong>
-              </div>
-            </div>
+          <div className="flex items-baseline justify-between gap-4">
+            <span className="text-sm font-medium text-white/55">Cool-day pace</span>
+            <strong className="font-display text-2xl font-extrabold text-[#d8ff4a] tabular-nums leading-none whitespace-nowrap">
+              {data.effort.coolPaceLabel}
+            </strong>
           </div>
-        </motion.div>
+          <div className="flex items-baseline justify-between gap-4">
+            <span className="text-sm font-medium text-white/55">{thirdRow.label}</span>
+            <strong className="font-display text-2xl font-extrabold text-[#ff5a1f] tabular-nums leading-none">
+              {thirdRow.value}
+            </strong>
+          </div>
+        </div>
+      </motion.div>
 
-        {/* Minimal finale actions */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, delay: 0.14, ease: WRAPPED_EASE }}
-          className="w-full flex flex-col sm:flex-row items-center justify-center gap-3"
-        >
+      {/* Clean minimal actions */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4, delay: 0.16, ease: WRAPPED_EASE }}
+        className="w-full max-w-sm flex flex-col gap-2.5"
+      >
+        <div className="grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onShareCard();
             }}
-            className="w-full sm:w-auto min-h-[44px] px-6 bg-[#f8521e] text-[#090909] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-[#ff6a38] transition-colors"
+            className="min-h-[46px] px-4 bg-[#f15007] text-[#090909] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-[#ff6521] transition-colors"
           >
             <Share2 className="w-4 h-4" strokeWidth={2.4} />
-            <span>Share card</span>
+            <span>Share</span>
           </button>
 
           <button
@@ -121,25 +116,40 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
               e.stopPropagation();
               onOpenDashboard();
             }}
-            className="w-full sm:w-auto min-h-[44px] px-6 bg-[#f5f5f3] text-[#090909] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-white transition-colors"
+            className="min-h-[46px] px-4 bg-[#f5f2eb] text-[#090909] font-display text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer hover:bg-white transition-colors"
           >
-            <span>Back to Dashboard</span>
+            <span>Dashboard</span>
             <ArrowRight className="w-4 h-4" strokeWidth={2.4} />
           </button>
+        </div>
 
+        <div className="flex items-center justify-between pt-1">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onReplay();
             }}
-            className="min-h-[40px] px-3 text-white/60 hover:text-white font-mono-tech text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            className="min-h-[36px] text-white/55 hover:text-white font-mono-tech text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" strokeWidth={2.2} />
             <span>Watch again</span>
           </button>
-        </motion.div>
-      </div>
+
+          <label
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1.5 font-mono-tech text-[11px] text-white/45 hover:text-white/75 cursor-pointer select-none"
+          >
+            <input
+              type="checkbox"
+              checked={skipAuto}
+              onChange={onToggleSkipAuto}
+              className="accent-[#f15007] cursor-pointer"
+            />
+            <span>Don&apos;t auto-open</span>
+          </label>
+        </div>
+      </motion.div>
     </div>
   );
 };

@@ -8,15 +8,27 @@ import type {
   RouteSegment,
   SimulateResponse,
 } from "../../types/telemetry";
-import { computeWrappedInsights } from "../../utils/wrappedInsights";
-import { SlideEffort } from "./SlideEffort";
+import {
+  computeWrappedInsights,
+  getSkipWrappedAuto,
+  setSkipWrappedAuto,
+  type WrappedInsightsData,
+} from "../../utils/wrappedInsights";
 import { SlideFinale } from "./SlideFinale";
-import { SlideFitness } from "./SlideFitness";
-import { SlideIntro } from "./SlideIntro";
-import { SlideMapShowcase } from "./SlideMapShowcase";
-import { SlideVo2Trends } from "./SlideVo2Trends";
+import { Slide3DRun, SlideUnroll, SlideWind3D } from "./Wrapped3DSlides";
 import { WrappedFluidCanvas } from "./WrappedFluidCanvas";
 import { WrappedProgressBar } from "./WrappedProgressBar";
+import {
+  SlideCompare,
+  SlideHeart,
+  SlideHeat,
+  SlideIntro,
+  SlideNextTime,
+  SlidePace,
+  SlideRepeats,
+  SlideSweat,
+} from "./WrappedStatSlides";
+import { SlideCardio, SlideFitness } from "./WrappedTrendSlides";
 import { WRAPPED_EASE } from "./WrappedUI";
 
 interface RunWrappedOverlayProps {
@@ -35,9 +47,16 @@ interface RunWrappedOverlayProps {
   onShareCard: () => void;
 }
 
-const TOTAL_SLIDES = 8;
-// Calm, cinematic pacing per slide; Slide 8 rests
-const SLIDE_DURATIONS_SEC = [5.5, 6.5, 7.8, 6.8, 9.2, 9.5, 7.2, 999];
+type SlideDef = {
+  id: string;
+  bg: string;
+  waveA: string;
+  waveB: string;
+  intensity: number;
+  isLight: boolean;
+  durationSec: number;
+  render: (insights: WrappedInsightsData) => React.ReactNode;
+};
 
 function formatDateBadge(iso: string): string {
   if (!iso || iso.length < 10) return iso;
@@ -48,17 +67,6 @@ function formatDateBadge(iso: string): string {
     day: "numeric",
     year: "numeric",
   });
-}
-
-interface SlidePalette {
-  bg: string;
-  waveA: string;
-  waveB: string;
-  glowA: string;
-  glowB: string;
-  glowOpacity: number;
-  intensity: number;
-  isLight: boolean;
 }
 
 interface ErrorBoundaryState {
@@ -76,7 +84,7 @@ class WrappedErrorBoundary extends React.Component<
   }
 
   componentDidCatch() {
-    // Keep dashboard safe
+    // Keep dashboard safe if a single slide throws
   }
 
   render() {
@@ -84,7 +92,7 @@ class WrappedErrorBoundary extends React.Component<
       return (
         <div className="h-full w-full flex flex-col items-center justify-center px-6 text-center gap-4">
           <p className="font-display font-extrabold text-2xl sm:text-3xl text-white">
-            Something hiccuped on this slide.
+            Something went wrong on this slide.
           </p>
           <button
             type="button"
@@ -92,7 +100,7 @@ class WrappedErrorBoundary extends React.Component<
               this.setState({ hasError: false });
               this.props.onClose();
             }}
-            className="min-h-[44px] px-5 bg-[#f8521e] text-[#090909] font-display text-sm font-extrabold cursor-pointer"
+            className="min-h-[44px] px-5 bg-[#f15007] text-[#090909] font-display text-sm font-extrabold cursor-pointer"
           >
             Back to Dashboard
           </button>
@@ -120,16 +128,18 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 }) => {
   const [slideIdx, setSlideIdx] = useState(0);
   const [direction, setDirection] = useState<1 | -1>(1);
-  const [progress, setProgress] = useState(0);
   const [manualPaused, setManualPaused] = useState(false);
-
-  const progressRef = useRef(0);
-  const pointerDownRef = useRef<{ x: number; y: number; ts: number; interactiveTarget: boolean } | null>(
-    null
+  const [replayTick, setReplayTick] = useState(0);
+  const [skipAuto, setSkipAuto] = useState(() =>
+    typeof window !== "undefined" ? getSkipWrappedAuto() : false
   );
 
-  // Only explicit Pause / Space pauses playback
-  const isPaused = manualPaused;
+  const pointerDownRef = useRef<{
+    x: number;
+    y: number;
+    ts: number;
+    interactiveTarget: boolean;
+  } | null>(null);
 
   const insights = useMemo(() => {
     if (!simData || simData.segments.length < 2) return null;
@@ -160,96 +170,270 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
   const dateLabel = useMemo(() => formatDateBadge(dateIso), [dateIso]);
 
+  const handleToggleSkipAuto = useCallback(() => {
+    setSkipAuto((prev) => {
+      const next = !prev;
+      setSkipWrappedAuto(next);
+      return next;
+    });
+  }, []);
+
+  const goToSlide = useCallback(
+    (nextIdx: number, total: number, dir?: 1 | -1) => {
+      const clamped = Math.max(0, Math.min(total - 1, nextIdx));
+      setSlideIdx((prev) => {
+        setDirection(dir ?? (clamped >= prev ? 1 : -1));
+        return clamped;
+      });
+      setReplayTick((t) => t + 1);
+    },
+    []
+  );
+
+  // Build dynamic Spotify-Wrapped deck — skip any slide whose data isn't meaningful
+  const slides = useMemo<SlideDef[]>(() => {
+    if (!insights) return [];
+    const deck: SlideDef[] = [];
+
+    deck.push({
+      id: "intro",
+      bg: "#f15007",
+      waveA: "#090909",
+      waveB: "#090909",
+      intensity: 0.045,
+      isLight: true,
+      durationSec: 4.8,
+      render: (d) => <SlideIntro data={d} dateLabel={dateLabel} />,
+    });
+
+    deck.push({
+      id: "run3d",
+      bg: "#090909",
+      waveA: "#ff5a1f",
+      waveB: "#22d3ee",
+      intensity: 0,
+      isLight: false,
+      durationSec: 6.2,
+      render: (d) => <Slide3DRun data={d} paused={manualPaused} />,
+    });
+
+    if (insights.airTempC >= 24 || !insights.effort.isCoolConditions) {
+      deck.push({
+        id: "heat",
+        bg: "#140907",
+        waveA: "#ff5a1f",
+        waveB: "#ff5a1f",
+        intensity: 0.05,
+        isLight: false,
+        durationSec: 4.2,
+        render: (d) => <SlideHeat data={d} />,
+      });
+    }
+
+    deck.push({
+      id: "pace",
+      bg: "#d8ff4a",
+      waveA: "#090909",
+      waveB: "#090909",
+      intensity: 0.04,
+      isLight: true,
+      durationSec: 5.2,
+      render: (d) => <SlidePace data={d} mode={mode} />,
+    });
+
+    deck.push({
+      id: "unroll",
+      bg: "#0a0b0e",
+      waveA: "#ff5a1f",
+      waveB: "#e4daad",
+      intensity: 0,
+      isLight: false,
+      durationSec: 6.0,
+      render: (d) => <SlideUnroll data={d} paused={manualPaused} />,
+    });
+
+    if (insights.windMeanMs >= 1.2) {
+      deck.push({
+        id: "wind3d",
+        bg: "#081124",
+        waveA: "#38bdf8",
+        waveB: "#bae6fd",
+        intensity: 0,
+        isLight: false,
+        durationSec: 5.0,
+        render: (d) => <SlideWind3D data={d} paused={manualPaused} />,
+      });
+    }
+
+    if (insights.routeHistory) {
+      deck.push({
+        id: "repeats",
+        bg: "#f4efe2",
+        waveA: "#090909",
+        waveB: "#f15007",
+        intensity: 0.035,
+        isLight: true,
+        durationSec: 4.5,
+        render: (d) => <SlideRepeats data={d} />,
+      });
+    }
+
+    if (insights.routeHistory?.vsLast) {
+      deck.push({
+        id: "compare",
+        bg: "#2618c9",
+        waveA: "#d8ff4a",
+        waveB: "#f4efe2",
+        intensity: 0.05,
+        isLight: false,
+        durationSec: 4.5,
+        render: (d) => <SlideCompare data={d} />,
+      });
+    }
+
+    if (insights.hr.hasHr && insights.hr.maxHr != null) {
+      deck.push({
+        id: "heart",
+        bg: "#e6193c",
+        waveA: "#fff8f5",
+        waveB: "#fff8f5",
+        intensity: 0.04,
+        isLight: false,
+        durationSec: 4.5,
+        render: (d) => <SlideHeart data={d} />,
+      });
+    }
+
+    if (insights.waterBottles >= 0.8) {
+      deck.push({
+        id: "sweat",
+        bg: "#00c2e0",
+        waveA: "#090909",
+        waveB: "#090909",
+        intensity: 0.04,
+        isLight: true,
+        durationSec: 4.2,
+        render: (d) => <SlideSweat data={d} />,
+      });
+    }
+
+    if (insights.fitness) {
+      deck.push({
+        id: "fitness",
+        bg: "#0a0b0e",
+        waveA: "#ff5a1f",
+        waveB: "#f4efe2",
+        intensity: 0.04,
+        isLight: false,
+        durationSec: 4.8,
+        render: (d) => <SlideFitness data={d} />,
+      });
+    }
+
+    if (insights.vo2.current != null) {
+      deck.push({
+        id: "cardio",
+        bg: "#f5f2eb",
+        waveA: "#090909",
+        waveB: "#f15007",
+        intensity: 0.035,
+        isLight: true,
+        durationSec: 4.8,
+        render: (d) => <SlideCardio data={d} acclimReport={acclimReport} />,
+      });
+    }
+
+    if (insights.nextWindow && insights.nextWindow.deltaC <= -0.5) {
+      deck.push({
+        id: "next-time",
+        bg: "#0d3b2e",
+        waveA: "#d8ff4a",
+        waveB: "#d8ff4a",
+        intensity: 0.045,
+        isLight: false,
+        durationSec: 4.5,
+        render: (d) => <SlideNextTime data={d} />,
+      });
+    }
+
+    deck.push({
+      id: "finale",
+      bg: "#090909",
+      waveA: "#f15007",
+      waveB: "#f4efe2",
+      intensity: 0.045,
+      isLight: false,
+      durationSec: 999,
+      render: (d) => (
+        <SlideFinale
+          data={d}
+          mode={mode}
+          dateLabel={dateLabel}
+          skipAuto={skipAuto}
+          onToggleSkipAuto={handleToggleSkipAuto}
+          onShareCard={onShareCard}
+          onOpenDashboard={onClose}
+          onReplay={() => goToSlide(0, deck.length, -1)}
+        />
+      ),
+    });
+
+    return deck;
+  }, [
+    insights,
+    dateLabel,
+    mode,
+    manualPaused,
+    acclimReport,
+    skipAuto,
+    handleToggleSkipAuto,
+    onShareCard,
+    onClose,
+    goToSlide,
+  ]);
+
+  const totalSlides = slides.length;
+  const safeIdx = Math.min(Math.max(0, slideIdx), Math.max(0, totalSlides - 1));
+  const activeSlide = slides[safeIdx] ?? null;
+
   useEffect(() => {
     if (open) {
       setSlideIdx(0);
       setDirection(1);
-      setProgress(0);
-      progressRef.current = 0;
       setManualPaused(false);
+      setReplayTick((t) => t + 1);
     }
   }, [open, routeName]);
 
   useEffect(() => {
     if (!open) return;
-    const prevOverflow = document.body.style.overflow;
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = "hidden";
+    document.documentElement.style.overflow = "hidden";
     return () => {
-      document.body.style.overflow = prevOverflow;
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
     };
   }, [open]);
 
-  const goToSlide = useCallback((nextIdx: number, dir?: 1 | -1) => {
-    const clamped = Math.max(0, Math.min(TOTAL_SLIDES - 1, nextIdx));
-    setSlideIdx((prev) => {
-      setDirection(dir ?? (clamped >= prev ? 1 : -1));
-      return clamped;
-    });
-    progressRef.current = 0;
-    setProgress(0);
-  }, []);
-
   const goNext = useCallback(() => {
     setSlideIdx((prev) => {
-      if (prev >= TOTAL_SLIDES - 1) return prev;
+      if (prev >= totalSlides - 1) return prev;
       setDirection(1);
-      progressRef.current = 0;
-      setProgress(0);
       return prev + 1;
     });
-  }, []);
+  }, [totalSlides]);
 
   const goPrev = useCallback(() => {
     setSlideIdx((prev) => {
-      if (prev <= 0) {
-        progressRef.current = 0;
-        setProgress(0);
-        return 0;
-      }
+      if (prev <= 0) return 0;
       setDirection(-1);
-      progressRef.current = 0;
-      setProgress(0);
       return prev - 1;
     });
+    setReplayTick((t) => t + 1);
   }, []);
 
-  // Delta-time rAF story progress loop (60/120/144/180Hz identical)
-  useEffect(() => {
-    if (!open || !insights) return;
-    if (slideIdx >= TOTAL_SLIDES - 1) {
-      progressRef.current = 1;
-      setProgress(1);
-      return;
-    }
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (prefersReduced || isPaused) return;
-
-    const duration = SLIDE_DURATIONS_SEC[slideIdx] ?? 7.0;
-    let lastTs = performance.now();
-    let rafId = 0;
-
-    const tick = (ts: number) => {
-      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
-      lastTs = ts;
-      const next = progressRef.current + dt / duration;
-      if (next >= 1) {
-        goNext();
-        return;
-      }
-      progressRef.current = next;
-      setProgress(next);
-      rafId = window.requestAnimationFrame(tick);
-    };
-    rafId = window.requestAnimationFrame(tick);
-
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [open, insights, slideIdx, isPaused, goNext]);
-
-  // Keyboard navigation
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -275,7 +459,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
   const isInteractiveTarget = (el: EventTarget | null) => {
     if (!(el instanceof Element)) return false;
-    return Boolean(el.closest("button, a, input, label"));
+    return Boolean(el.closest("button, a, input, label, [role='tab'], [role='radio']"));
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -290,7 +474,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     const start = pointerDownRef.current;
     pointerDownRef.current = null;
-
     if (!start || start.interactiveTarget) return;
 
     const dx = e.clientX - start.x;
@@ -307,128 +490,30 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     if (absX < 18 && absY < 18 && performance.now() - start.ts < 350) {
       const ratio = e.clientX / Math.max(1, window.innerWidth);
       if (ratio < 0.28) goPrev();
-      else if (slideIdx < TOTAL_SLIDES - 1) goNext();
+      else if (safeIdx < totalSlides - 1) goNext();
     }
   };
 
-  // Calm, cohesive editorial palettes with subdued background flow
-  const palette: SlidePalette = useMemo(() => {
-    const accent = insights?.archetype.accentHex ?? "#f8521e";
-    switch (slideIdx) {
-      case 0:
-        return {
-          bg: "#0b0c0f",
-          waveA: "#f8521e",
-          waveB: "#e4daad",
-          glowA: "#f8521e",
-          glowB: "#1e293b",
-          glowOpacity: 0.14,
-          intensity: 0.05,
-          isLight: false,
-        };
-      case 1:
-        return {
-          bg: "#0e0f12",
-          waveA: "#f59e0b",
-          waveB: "#f8521e",
-          glowA: "#f59e0b",
-          glowB: "#7c2d12",
-          glowOpacity: 0.14,
-          intensity: 0.04,
-          isLight: false,
-        };
-      case 2:
-        return {
-          bg: "#0a0c10",
-          waveA: "#f8521e",
-          waveB: "#e4daad",
-          glowA: "#f8521e",
-          glowB: "#7c2d12",
-          glowOpacity: 0.12,
-          intensity: 0.04,
-          isLight: false,
-        };
-      case 3:
-        return {
-          bg: "#0d090b",
-          waveA: "#e11d48",
-          waveB: "#fb7185",
-          glowA: "#be123c",
-          glowB: "#4c0519",
-          glowOpacity: 0.16,
-          intensity: 0.05,
-          isLight: false,
-        };
-      case 4:
-        return {
-          bg: "#090b10",
-          waveA: "#38bdf8",
-          waveB: "#ef4444",
-          glowA: "#0284c7",
-          glowB: "#b91c1c",
-          glowOpacity: 0.12,
-          intensity: 0.04,
-          isLight: false,
-        };
-      case 5:
-        return {
-          bg: "#0b0d13",
-          waveA: "#f8521e",
-          waveB: "#e4daad",
-          glowA: "#f8521e",
-          glowB: "#1e293b",
-          glowOpacity: 0.12,
-          intensity: 0.04,
-          isLight: false,
-        };
-      case 6:
-        return {
-          bg: "#f7f5f0",
-          waveA: "#f8521e",
-          waveB: "#fb923c",
-          glowA: "#fed7aa",
-          glowB: "#e4daad",
-          glowOpacity: 0.16,
-          intensity: 0.04,
-          isLight: true,
-        };
-      default:
-        return {
-          bg: "#0a0b0d",
-          waveA: accent,
-          waveB: "#e4daad",
-          glowA: accent,
-          glowB: "#1e293b",
-          glowOpacity: 0.14,
-          intensity: 0.04,
-          isLight: false,
-        };
-    }
-  }, [slideIdx, insights?.archetype.accentHex]);
-
-  const topTextClass = palette.isLight ? "text-[#0a0a0a]/60" : "text-white/60";
-  const topBtnClass = palette.isLight
-    ? "text-[#0a0a0a]/70 hover:text-[#0a0a0a] hover:bg-[#0a0a0a]/10"
+  const isLight = activeSlide?.isLight ?? false;
+  const topBtnClass = isLight
+    ? "text-[#090909]/70 hover:text-[#090909] hover:bg-black/10"
     : "text-white/70 hover:text-white hover:bg-white/10";
 
   const slideVariants = {
     enter: (dir: 1 | -1) => ({
       opacity: 0,
-      x: dir > 0 ? 36 : -36,
+      x: dir > 0 ? 30 : -30,
     }),
-    center: {
-      opacity: 1,
-      x: 0,
-    },
+    center: { opacity: 1, x: 0 },
     exit: (dir: 1 | -1) => ({
       opacity: 0,
-      x: dir > 0 ? -32 : 32,
+      x: dir > 0 ? -24 : 24,
     }),
   };
 
   return (
     <AnimatePresence>
-      {open && insights && (
+      {open && insights && activeSlide && (
         <motion.div
           role="dialog"
           aria-modal="true"
@@ -436,82 +521,76 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.3, ease: WRAPPED_EASE }}
+          transition={{ duration: 0.25, ease: WRAPPED_EASE }}
           onPointerDown={handlePointerDown}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden touch-pan-y select-none"
+          className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden touch-pan-y select-none transition-colors duration-300"
           style={{
-            backgroundColor: palette.bg,
+            backgroundColor: activeSlide.bg,
             paddingTop: "env(safe-area-inset-top, 0px)",
             paddingBottom: "env(safe-area-inset-bottom, 0px)",
           }}
         >
-          {/* Quiet ambient backdrop */}
+          {/* Whisper-quiet flat fluid streamline layer */}
           <WrappedFluidCanvas
-            bgHex={palette.bg}
-            waveColorA={palette.waveA}
-            waveColorB={palette.waveB}
-            glowColorA={palette.glowA}
-            glowColorB={palette.glowB}
-            glowOpacity={palette.glowOpacity}
-            intensity={palette.intensity}
+            bgHex={activeSlide.bg}
+            waveColorA={activeSlide.waveA}
+            waveColorB={activeSlide.waveB}
+            glowOpacity={0}
+            intensity={activeSlide.intensity}
             windFromDeg={insights.windFromDeg}
             windSpeedMs={insights.windMeanMs}
             wbgtC={insights.wbgtMeanC}
             avgHrBpm={insights.hr.avgHr}
-            paused={isPaused}
+            paused={manualPaused}
           />
 
-          {/* Whisper-quiet top chrome: thin progress bars + minimal pause & close */}
-          <header className="absolute top-0 left-0 right-0 z-30 px-4 sm:px-8 pt-[calc(0.6rem+env(safe-area-inset-top,0px))] flex flex-col gap-2 max-w-5xl mx-auto pointer-events-none">
+          {/* Minimal story chrome: thin progress bar + pause & close icons */}
+          <header className="absolute top-0 left-0 right-0 z-30 px-4 sm:px-8 pt-[calc(0.6rem+env(safe-area-inset-top,0px))] flex flex-col gap-1.5 max-w-5xl mx-auto pointer-events-none">
             <div className="pointer-events-auto">
               <WrappedProgressBar
-                total={TOTAL_SLIDES}
-                currentIndex={slideIdx}
-                progress={progress}
-                isLightSlide={palette.isLight}
-                onJumpTo={(idx) => goToSlide(idx)}
+                total={totalSlides}
+                currentIndex={safeIdx}
+                durationSec={activeSlide.durationSec}
+                paused={manualPaused}
+                slideKey={`${activeSlide.id}-${replayTick}`}
+                isLightSlide={isLight}
+                onJumpTo={(idx) => goToSlide(idx, totalSlides)}
+                onComplete={goNext}
               />
             </div>
 
-            <div className="flex items-center justify-between pointer-events-auto">
-              <span className={`font-mono-tech text-[11px] font-semibold tabular-nums ${topTextClass}`}>
-                {slideIdx + 1} / {TOTAL_SLIDES}
-              </span>
-
-              <div className="flex items-center gap-1">
-                {slideIdx < TOTAL_SLIDES - 1 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setManualPaused((p) => !p);
-                    }}
-                    aria-label={isPaused ? "Resume" : "Pause"}
-                    className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center cursor-pointer transition-colors ${topBtnClass}`}
-                  >
-                    {isPaused ? (
-                      <Play className="w-4 h-4 fill-current" />
-                    ) : (
-                      <Pause className="w-4 h-4 fill-current" />
-                    )}
-                  </button>
-                )}
-
+            <div className="flex items-center justify-end gap-0.5 pointer-events-auto">
+              {safeIdx < totalSlides - 1 && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    onClose();
+                    setManualPaused((p) => !p);
                   }}
-                  aria-label="Close Wrapped"
-                  className={`min-h-[38px] px-2.5 inline-flex items-center gap-1.5 font-mono-tech text-xs font-semibold cursor-pointer transition-colors ${topBtnClass}`}
+                  aria-label={manualPaused ? "Resume" : "Pause"}
+                  className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center cursor-pointer transition-colors ${topBtnClass}`}
                 >
-                  <span className="hidden sm:inline">Dashboard</span>
-                  <X className="w-4 h-4" strokeWidth={2.2} />
+                  {manualPaused ? (
+                    <Play className="w-4 h-4 fill-current" />
+                  ) : (
+                    <Pause className="w-4 h-4 fill-current" />
+                  )}
                 </button>
-              </div>
+              )}
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose();
+                }}
+                aria-label="Close Wrapped"
+                className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center cursor-pointer transition-colors ${topBtnClass}`}
+              >
+                <X className="w-5 h-5" strokeWidth={2.2} />
+              </button>
             </div>
           </header>
 
@@ -523,10 +602,10 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
               e.stopPropagation();
               goPrev();
             }}
-            disabled={slideIdx === 0}
-            className={`hidden lg:flex fixed left-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 items-center justify-center cursor-pointer opacity-35 hover:opacity-90 disabled:opacity-0 disabled:pointer-events-none transition-opacity ${topBtnClass}`}
+            disabled={safeIdx === 0}
+            className={`hidden lg:flex fixed left-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 items-center justify-center cursor-pointer opacity-35 hover:opacity-100 disabled:opacity-0 disabled:pointer-events-none transition-opacity ${topBtnClass}`}
           >
-            <ChevronLeft className="w-6 h-6" strokeWidth={2} />
+            <ChevronLeft className="w-6 h-6" strokeWidth={2.2} />
           </button>
 
           <button
@@ -536,76 +615,39 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
               e.stopPropagation();
               goNext();
             }}
-            disabled={slideIdx === TOTAL_SLIDES - 1}
-            className={`hidden lg:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 items-center justify-center cursor-pointer opacity-35 hover:opacity-90 disabled:opacity-0 disabled:pointer-events-none transition-opacity ${topBtnClass}`}
+            disabled={safeIdx === totalSlides - 1}
+            className={`hidden lg:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 items-center justify-center cursor-pointer opacity-35 hover:opacity-100 disabled:opacity-0 disabled:pointer-events-none transition-opacity ${topBtnClass}`}
           >
-            <ChevronRight className="w-6 h-6" strokeWidth={2} />
+            <ChevronRight className="w-6 h-6" strokeWidth={2.2} />
           </button>
+
+          {/* Tiny quiet brand signature strictly on clean poster slides (no bar/curve overlap) */}
+          {["intro", "heat", "pace", "compare", "next-time"].includes(activeSlide.id) && (
+            <span
+              className={`pointer-events-none fixed bottom-[calc(0.9rem+env(safe-area-inset-bottom,0px))] right-5 z-20 font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] ${
+                isLight ? "text-[#090909]/35" : "text-white/35"
+              }`}
+              aria-hidden="true"
+            >
+              HeatRunner
+            </span>
+          )}
 
           {/* Story Stage */}
           <div className="relative z-10 h-full w-full">
             <WrappedErrorBoundary onClose={onClose}>
               <AnimatePresence mode="wait" custom={direction}>
                 <motion.div
-                  key={slideIdx}
+                  key={activeSlide.id}
                   custom={direction}
                   variants={slideVariants}
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  transition={{ duration: 0.32, ease: WRAPPED_EASE }}
+                  transition={{ duration: 0.28, ease: WRAPPED_EASE }}
                   className="h-full w-full"
                 >
-                  {slideIdx === 0 && (
-                    <SlideIntro data={insights} dateLabel={dateLabel} />
-                  )}
-                  {slideIdx === 1 && (
-                    <SlideEffort data={insights} mode={mode} />
-                  )}
-                  {slideIdx === 2 && (
-                    <SlideMapShowcase
-                      kind="unroll"
-                      data={insights}
-                      mode={mode}
-                      paused={isPaused}
-                    />
-                  )}
-                  {slideIdx === 3 && (
-                    <SlideMapShowcase
-                      kind="hr"
-                      data={insights}
-                      mode={mode}
-                      paused={isPaused}
-                    />
-                  )}
-                  {slideIdx === 4 && (
-                    <SlideMapShowcase
-                      kind="wind"
-                      data={insights}
-                      mode={mode}
-                      paused={isPaused}
-                    />
-                  )}
-                  {slideIdx === 5 && (
-                    <SlideFitness data={insights} paused={isPaused} />
-                  )}
-                  {slideIdx === 6 && (
-                    <SlideVo2Trends
-                      data={insights}
-                      acclimReport={acclimReport}
-                      paused={isPaused}
-                    />
-                  )}
-                  {slideIdx === 7 && (
-                    <SlideFinale
-                      data={insights}
-                      mode={mode}
-                      dateLabel={dateLabel}
-                      onShareCard={onShareCard}
-                      onOpenDashboard={onClose}
-                      onReplay={() => goToSlide(0, -1)}
-                    />
-                  )}
+                  {activeSlide.render(insights)}
                 </motion.div>
               </AnimatePresence>
             </WrappedErrorBoundary>

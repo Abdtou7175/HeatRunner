@@ -135,9 +135,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onOpenWrapped}
             disabled={!canOpenWrapped}
-            className="h-8 px-3.5 inline-flex items-center gap-1.5 font-mono-tech text-xs font-extrabold whitespace-nowrap cursor-pointer border border-[#f8521e] bg-[#f8521e] text-[#090909] hover:bg-[#ff6a38] hover:border-[#ff6a38] disabled:opacity-45 transition-colors ml-0.5"
+            className="h-8 px-3.5 inline-flex items-center gap-1.5 font-mono-tech text-xs font-extrabold whitespace-nowrap cursor-pointer border bg-[var(--wrapped-btn-bg)] border-[var(--wrapped-btn-border)] text-[var(--wrapped-btn-fg)] hover:bg-[var(--wrapped-btn-hover-bg)] disabled:opacity-45 transition-colors ml-0.5"
           >
-            <Play className="w-3 h-3 shrink-0 fill-current" />
+            <Play className="w-3 h-3 shrink-0 fill-current text-[var(--wrapped-btn-icon)]" />
             <span>Wrapped</span>
           </button>
         )}
@@ -153,9 +153,9 @@ export const TopBar: React.FC<TopBarProps> = ({
             type="button"
             onClick={onOpenWrapped}
             disabled={!canOpenWrapped}
-            className="h-8 px-3 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border border-[#f8521e] bg-[#f8521e] text-[#090909] disabled:opacity-45 shrink-0"
+            className="h-8 px-3 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border bg-[var(--wrapped-btn-bg)] border-[var(--wrapped-btn-border)] text-[var(--wrapped-btn-fg)] hover:bg-[var(--wrapped-btn-hover-bg)] disabled:opacity-45 shrink-0"
           >
-            <Play className="w-2.5 h-2.5 shrink-0 fill-current" />
+            <Play className="w-2.5 h-2.5 shrink-0 fill-current text-[var(--wrapped-btn-icon)]" />
             <span>Wrapped</span>
           </button>
         ) : (

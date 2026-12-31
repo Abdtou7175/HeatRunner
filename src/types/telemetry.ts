@@ -243,6 +243,10 @@ export interface FitnessActivityPoint {
   maxHr?: number | null;
   avgCadence?: number | null;
   workoutType?: number | null; // Strava: 1=race, 2=long run, 3=workout
+  startLat?: number | null;
+  startLon?: number | null;
+  startHour?: number | null; // 0..23 local hour
+  avgSpeedMs?: number | null;
   wbgtC: number;
   fitnessLoad: number; // TRIMP-equivalent physiological training impulse
   stimulusBand: FitnessStimulusBand;

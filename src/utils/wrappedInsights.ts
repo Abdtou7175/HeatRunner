@@ -19,6 +19,12 @@ import {
 import { analyzeRouteGeometry, type DisplaySegment } from "./routeGeometry";
 import { getConditionMeta, getFitnessPeakMeta } from "./readiness";
 import { classifyVo2Category } from "./vo2max";
+import {
+  computeRouteHistory,
+  computeRunDiscoveries,
+  type RouteHistoryInsight,
+  type RunDiscoveryCard,
+} from "./wrappedHistory";
 
 export type WrappedColorMode = "effort" | "pace" | "hr" | "wind" | "wbgt";
 
@@ -585,6 +591,8 @@ export interface WrappedInsightsData {
   } | null;
   fitness: FitnessDeltaSummary | null;
   vo2: Vo2TrendSummary;
+  routeHistory: RouteHistoryInsight | null;
+  discoveries: RunDiscoveryCard[];
   nextWindow: NextWindowSuggestion | null;
   windMeanMs: number;
   windFromDeg: number;
@@ -595,6 +603,9 @@ export interface WrappedInsightsData {
   wbgtPeakC: number;
   deadzonePct: number;
   paceFadePct: number;
+  fluidLossL: number;
+  waterBottles: number;
+  hourlyWbgt24: number[];
 }
 
 function interpolateHourly(arr: number[], hourFloat: number): number {
@@ -622,12 +633,13 @@ function computeNextWindow(
     }
   }
   const wbgtByHour = matchedRow.wbgt_by_hour;
-  const baseline = interpolateHourly(wbgtByHour, startHour);
-  const candidates = [5, 6, 7, 17, 18, 19, 20];
+  const baseline = Number(interpolateHourly(wbgtByHour, startHour).toFixed(1));
+  // Exact parity with BetterStartTimes.tsx: early morning [5, 6] and waking evening [16..21]
+  const candidates = [5, 6, 16, 17, 18, 19, 20, 21];
   let bestHour = 6;
   let bestVal = Infinity;
   for (const h of candidates) {
-    if (Math.abs(h - startHour) < 1.0) continue;
+    if (Math.abs(h - startHour) < 1.25) continue;
     const val = wbgtByHour[h];
     if (val != null && Number.isFinite(val) && val < bestVal) {
       bestVal = val;
@@ -635,19 +647,20 @@ function computeNextWindow(
     }
   }
   if (!Number.isFinite(bestVal)) return null;
+  const bestRounded = Number(bestVal.toFixed(1));
   const hw = hourlyWeather[bestHour];
-  const deltaC = Number((bestVal - baseline).toFixed(1));
-  const daypart = bestHour < 10 ? "Early morning" : "Evening";
+  const deltaC = Number((bestRounded - baseline).toFixed(1));
+  const daypart = bestHour < 10 ? "Early morning" : bestHour < 18 ? "Late afternoon" : "Evening";
   const coolerText =
-    deltaC <= -0.5
+    deltaC <= -0.2
       ? `${Math.abs(deltaC).toFixed(1)}°C cooler`
-      : deltaC >= 0.5
+      : deltaC >= 0.2
         ? `+${deltaC.toFixed(1)}°C warmer`
         : "Similar thermal load";
   return {
     hour: bestHour,
     daypart,
-    wbgtC: Number(bestVal.toFixed(1)),
+    wbgtC: bestRounded,
     deltaC,
     airTempC: hw ? Math.round(hw.ta_c) : null,
     windMs: hw ? Number(hw.wind_speed_10m.toFixed(1)) : null,
@@ -854,17 +867,17 @@ function buildFitnessDelta(
         ? `bumped up +${ctlDelta.toFixed(1)}`
         : `eased ${ctlDelta.toFixed(1)}`;
 
-  let takeawayTitle = "Steady miles in the bank";
-  let takeawayLine = `Your ${smartDistStr} ${ctlDeltaText} on the 30-day curve.`;
+  let takeawayTitle = "Base miles logged";
+  let takeawayLine = `This ${smartDistStr} moved your 42-day fitness ${ctlDeltaText}.`;
   if (stimulusBand === "high") {
-    takeawayTitle = "Big day for your legs";
-    takeawayLine = `That ${smartDistStr} gave your fitness a real push — go easy tomorrow.`;
+    takeawayTitle = "Heavy training load";
+    takeawayLine = `Big ${smartDistStr} stimulus (+${ctlDelta.toFixed(1)} fitness). Keep tomorrow easy.`;
   } else if (stimulusBand === "threshold") {
-    takeawayTitle = "Right in the sweet spot";
-    takeawayLine = `Hard enough to build fitness (${ctlDelta >= 0 ? "+" : ""}${ctlDelta.toFixed(1)}), easy enough to bounce back.`;
+    takeawayTitle = "Solid fitness push";
+    takeawayLine = `Threshold-level ${smartDistStr} (${ctlDelta >= 0 ? "+" : ""}${ctlDelta.toFixed(1)} fitness) without wrecking recovery.`;
   } else if (stimulusBand === "easy") {
-    takeawayTitle = "Shakeout miles";
-    takeawayLine = `Light ${smartDistStr} to keep the legs moving and clear soreness.`;
+    takeawayTitle = "Easy recovery miles";
+    takeawayLine = `Light ${smartDistStr} — maintains momentum while letting fatigue drop.`;
   }
 
   return {
@@ -1273,77 +1286,77 @@ export function computeWrappedInsights(params: {
     };
   }
 
-  // Deterministic Run Archetype (plain, fun, runner-friendly)
+  // Deterministic Run Archetype (grounded runner voice, explicit air vs perceived temp)
   const isExtremeHeat = sum.mean_wbgt_c >= 26 || sum.peak_wbgt_c >= 29;
   let archetype: RunArchetype;
   if (isTrack) {
     archetype = {
-      title: "Track Day",
-      tagline: "Fast laps, nowhere to hide, job done.",
-      accentHex: "#ff6b35",
+      title: "Track Session",
+      tagline: `Laps on the 400m oval — ${sum.ta_mean_c.toFixed(0)}°C air, ${sum.peak_wbgt_c.toFixed(1)}°C peak perceived.`,
+      accentHex: "#f15007",
       isExtremeHeat,
     };
   } else if (isExtremeHeat && sum.mean_wbgt_c >= 27.5) {
     archetype = {
-      title: "Hot One",
-      tagline: `You got it done in ${sum.peak_wbgt_c.toFixed(0)}°C heat.`,
-      accentHex: "#ff4f1f",
+      title: "Heat Grind",
+      tagline: `${sum.ta_mean_c.toFixed(0)}°C air, peaking at ${sum.peak_wbgt_c.toFixed(1)}°C perceived heat.`,
+      accentHex: "#f15007",
       isExtremeHeat: true,
     };
   } else if (headShare >= 0.45 && windMs >= 4.0) {
     archetype = {
-      title: "Into the Wind",
-      tagline: `Fought a ${windMs.toFixed(1)} m/s headwind and still finished strong.`,
+      title: "Headwind Tax",
+      tagline: `Pushed into ${windMs.toFixed(1)} m/s headwind across most of the route.`,
       accentHex: "#38bdf8",
       isExtremeHeat,
     };
   } else if (tailShare >= 0.48 && windMs >= 3.5) {
     archetype = {
-      title: "Tailwind Day",
-      tagline: `You had a ${windMs.toFixed(1)} m/s breeze pushing you along.`,
+      title: "Tailwind Assist",
+      tagline: `${windMs.toFixed(1)} m/s breeze at your back for most of the distance.`,
       accentHex: "#22d3ee",
       isExtremeHeat,
     };
   } else if (startHour <= 7.5) {
     archetype = {
-      title: "Early Bird",
-      tagline: "Beat the sun and got your miles in early.",
+      title: "Dawn Window",
+      tagline: `Started early at ${sum.ta_mean_c.toFixed(0)}°C air before solar heat peaked.`,
       accentHex: "#c8f53b",
       isExtremeHeat: false,
     };
   } else if (sum.ele_gain_m >= 180) {
     archetype = {
-      title: "Hill Day",
-      tagline: `Climbed ${Math.round(sum.ele_gain_m)} m — your legs earned this one.`,
+      title: "Vertical Work",
+      tagline: `${Math.round(sum.ele_gain_m)} m climbed across ${smartDist.main}.`,
       accentHex: "#facc15",
       isExtremeHeat,
     };
   } else if (paceFadePct <= -2.5) {
     archetype = {
-      title: "Fast Finish",
-      tagline: "You ran the second half faster than the first.",
+      title: "Negative Split",
+      tagline: `Closed faster than you opened in ${sum.ta_mean_c.toFixed(0)}°C air.`,
       accentHex: "#4ade80",
       isExtremeHeat,
     };
   } else if (sum.mean_wbgt_c >= 22) {
     archetype = {
-      title: "Warm One",
-      tagline: `Warm out today — running in ${sum.ta_mean_c.toFixed(0)}°C makes cool days feel easy.`,
-      accentHex: "#ff8c1a",
+      title: "Warm Effort",
+      tagline: `${sum.ta_mean_c.toFixed(0)}°C air (${sum.mean_wbgt_c.toFixed(1)}°C mean perceived).`,
+      accentHex: "#f15007",
       isExtremeHeat,
     };
   } else if (startHour >= 17.5) {
     archetype = {
-      title: "Evening Run",
-      tagline: "Great light, cooler air, solid finish.",
+      title: "Evening Miles",
+      tagline: `Low sun, ${sum.ta_mean_c.toFixed(0)}°C air, clean finish.`,
       accentHex: "#fb923c",
       isExtremeHeat: false,
     };
   } else {
     archetype = {
-      title: "Solid One",
-      tagline: "Good weather, smooth miles, right in the groove.",
-      accentHex: "#f8521e",
+      title: "Clean Conditions",
+      tagline: `${sum.ta_mean_c.toFixed(0)}°C air and low thermal load.`,
+      accentHex: "#f15007",
       isExtremeHeat: false,
     };
   }
@@ -1358,12 +1371,58 @@ export function computeWrappedInsights(params: {
     activeStravaActivityId
   );
   const vo2 = buildVo2Summary(acclimReport, activeStravaActivityId, dateIso);
+  const firstSeg = rawSegments[0] ?? segs[0];
+  const routeHistory = computeRouteHistory({
+    startLat: firstSeg?.lat ?? null,
+    startLon: firstSeg?.lon ?? null,
+    distanceKm,
+    routeName: cleanTitle,
+    dateIso,
+    durationSec,
+    clockSpeedMs: paceAnalysis.actualSpeedMs,
+    coolSpeedMs: paceAnalysis.coolEquivalentSpeedMs,
+    avgHr,
+    wbgtC: sum.mean_wbgt_c,
+    startHour,
+    mode,
+    acclimReport,
+    activeStravaActivityId,
+  });
+  const discoveries = computeRunDiscoveries({
+    simData,
+    rawSegments,
+    mode,
+    isTrack,
+    startHour,
+    acclimReport,
+    routeHistory,
+    hrDriftBpm,
+    paceFadePct,
+  });
   const nextWindow = computeNextWindow(
     simData.matrix.rows,
     hourlyWeather,
     startHour,
     targetSpeedMs
   );
+
+  const fluidLossL = Number(Math.max(0, sum.total_fluid_loss_l || 0).toFixed(1));
+  const waterBottles = Number((fluidLossL / 0.5).toFixed(1));
+
+  // Extract the exact 24-hour WBGT curve matching the active target speed row
+  let hourlyWbgt24: number[] = [];
+  if (simData.matrix.rows.length > 0) {
+    let matchedRow = simData.matrix.rows[0];
+    let bestDiff = Math.abs(matchedRow.speed_ms - targetSpeedMs);
+    for (let i = 1; i < simData.matrix.rows.length; i++) {
+      const diff = Math.abs(simData.matrix.rows[i].speed_ms - targetSpeedMs);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        matchedRow = simData.matrix.rows[i];
+      }
+    }
+    hourlyWbgt24 = matchedRow.wbgt_by_hour.slice(0, 24);
+  }
 
   return {
     cleanTitle,
@@ -1385,6 +1444,8 @@ export function computeWrappedInsights(params: {
     hotSpots,
     fitness,
     vo2,
+    routeHistory,
+    discoveries,
     nextWindow,
     windMeanMs: Number(sum.wind_10m_mean_ms.toFixed(1)),
     windFromDeg: Math.round(sum.wind_from_mean_deg),
@@ -1395,5 +1456,8 @@ export function computeWrappedInsights(params: {
     wbgtPeakC: Number(sum.peak_wbgt_c.toFixed(1)),
     deadzonePct,
     paceFadePct,
+    fluidLossL,
+    waterBottles,
+    hourlyWbgt24,
   };
 }
