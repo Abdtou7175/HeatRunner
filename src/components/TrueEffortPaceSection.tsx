@@ -39,48 +39,35 @@ export const TrueEffortPaceSection: React.FC<TrueEffortPaceSectionProps> = ({
   return (
     <section
       id="sec-true-effort"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-6 font-mono-tech"
       aria-label="True effort pace"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--black-ink)]/15 pb-3">
+      <div className="flex items-baseline justify-between gap-4 border-b border-[var(--black-ink)]/15 pb-3">
         <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           True effort {metricWord}
         </h2>
-        <span className="text-xs text-[var(--grey-mid)] tabular-nums">
-          <strong className="text-[var(--black-ink)]">
-            {simData.summary.mean_wbgt_c.toFixed(1)}°C
-          </strong>{" "}
-          perceived
+        <span className="text-xs font-bold text-[var(--orange-safety)] tabular-nums whitespace-nowrap">
+          {deltaDisplay}
         </span>
       </div>
 
-      <div className="pt-5 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 items-stretch">
+      <div className="pt-4 sm:pt-5 grid grid-cols-2 divide-x divide-[var(--black-ink)]/12">
         {/* Column 1: Current Route Pace / Speed */}
-        <div className="border border-[var(--black-ink)]/15 bg-[var(--white)] p-5 flex flex-col justify-between gap-2">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="text-[13px] sm:text-xs font-bold text-[var(--grey-dark)]">
-              Route {metricWord}
-            </span>
-            <span className="text-xs sm:text-[11px] text-[var(--grey-mid)] tabular-nums">
-              {simData.summary.ta_mean_c.toFixed(0)}°C · {simData.summary.rh_mean_pct}% RH
-            </span>
-          </div>
-          <div className="font-display text-[40px] sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+        <div className="pr-4 sm:pr-8 flex flex-col justify-between gap-1.5">
+          <span className="text-xs font-bold text-[var(--grey-mid)]">
+            Route {metricWord}
+          </span>
+          <div className="font-display text-[28px] sm:text-[40px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none whitespace-nowrap">
             {actualLabel}
           </div>
         </div>
 
         {/* Column 2: Cool-Day Equivalent ("True Effort") */}
-        <div className="border border-[var(--black-ink)]/20 bg-[var(--cream-tab)]/75 p-5 flex flex-col justify-between gap-2">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-            <span className="text-[13px] sm:text-xs font-bold text-[var(--black-ink)]">
-              Cool equivalent
-            </span>
-            <span className="text-xs font-bold text-[var(--orange-safety)] tabular-nums">
-              {deltaDisplay}
-            </span>
-          </div>
-          <div className="font-display text-[40px] sm:text-[42px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+        <div className="pl-4 sm:pl-8 flex flex-col justify-between gap-1.5">
+          <span className="text-xs font-bold text-[var(--black-ink)]">
+            Cool equivalent
+          </span>
+          <div className="font-display text-[28px] sm:text-[40px] font-extrabold tracking-tight text-[var(--orange-safety)] tabular-nums leading-none whitespace-nowrap">
             {coolLabel}
           </div>
         </div>

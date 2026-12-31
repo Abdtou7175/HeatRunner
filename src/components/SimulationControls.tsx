@@ -73,21 +73,21 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
 
   return (
     <section
-      className="col-span-12 bg-[var(--surface-sub)] text-[var(--black-ink)] px-4 py-5 md:px-8 md:py-7 flex flex-col gap-6"
+      className="col-span-12 bg-[var(--surface-sub)] text-[var(--black-ink)] px-4 py-4 md:px-8 md:py-6 flex flex-col gap-5"
       aria-label="Simulation Parameters"
     >
-      {/* Mobile-only compact unboxed summary strip + bordered expand toggle */}
-      <div className="md:hidden flex flex-col gap-3.5">
+      {/* Mobile-only compact summary strip + slim expand toggle */}
+      <div className="md:hidden flex flex-col gap-3">
         <div className="grid grid-cols-2 divide-x divide-[var(--black-ink)]/12 font-mono-tech tabular-nums">
-          <div className="pr-4">
-            <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak perceived</span>
-            <strong className="mt-1 block font-display text-[32px] font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+          <div className="pr-3">
+            <span className="block text-[11px] font-medium text-[var(--grey-mid)]">Peak perceived</span>
+            <strong className="mt-0.5 block font-display text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
               {summary ? `${summary.peak_wbgt_c.toFixed(1)}°C` : "--°C"}
             </strong>
           </div>
-          <div className="pl-4">
-            <span className="block text-xs font-medium text-[var(--grey-mid)]">Peak air</span>
-            <strong className="mt-1 block font-display text-[32px] font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
+          <div className="pl-3">
+            <span className="block text-[11px] font-medium text-[var(--grey-mid)]">Peak air</span>
+            <strong className="mt-0.5 block font-display text-[28px] font-extrabold tracking-tight text-[var(--black-ink)] leading-none">
               {summary ? `${summary.ta_max_c.toFixed(1)}°C` : "--°C"}
             </strong>
           </div>
@@ -97,10 +97,10 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           type="button"
           onClick={() => setMobileExpanded((v) => !v)}
           aria-expanded={mobileExpanded}
-          className="w-full min-h-[48px] border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 px-4 py-3 flex items-center justify-between gap-2 font-mono-tech text-[13px] cursor-pointer transition-colors"
+          className="w-full min-h-[42px] border border-[var(--black-ink)]/20 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/55 px-3.5 py-2 flex items-center justify-between gap-2 font-mono-tech text-xs cursor-pointer transition-colors"
         >
           <span className="flex items-center gap-2 min-w-0 truncate tabular-nums">
-            <SlidersHorizontal className="w-4 h-4 text-[var(--orange-safety)] shrink-0" />
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[var(--orange-safety)] shrink-0" />
             <span className="font-bold text-[var(--black-ink)] truncate">
               {formatHourClock(startHour)} · {formatPaceOrSpeed(targetSpeedMs, mode)}
             </span>
@@ -108,27 +108,27 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
           <span className="inline-flex items-center gap-1 text-xs font-bold text-[var(--orange-safety)] shrink-0 whitespace-nowrap">
             <span>{mobileExpanded ? "Done" : "Adjust"}</span>
             {mobileExpanded ? (
-              <ChevronUp className="w-4 h-4" />
+              <ChevronUp className="w-3.5 h-3.5" />
             ) : (
-              <ChevronDown className="w-4 h-4" />
+              <ChevronDown className="w-3.5 h-3.5" />
             )}
           </span>
         </button>
       </div>
 
       {/* Parameter Controls (Always visible on desktop, collapsible on mobile) */}
-      <div className={mobileExpanded ? "flex flex-col gap-6" : "hidden md:flex md:flex-col md:gap-6"}>
+      <div className={mobileExpanded ? "flex flex-col gap-5" : "hidden md:flex md:flex-col md:gap-5"}>
         {/* ACTIVITY DATE (AUTO FROM GPX/STRAVA, HISTORICAL ERA5, OR 7-DAY FORECAST) */}
         <div className="flex flex-col gap-2">
           <label className="font-mono-tech text-xs font-bold flex justify-between" htmlFor="activity-date">
-            <span>Activity date ({tzLabel})</span>
+            <span>Activity date</span>
             {isForecast ? (
               <span className="text-[11px] text-[var(--cobalt)] font-bold tabular-nums">
                 +{Math.abs(deltaDays)}d forecast
               </span>
             ) : null}
           </label>
-          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2.5 sm:items-center">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:items-center">
             <input
               id="activity-date"
               type="date"
@@ -140,7 +140,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               }}
               className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] border border-[var(--input-border)] bg-[var(--white)] px-3 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold focus:outline-none focus:border-[var(--orange-safety)]"
             />
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="inline-flex border border-[var(--input-border)] divide-x divide-[var(--black-ink)]/15 bg-[var(--white)] overflow-x-auto no-scrollbar">
               <button
                 type="button"
                 disabled={!originalDateIso}
@@ -150,12 +150,12 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     ? `Revert to original activity date (${originalDateIso})`
                     : "Active route has no embedded activity date"
                 }
-                className={`min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 border transition-colors ${
+                className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors ${
                   !originalDateIso
-                    ? "border-[var(--black-ink)]/12 bg-[var(--white)]/50 text-[var(--grey-mid)]/60 cursor-not-allowed"
+                    ? "bg-[var(--white)]/50 text-[var(--grey-mid)]/50 cursor-not-allowed"
                     : dateIso === originalDateIso
-                      ? "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] cursor-pointer"
-                      : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/45 cursor-pointer"
+                      ? "bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)] cursor-pointer"
+                      : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] cursor-pointer"
                 }`}
               >
                 Original
@@ -176,14 +176,12 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
                     key={label as string}
                     type="button"
                     onClick={() => onDateChange(target)}
-                    className={`min-h-[42px] sm:min-h-[32px] px-3 sm:px-2.5 font-mono-tech text-xs sm:text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 border transition-colors ${
+                    className={`min-h-[38px] sm:min-h-[32px] px-2.5 font-mono-tech text-xs sm:text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
                       active
                         ? offsetNum > 0
-                          ? "border-[var(--cobalt)] bg-[var(--cobalt)] text-[var(--fixed-white)] dark:text-[var(--fixed-black)]"
-                          : "border-[var(--ctrl-active-border)] bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
-                        : offsetNum > 0
-                          ? "border-[var(--input-border)] bg-[var(--cream-tab)] text-[var(--black-ink)] hover:border-[var(--black-ink)]/45 hover:bg-[var(--white)]"
-                          : "border-[var(--input-border)] bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/45"
+                          ? "bg-[var(--cobalt)] text-[var(--fixed-white)] dark:text-[var(--fixed-black)]"
+                          : "bg-[var(--ctrl-active-bg)] text-[var(--ctrl-active-text)]"
+                        : "bg-[var(--white)] text-[var(--black-ink)] hover:bg-[var(--cream-tab)]"
                     }`}
                   >
                     {label}

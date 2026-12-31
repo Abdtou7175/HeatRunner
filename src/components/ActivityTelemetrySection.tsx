@@ -96,16 +96,16 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
     },
     {
       key: "wbgt",
-      label: "Perceived Temp",
+      label: "Heat",
       color: "#f59e0b",
       unit: "°C",
       available: true,
       getVal: (i) => segs[i]?.wbgt_eff ?? null,
-      formatVal: (v) => `${v.toFixed(1)} °C`,
+      formatVal: (v) => `${v.toFixed(1)}°C`,
     },
     {
       key: "wind",
-      label: "Wind Relief",
+      label: "Wind",
       color: "#22d3ee",
       unit: "m/s",
       available: true,
@@ -253,15 +253,20 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
       {children}
 
       {/* FULL-WIDTH OVERLAID TELEMETRY GRAPH */}
-      <div className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-4 py-6 sm:px-8 sm:py-7 flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-4 border-b border-white/10 pb-3">
-          <div>
+      <div className="bg-[var(--black-carbon)] text-[var(--fixed-paper)] px-4 py-5 sm:px-8 sm:py-6 flex flex-col gap-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-white/10 pb-2.5">
+          <div className="flex items-baseline justify-between sm:justify-start gap-3">
             <h2 className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[var(--fixed-white)]">
               Activity Telemetry
             </h2>
+            {hoverIdx !== null && (
+              <span className="font-mono-tech text-xs text-[#989a9b] tabular-nums">
+                {activeKm} km
+              </span>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-4 sm:gap-5 overflow-x-auto no-scrollbar -mb-2.5">
             {channels.filter((ch) => ch.available).map((ch) => {
               const active = activeChannels[ch.key];
               return (
@@ -270,35 +275,36 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                   type="button"
                   onClick={() => toggleChannel(ch.key)}
                   aria-pressed={active}
-                  className={`min-h-[40px] sm:min-h-[30px] px-3.5 sm:px-2.5 border font-mono-tech text-xs sm:text-[11px] font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer ${
+                  className={`min-h-[38px] sm:min-h-[32px] pb-2 border-b-2 font-mono-tech text-xs font-bold whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5 cursor-pointer ${
                     active
-                      ? "bg-white/[0.06] text-[var(--fixed-white)]"
-                      : "border-white/15 text-[#989a9b] hover:border-white/35 hover:text-[var(--fixed-white)]"
+                      ? "text-[var(--fixed-white)]"
+                      : "border-transparent text-[#8e9298] hover:text-[var(--fixed-white)]"
                   }`}
                   style={active ? { borderColor: ch.color } : undefined}
                 >
                   <span
                     className="w-2 h-2 inline-block shrink-0"
-                    style={{ backgroundColor: ch.color }}
+                    style={{
+                      backgroundColor: ch.color,
+                      opacity: active ? 1 : 0.35,
+                    }}
                     aria-hidden="true"
                   />
-                  <span>{ch.label}</span>
+                  <span>{ch.key === "hr" && isMobile ? "HR" : ch.label}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* LIVE / SEGMENT VALUE STRIP FOR ACTIVE CHANNELS */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-x-6 sm:gap-x-8 gap-y-2 pb-3 border-b border-white/10 font-mono-tech text-xs tabular-nums">
+        {/* COMPACT VALUE STRIP FOR ACTIVE CHANNELS */}
+        <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 font-mono-tech text-xs tabular-nums">
           {channelScales.map(({ ch, rawMin, rawMax }) => {
             const val = ch.getVal(activeIdx);
             return (
-              <div key={ch.key}>
-                <span className="block text-xs sm:text-[10px] text-[#989a9b]">
-                  {ch.label} {hoverIdx !== null ? `@ ${activeKm} km` : "range"}
-                </span>
-                <strong className="text-base sm:text-sm" style={{ color: ch.color }}>
+              <div key={ch.key} className="flex items-baseline gap-2">
+                <span className="text-[11px] text-[#8e9298]">{ch.label}</span>
+                <strong className="text-sm font-bold" style={{ color: ch.color }}>
                   {hoverIdx !== null
                     ? val != null
                       ? ch.formatVal(val)
@@ -307,7 +313,7 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
                       ? formatSpeedMetric(analysis.meanSpeedMs, mode)
                       : ch.key === "cadence" && analysis.cadenceMean
                         ? `${analysis.cadenceMean} ${analysis.cadenceUnit}`
-                        : `${ch.formatVal(rawMin)} – ${ch.formatVal(rawMax)}`}
+                        : `${ch.formatVal(rawMin)}–${ch.formatVal(rawMax)}`}
                 </strong>
               </div>
             );
@@ -531,15 +537,15 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
           {/* Compact floating HUD readout on hover (desktop only; mobile uses the readable strip above) */}
           {hoverIdx !== null && (
             <div
-              className="hidden sm:block pointer-events-none absolute top-3 z-10 bg-[#040301]/95 border border-[var(--grey-mid)] px-3 py-2 font-mono-tech text-[11px] tabular-nums min-w-[175px]"
+              className="hidden sm:block pointer-events-none absolute top-3 z-10 bg-[#040301]/95 border border-white/20 px-3 py-2 font-mono-tech text-[11px] tabular-nums min-w-[165px]"
               style={
                 activeIdx > n * 0.65
                   ? { left: "78px" }
                   : { right: hasMultiAxis ? "78px" : "28px" }
               }
             >
-              <div className="font-bold text-[var(--fixed-white)] border-b border-[#3a3a3e] pb-1 mb-1">
-                {activeKm} km · Seg #{activeSeg.idx}
+              <div className="font-bold text-[var(--fixed-white)] border-b border-white/15 pb-1 mb-1">
+                {activeKm} km
               </div>
               <div className="space-y-0.5">
                 {channelScales.map(({ ch }) => {
@@ -556,17 +562,6 @@ export const ActivityTelemetrySection: React.FC<ActivityTelemetrySectionProps> =
               </div>
             </div>
           )}
-        </div>
-
-        <div className="pt-3 border-t border-white/10 flex flex-wrap justify-between sm:justify-end items-center gap-2 font-mono-tech text-xs sm:text-[11px] text-[#b4b6b8] tabular-nums">
-          <span>
-            Air <strong className="text-[var(--fixed-white)]">{activeSeg.ta_c}°C</strong> · Perceived{" "}
-            <strong className="text-[var(--fixed-white)]">{activeSeg.wbgt_eff}°C</strong> · Wind{" "}
-            <strong className="text-[#22d3ee]">{activeSeg.v_app_ms} m/s</strong>
-            {activeSeg.deadzone && (
-              <strong className="text-[var(--orange-vivid)]"> · [Dead-zone]</strong>
-            )}
-          </span>
         </div>
       </div>
     </section>

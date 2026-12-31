@@ -20,100 +20,17 @@ const UNROLL_FIT_PADDING = { top: 94, bottom: 230, left: 42, right: 42 };
 const WIND_FIT_PADDING = { top: 96, bottom: 245, left: 56, right: 56 };
 const EFFORT_GRADIENT = stopsToCssGradient(EFFORT_STOPS);
 
-/* 1. LIVE 3D RUN FLYTHROUGH — Deep Ink #090909 */
+/* 1. LIVE 3D RUN FLYTHROUGH + END UNROLL — Deep Ink #0e1015 */
 export const Slide3DRun: React.FC<{ data: WrappedInsightsData; paused: boolean }> = ({
-  data,
-  paused,
-}) => {
-  const timeRef = useRef<HTMLHeadingElement | null>(null);
-  const totalSec = data.durationSec;
-
-  const handleProgress = useCallback(
-    (frac: number) => {
-      if (!timeRef.current) return;
-      timeRef.current.textContent = formatElapsedTime(Math.round(totalSec * frac));
-    },
-    [totalSec]
-  );
-
-  return (
-    <div className="relative h-full w-full overflow-hidden bg-[#0e1015]">
-      <WrappedRouteMap
-        segments={data.geometry.segments}
-        isTrack={data.isTrack}
-        metrics={data.metrics}
-        colorMode="effort"
-        variant="interactive"
-        basemap="dark"
-        bgHex="#0e1015"
-        enableTerrain={data.elevation.isMountain}
-        terrainExaggeration={1.45}
-        cameraMotion="run3d"
-        run3dDurationSec={6.8}
-        onRun3dProgress={handleProgress}
-        initialPitch={data.elevation.isMountain ? 60 : 54}
-        initialBearing={-14}
-        fitPadding={RUN3D_FIT_PADDING}
-        markers={EMPTY_MARKERS}
-        paused={paused}
-        className="border-0"
-      />
-
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-7 sm:px-14 pt-24 pb-[calc(2.4rem+env(safe-area-inset-bottom,0px))]"
-        style={{
-          background:
-            "linear-gradient(to top, rgba(14,16,21,0.95) 28%, rgba(14,16,21,0.48) 68%, rgba(14,16,21,0) 100%)",
-        }}
-      >
-        <div className="max-w-4xl mx-auto flex flex-col gap-1.5">
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-            className="text-base sm:text-xl font-semibold text-white/70"
-          >
-            Your route in 3D
-          </motion.p>
-
-          <h2
-            ref={timeRef}
-            className="font-display font-extrabold text-[clamp(3.8rem,17vw,9rem)] leading-[0.84] tracking-[-0.05em] text-[#ff5a1f] tabular-nums"
-          >
-            {formatElapsedTime(0)}
-          </h2>
-
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.2, ease: WRAPPED_EASE }}
-            className="text-base sm:text-xl font-semibold text-white/85"
-          >
-            Every turn and surge.
-          </motion.p>
-
-          <RibbonScaleLegend
-            title="Effort"
-            leftLabel="Easy"
-            rightLabel="Hard"
-            gradient={EFFORT_GRADIENT}
-            tone="dark"
-            className="mt-1.5"
-          />
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* 2. 3D UNROLL — Real Dark Map (#0e1015) showing full Start -> Finish scale & context */
-export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean }> = ({
   data,
   paused,
 }) => {
   const { geometry, metrics } = data;
   const segs = geometry.segments;
+  const timeRef = useRef<HTMLHeadingElement | null>(null);
+  const totalSec = data.durationSec;
 
+  const [runFinished, setRunFinished] = useState(false);
   const [isUnrolled, setIsUnrolled] = useState(false);
   const [showPeakPin, setShowPeakPin] = useState(false);
   const pausedRef = useRef(paused);
@@ -127,9 +44,21 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
     }
   }, [geometry]);
 
-  // Pause-aware reveal: hold rolled loop briefly on the map, unroll 1:1, then reveal peak pin
+  const handleProgress = useCallback(
+    (frac: number) => {
+      if (timeRef.current) {
+        timeRef.current.textContent = formatElapsedTime(Math.round(totalSec * frac));
+      }
+      if (frac >= 0.995) {
+        setRunFinished(true);
+      }
+    },
+    [totalSec]
+  );
+
+  // After the 3D chase camera zooms out at the finish, smoothly unroll the route and drop the peak pin
   useEffect(() => {
-    if (!unrolledGeometry) return;
+    if (!runFinished || !unrolledGeometry) return;
     let elapsedMs = 0;
     let triggeredUnroll = false;
     let triggeredPin = false;
@@ -141,11 +70,11 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
       lastTs = ts;
       if (!pausedRef.current) {
         elapsedMs += dt;
-        if (!triggeredUnroll && elapsedMs >= 550) {
+        if (!triggeredUnroll && elapsedMs >= 850) {
           triggeredUnroll = true;
           setIsUnrolled(true);
         }
-        if (!triggeredPin && elapsedMs >= 1650) {
+        if (!triggeredPin && elapsedMs >= 1900) {
           triggeredPin = true;
           setShowPeakPin(true);
           return;
@@ -157,36 +86,16 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [unrolledGeometry]);
+  }, [runFinished, unrolledGeometry]);
 
   const peakSeg = segs[metrics.peakEffortIdx];
   const peakKm = ((peakSeg?.cumDistM ?? 0) / 1000).toFixed(1);
-
-  const avgEffortScore = useMemo(() => {
-    if (metrics.effortScore.length === 0) return 50;
-    const sum = metrics.effortScore.reduce((acc, v) => acc + v, 0);
-    return Math.round(sum / metrics.effortScore.length);
-  }, [metrics.effortScore]);
-
-  const runType = useMemo(() => {
-    const band = data.fitness?.stimulusBand;
-    if (band === "high" || (!band && avgEffortScore >= 72)) {
-      return { title: "Hard push", sub: "High effort from start to finish." };
-    }
-    if (band === "threshold" || (!band && avgEffortScore >= 56)) {
-      return { title: "Threshold", sub: "Strong, controlled, right on the edge." };
-    }
-    if (band === "easy" || (!band && avgEffortScore < 38)) {
-      return { title: "Easy miles", sub: "Light effort, keeping the legs moving." };
-    }
-    return { title: "Steady base", sub: "Solid aerobic work all the way." };
-  }, [data.fitness?.stimulusBand, avgEffortScore]);
 
   const markers = useMemo<WrappedMapMarker[]>(() => {
     if (!showPeakPin) return EMPTY_MARKERS;
     return [
       {
-        id: "unroll-peak",
+        id: "run3d-unroll-peak",
         idx: metrics.peakEffortIdx,
         label: "Hardest push",
         value: `km ${peakKm}`,
@@ -209,9 +118,14 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
         variant="interactive"
         basemap="dark"
         bgHex="#0e1015"
-        initialPitch={50}
-        initialBearing={-12}
-        fitPadding={UNROLL_FIT_PADDING}
+        enableTerrain={data.elevation.isMountain}
+        terrainExaggeration={1.45}
+        cameraMotion="run3d"
+        run3dDurationSec={6.8}
+        onRun3dProgress={handleProgress}
+        initialPitch={data.elevation.isMountain ? 60 : 54}
+        initialBearing={-14}
+        fitPadding={isUnrolled ? UNROLL_FIT_PADDING : RUN3D_FIT_PADDING}
         markers={markers}
         paused={paused}
         className="border-0"
@@ -221,27 +135,29 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
         className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-7 sm:px-14 pt-24 pb-[calc(2.4rem+env(safe-area-inset-bottom,0px))]"
         style={{
           background:
-            "linear-gradient(to top, rgba(14,16,21,0.96) 30%, rgba(14,16,21,0.52) 68%, rgba(14,16,21,0) 100%)",
+            "linear-gradient(to top, rgba(14,16,21,0.95) 28%, rgba(14,16,21,0.48) 68%, rgba(14,16,21,0) 100%)",
         }}
       >
         <div className="max-w-4xl mx-auto flex flex-col gap-1.5">
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-            className="text-base sm:text-xl font-semibold text-white/70"
-          >
-            Your route, unrolled
-          </motion.p>
+          <AnimatePresence mode="wait">
+            <motion.p
+              key={isUnrolled ? "unrolled" : "run3d"}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.3, ease: WRAPPED_EASE }}
+              className="text-base sm:text-xl font-semibold text-white/70"
+            >
+              {isUnrolled ? "Your route, unrolled" : "Your route in 3D"}
+            </motion.p>
+          </AnimatePresence>
 
-          <motion.h2
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-            className="font-display font-extrabold text-[clamp(3.2rem,14vw,7.4rem)] leading-[0.86] tracking-[-0.05em] text-[#e4daad]"
+          <h2
+            ref={timeRef}
+            className="font-display font-extrabold text-[clamp(3.8rem,17vw,9rem)] leading-[0.84] tracking-[-0.05em] text-[#ff5a1f] tabular-nums"
           >
-            {runType.title}
-          </motion.h2>
+            {formatElapsedTime(0)}
+          </h2>
 
           <motion.p
             initial={{ opacity: 0, y: 10 }}
@@ -249,7 +165,7 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
             transition={{ duration: 0.45, delay: 0.2, ease: WRAPPED_EASE }}
             className="text-base sm:text-xl font-semibold text-white/85"
           >
-            {runType.sub}
+            {isUnrolled ? "Start to finish, laid flat." : "Every turn and surge."}
           </motion.p>
 
           <RibbonScaleLegend

@@ -1082,11 +1082,11 @@ const LiveMapLibreRoute: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segments, enableTerrain]);
 
-  // Re-push colors, highlights & pins whenever state updates
+  // Re-push colors, highlights & pins whenever state updates (also allow updates once unrolled after run3d finishes)
   useEffect(() => {
-    if (!styleReady || cameraMotion === "run3d") return;
+    if (!styleReady || (cameraMotion === "run3d" && !unrolledRef.current)) return;
     pushSources(morphCoordsRef.current, morphFactorRef.current);
-  }, [styleReady, colorMode, markers, isTrack, cameraMotion, highlightMask, highlightColor, unrollSpanRatio, pushSources]);
+  }, [styleReady, colorMode, markers, isTrack, cameraMotion, unrolled, highlightMask, highlightColor, unrollSpanRatio, pushSources]);
 
   // Ambient 3D orbit & live progressive 3D Run chase-camera choreography
   useEffect(() => {

@@ -144,20 +144,16 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
   return (
     <section
       id="sec-better-times"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech border-t border-[var(--black-ink)]/12"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-6 font-mono-tech border-t border-[var(--black-ink)]/12"
       aria-label="Better start times"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--black-ink)]/15 pb-3">
+      <div className="flex items-baseline justify-between gap-4 border-b border-[var(--black-ink)]/15 pb-3">
         <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Better start times
         </h2>
-        <span className="text-xs text-[var(--grey-mid)] tabular-nums">
-          <strong className="text-[var(--black-ink)]">{formatHourClock(startHour)}</strong> ·{" "}
-          <strong className="text-[var(--black-ink)]">{currentWbgt.toFixed(1)}°C</strong>
-        </span>
       </div>
 
-      <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-3.5 sm:gap-4">
+      <div className="mt-4 sm:mt-5 grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4">
         {options.map((opt) => {
           const isCooler = opt.deltaC <= -0.2;
           const isSimilar = Math.abs(opt.deltaC) < 0.2;
@@ -170,7 +166,6 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
           const details = [
             opt.airTempC !== null ? `${opt.airTempC}°C` : null,
             opt.sunLabel || null,
-            opt.windMs !== null ? `${opt.windMs.toFixed(1)} m/s` : null,
           ]
             .filter(Boolean)
             .join(" · ");
@@ -180,10 +175,10 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               key={opt.hour}
               type="button"
               onClick={() => onSelectHour(opt.hour)}
-              className="group w-full border border-[var(--black-ink)]/25 bg-[var(--cream-tab)]/75 hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/65 p-4 sm:p-5 text-left flex flex-col justify-between gap-3 cursor-pointer transition-colors"
+              className="group w-full border border-[var(--black-ink)]/20 bg-[var(--cream-tab)]/65 hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 p-3.5 sm:p-5 text-left flex flex-col justify-between gap-2.5 cursor-pointer transition-colors"
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[13px] sm:text-xs text-[var(--grey-dark)]/80">
+                <span className="text-xs text-[var(--grey-dark)]/80">
                   {opt.daypart}
                 </span>
                 <span
@@ -196,15 +191,15 @@ export const BetterStartTimes: React.FC<BetterStartTimesProps> = ({
               </div>
 
               <div className="flex items-baseline justify-between gap-3">
-                <span className="font-display text-4xl font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+                <span className="font-display text-3xl sm:text-4xl font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
                   {formatHourClock(opt.hour)}
                 </span>
-                <span className="text-xl sm:text-lg font-bold text-[var(--black-ink)] tabular-nums">
+                <span className="text-lg font-bold text-[var(--black-ink)] tabular-nums">
                   {opt.wbgtC.toFixed(1)}°C
                 </span>
               </div>
 
-              <div className="pt-2.5 border-t border-[var(--black-ink)]/15 flex items-center justify-between gap-2 text-xs sm:text-[11px] text-[var(--grey-dark)]/80 tabular-nums">
+              <div className="pt-2 border-t border-[var(--black-ink)]/12 flex items-center justify-between gap-2 text-xs sm:text-[11px] text-[var(--grey-dark)]/75 tabular-nums">
                 <span>{details}</span>
                 <span className="text-sm font-bold text-[var(--black-ink)] shrink-0 transition-transform group-hover:translate-x-0.5" aria-hidden="true">
                   →

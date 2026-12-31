@@ -8,7 +8,6 @@ import {
   stopsToCssGradient,
   type WrappedInsightsData,
 } from "../../utils/wrappedInsights";
-import { computeRunMedal } from "../../utils/wrappedMedal";
 import { WrappedRouteMap } from "./WrappedRouteMap";
 import { RibbonScaleLegend, WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
 
@@ -18,8 +17,6 @@ interface SlideFinaleProps {
   data: WrappedInsightsData;
   mode: DisciplineMode;
   dateLabel: string;
-  skipAuto: boolean;
-  onToggleSkipAuto: () => void;
   onShareCard: () => void;
   onOpenDashboard: () => void;
   onReplay: () => void;
@@ -29,14 +26,10 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
   data,
   mode,
   dateLabel,
-  skipAuto,
-  onToggleSkipAuto,
   onShareCard,
   onOpenDashboard,
   onReplay,
 }) => {
-  const medal = computeRunMedal(data, mode);
-
   return (
     <div className="h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center justify-center gap-6 sm:gap-8">
       {/* Minimal Spotify-Wrapped-style keepsake receipt */}
@@ -73,8 +66,7 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
 
         <div className="text-center">
           <p className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.1em] text-white/45">
-            {dateLabel} ·{" "}
-            <span style={{ color: medal.accentHex }}>{medal.title}</span>
+            {dateLabel}
           </p>
           <h2 className="mt-1 font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-[-0.04em] text-white">
             {data.cleanTitle}
@@ -138,7 +130,7 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
           </button>
         </div>
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex items-center justify-center pt-1">
           <button
             type="button"
             onClick={(e) => {
@@ -150,19 +142,6 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
             <RotateCcw className="w-3.5 h-3.5" strokeWidth={2.2} />
             <span>Watch again</span>
           </button>
-
-          <label
-            onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1.5 font-mono-tech text-[11px] text-white/45 hover:text-white/75 cursor-pointer select-none"
-          >
-            <input
-              type="checkbox"
-              checked={skipAuto}
-              onChange={onToggleSkipAuto}
-              className="accent-[#f15007] cursor-pointer"
-            />
-            <span>Don&apos;t auto-open</span>
-          </label>
         </div>
       </motion.div>
     </div>

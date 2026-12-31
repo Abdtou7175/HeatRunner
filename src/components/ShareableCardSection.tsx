@@ -1586,7 +1586,7 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
   return (
     <section
       id="sec-share-card"
-      className="col-span-12 scroll-mt-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
+      className="col-span-12 scroll-mt-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-6 font-mono-tech"
       aria-label="Shareable summary card"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-b border-[var(--black-ink)]/15 pb-3">
@@ -1605,9 +1605,9 @@ export const ShareableCardSection: React.FC<ShareableCardSectionProps> = ({
         )}
       </div>
 
-      <div className="mt-5 sm:mt-6 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+      <div className="mt-4 sm:mt-6 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-start">
         {/* Live Canvas Preview — stat cards can also be dragged directly on the preview */}
-        <div className="lg:col-span-7 flex flex-col items-center justify-center bg-[var(--cream-tab)]/45 border border-[var(--black-ink)]/20 p-5 sm:p-8 lg:sticky lg:top-6">
+        <div className="lg:col-span-7 flex flex-col items-center justify-center bg-[var(--cream-tab)]/45 border border-[var(--black-ink)]/15 p-4 sm:p-8 lg:sticky lg:top-6">
           <canvas
             ref={canvasRef}
             onPointerDown={handleCanvasPointerDown}

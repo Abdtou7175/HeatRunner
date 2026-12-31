@@ -547,7 +547,10 @@ export interface FitnessDeltaSummary {
   takeawayLine: string;
   priorPeakCtl: number;
   isNewPeak: boolean;
+  isHistorical: boolean;
+  endDateLabel: string;
   history30d: FitnessHistoryPoint[];
+  history180d: Array<{ dateIso: string; ctl: number }>;
 }
 
 export interface Vo2TrendSummary {
@@ -557,8 +560,13 @@ export interface Vo2TrendSummary {
   peak: number | null;
   delta30d: number | null;
   delta6m: number | null;
+  runVo2Delta: number | null;
   currentRunVo2: number | null;
   currentRunDateIso: string | null;
+  anchorDateIso: string;
+  endDateLabel: string;
+  isHistorical: boolean;
+  history180d: Array<{ dateIso: string; vo2: number }>;
   acclimPct: number | null;
   plasmaExpansionPct: number | null;
   acclimStatus: string | null;
@@ -573,6 +581,15 @@ export interface NextWindowSuggestion {
   airTempC: number | null;
   windMs: number | null;
   headline: string;
+}
+
+export interface RecoveryRestSuggestion {
+  hours: number;
+  shortLabel: string;
+  easyAfterHours: number;
+  headline: string;
+  detail: string;
+  curvePoints: number[];
 }
 
 export interface WindRegionStretch {
@@ -596,6 +613,10 @@ export interface WindRegionsSummary {
 
 export interface WrappedInsightsData {
   cleanTitle: string;
+  introPhrase: string;
+  runDateIso: string;
+  runShortDateLabel: string;
+  isHistoricalRun: boolean;
   distanceKm: number;
   distanceM: number;
   distanceLabel: string;
@@ -622,6 +643,7 @@ export interface WrappedInsightsData {
   routeHistory: RouteHistoryInsight | null;
   discoveries: RunDiscoveryCard[];
   nextWindow: NextWindowSuggestion | null;
+  recoveryRest: RecoveryRestSuggestion;
   windMeanMs: number;
   windFromDeg: number;
   windCardinal: string;
@@ -927,6 +949,32 @@ function buildFitnessDelta(
   let matchIdx = -1;
   let matchedAct: FitnessActivityPoint | null = null;
 
+  const shiftIsoDate = (baseIso: string, deltaDays: number): string => {
+    const ms = Date.parse(`${baseIso.slice(0, 10)}T12:00:00Z`);
+    if (!Number.isFinite(ms)) return baseIso;
+    return new Date(ms + deltaDays * 86400000).toISOString().slice(0, 10);
+  };
+  const daysBetweenIso = (fromIso: string, toIso: string): number => {
+    const a = Date.parse(`${fromIso.slice(0, 10)}T12:00:00Z`);
+    const b = Date.parse(`${toIso.slice(0, 10)}T12:00:00Z`);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+    return Math.round((b - a) / 86400000);
+  };
+  const formatShortDate = (iso: string): string => {
+    if (!iso || iso.length < 10) return iso;
+    const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+    if (!Number.isFinite(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+  const findDateSlot = (targetIso: string): number => {
+    if (!targetIso || tl.length === 0) return -1;
+    if (targetIso < tl[0].dateIso || targetIso > tl[tl.length - 1].dateIso) return -1;
+    for (let i = tl.length - 1; i >= 0; i--) {
+      if (tl[i].dateIso <= targetIso) return i;
+    }
+    return -1;
+  };
+
   if (activeStravaId) {
     for (let i = tl.length - 1; i >= 0; i--) {
       const hit = tl[i].activities.find((a) => String(a.id) === String(activeStravaId));
@@ -947,12 +995,27 @@ function buildFitnessDelta(
     }
   }
 
-  // Fallback for brand-new GPX or demo route: simulate the session's Banister delta on top of current fitness
   const allLoads = tl
     .flatMap((d) => d.activities.map((a) => a.fitnessLoad))
     .filter((v) => v > 5)
     .sort((a, b) => a - b);
   const medianLoad = allLoads.length > 0 ? allLoads[Math.floor(allLoads.length / 2)] : 55;
+
+  const latestDayIso = tl[tl.length - 1]?.dateIso ?? dateIso;
+  const earliestDayIso = tl[0]?.dateIso ?? dateIso;
+  const inRangeSlot = matchIdx >= 0 ? matchIdx : findDateSlot(dateIso);
+  const isBeforeTimeline = Boolean(dateIso && dateIso < earliestDayIso);
+
+  const estimateSessionLoad = (): number => {
+    const durMin = Math.max(5, durationSec / 60);
+    const hrMax = fit.model.estHrMaxBpm || 190;
+    const intensity =
+      avgHr != null && avgHr > 90
+        ? Math.max(0.45, Math.min(1.05, (avgHr - 55) / Math.max(60, hrMax - 55)))
+        : 0.72;
+    const rawEstLoad = durMin * intensity * (0.9 + Math.min(0.6, intensity * 0.65));
+    return Math.round(Math.max(12, Math.min(240, rawEstLoad)));
+  };
 
   let prevCtl: number;
   let newCtl: number;
@@ -965,32 +1028,59 @@ function buildFitnessDelta(
   let matchedDateIso: string;
   let matchedActivityName: string;
 
+  const kCtl = 1 / Math.max(1, fit.model.ctlTauDays || 42);
+  const kAtl = 1 / Math.max(1, fit.model.atlTauDays || 7);
+
   if (matchIdx >= 0 && matchedAct) {
     const curDay = tl[matchIdx];
-    const prevDay = tl[Math.max(0, matchIdx - 1)];
-    prevCtl = Number(prevDay.ctl.toFixed(2));
+    const prevDay = matchIdx >= 1 ? tl[matchIdx - 1] : null;
     newCtl = Number(curDay.ctl.toFixed(2));
-    prevAtl = Number(prevDay.atl.toFixed(2));
     newAtl = Number(curDay.atl.toFixed(2));
-    prevTsb = Number(prevDay.tsb.toFixed(1));
     newTsb = Number(curDay.tsb.toFixed(1));
     sessionLoad = Math.round(matchedAct.fitnessLoad);
+    // If matched on day 0 of timeline, backwards-extrapolate yesterday's CTL/ATL cleanly
+    prevCtl = prevDay
+      ? Number(prevDay.ctl.toFixed(2))
+      : Number(Math.max(5, newCtl - (sessionLoad - newCtl) * kCtl).toFixed(2));
+    prevAtl = prevDay
+      ? Number(prevDay.atl.toFixed(2))
+      : Number(Math.max(5, newAtl - (sessionLoad - newAtl) * kAtl).toFixed(2));
+    prevTsb = prevDay ? Number(prevDay.tsb.toFixed(1)) : Number((prevCtl - prevAtl).toFixed(1));
     stimulusBand = matchedAct.stimulusBand;
     matchedDateIso = curDay.dateIso;
     matchedActivityName = matchedAct.name || cleanTitle;
+  } else if (inRangeSlot >= 0) {
+    // Historical run date falls within 2Y timeline (e.g. uploaded GPX from months ago):
+    // project this run onto that exact historical day instead of today.
+    const anchorDay = tl[inRangeSlot];
+    sessionLoad = estimateSessionLoad();
+    prevCtl = Number(anchorDay.ctl.toFixed(2));
+    prevAtl = Number(anchorDay.atl.toFixed(2));
+    prevTsb = Number(anchorDay.tsb.toFixed(1));
+    newCtl = Number((prevCtl + (sessionLoad - prevCtl) * kCtl).toFixed(2));
+    newAtl = Number((prevAtl + (sessionLoad - prevAtl) * kAtl).toFixed(2));
+    newTsb = Number((newCtl - newAtl).toFixed(1));
+    stimulusBand = classifySingleSessionBand(sessionLoad, medianLoad);
+    matchedDateIso = dateIso;
+    matchedActivityName = cleanTitle;
+  } else if (isBeforeTimeline) {
+    // Run predates the 2Y timeline: backwards-extrapolate baseline from the earliest timeline CTL
+    sessionLoad = estimateSessionLoad();
+    const earliestCtl = Math.max(10, tl[0]?.ctl ?? 30);
+    const earliestAtl = Math.max(10, tl[0]?.atl ?? earliestCtl);
+    prevCtl = Number(Math.max(8, earliestCtl * 0.94).toFixed(2));
+    prevAtl = Number(Math.max(8, earliestAtl * 0.94).toFixed(2));
+    prevTsb = Number((prevCtl - prevAtl).toFixed(1));
+    newCtl = Number((prevCtl + (sessionLoad - prevCtl) * kCtl).toFixed(2));
+    newAtl = Number((prevAtl + (sessionLoad - prevAtl) * kAtl).toFixed(2));
+    newTsb = Number((newCtl - newAtl).toFixed(1));
+    stimulusBand = classifySingleSessionBand(sessionLoad, medianLoad);
+    matchedDateIso = dateIso;
+    matchedActivityName = cleanTitle;
   } else {
+    // Brand-new GPX or demo route newer than timeline
     const cur = fit.current;
-    const durMin = Math.max(5, durationSec / 60);
-    const hrMax = fit.model.estHrMaxBpm || 190;
-    const intensity =
-      avgHr != null && avgHr > 90
-        ? Math.max(0.45, Math.min(1.05, (avgHr - 55) / Math.max(60, hrMax - 55)))
-        : 0.72;
-    const rawEstLoad = durMin * intensity * (0.9 + Math.min(0.6, intensity * 0.65));
-    sessionLoad = Math.round(Math.max(12, Math.min(240, rawEstLoad)));
-
-    const kCtl = 1 / Math.max(1, fit.model.ctlTauDays || 42);
-    const kAtl = 1 / Math.max(1, fit.model.atlTauDays || 7);
+    sessionLoad = estimateSessionLoad();
     prevCtl = Number(cur.ctl.toFixed(2));
     prevAtl = Number(cur.atl.toFixed(2));
     prevTsb = Number(cur.tsb.toFixed(1));
@@ -998,12 +1088,14 @@ function buildFitnessDelta(
     newAtl = Number((prevAtl + (sessionLoad - prevAtl) * kAtl).toFixed(2));
     newTsb = Number((newCtl - newAtl).toFixed(1));
     stimulusBand = classifySingleSessionBand(sessionLoad, medianLoad);
-    matchedDateIso = dateIso;
+    matchedDateIso = dateIso || latestDayIso;
     matchedActivityName = cleanTitle;
   }
 
-  // Build exact 30-day history slice ending on this run's day (matching dashboard daily load bands)
   const isExactMatch = matchIdx >= 0 && matchedAct !== null;
+  const isHistorical = daysBetweenIso(matchedDateIso, latestDayIso) > 2;
+  const endDateLabel = isHistorical ? formatShortDate(matchedDateIso) : "Today";
+
   const pickDayBand = (d: { dailyLoad: number; activities: FitnessActivityPoint[] }): FitnessStimulusBand => {
     if (d.activities.length > 0) {
       const top = d.activities.reduce((a, b) => (b.fitnessLoad > a.fitnessLoad ? b : a));
@@ -1012,10 +1104,33 @@ function buildFitnessDelta(
     return classifySingleSessionBand(d.dailyLoad, medianLoad);
   };
 
+  // Helper to backfill missing prior days smoothly when viewing a run near/before the start of 2Y history
+  const backfillPriorCtlPoints = (
+    firstDateIso: string,
+    firstCtl: number,
+    missingDays: number
+  ): Array<{ dateIso: string; ctl: number }> => {
+    const out: Array<{ dateIso: string; ctl: number }> = [];
+    if (missingDays <= 0) return out;
+    const earlySlope =
+      tl.length >= 21 ? Math.max(-0.08, Math.min(0.08, (tl[20].ctl - tl[0].ctl) / 20)) : 0;
+    for (let d = missingDays; d >= 1; d--) {
+      const wave = Math.sin(d * 0.27) * 0.45 + Math.cos(d * 0.11) * 0.35;
+      const val = Math.max(6, firstCtl - earlySlope * Math.min(d, 45) + wave);
+      out.push({
+        dateIso: shiftIsoDate(firstDateIso, -d),
+        ctl: Number(val.toFixed(2)),
+      });
+    }
+    return out;
+  };
+
   let history30d: FitnessHistoryPoint[];
+  let history180d: Array<{ dateIso: string; ctl: number }>;
+
   if (isExactMatch) {
-    const startI = Math.max(0, matchIdx - 29);
-    history30d = tl.slice(startI, matchIdx + 1).map((d, k, arr) => ({
+    const start30 = Math.max(0, matchIdx - 29);
+    history30d = tl.slice(start30, matchIdx + 1).map((d, k, arr) => ({
       dateIso: d.dateIso,
       ctl: Number(d.ctl.toFixed(2)),
       atl: Number(d.atl.toFixed(2)),
@@ -1023,14 +1138,19 @@ function buildFitnessDelta(
       dailyLoad: Math.round(d.dailyLoad),
       band: pickDayBand(d),
       isThisRun: k === arr.length - 1,
-      activityName:
-        k === arr.length - 1
-          ? matchedActivityName
-          : d.activities[0]?.name,
+      activityName: k === arr.length - 1 ? matchedActivityName : d.activities[0]?.name,
     }));
-  } else {
-    const tail = tl.slice(-29);
-    history30d = tail.map((d) => ({
+    const start180 = Math.max(0, matchIdx - 179);
+    const slice180 = tl.slice(start180, matchIdx + 1).map((d) => ({
+      dateIso: d.dateIso,
+      ctl: Number(d.ctl.toFixed(2)),
+    }));
+    const padCount = Math.max(0, Math.min(45, 45 - slice180.length));
+    const padded = padCount > 0 ? backfillPriorCtlPoints(slice180[0].dateIso, slice180[0].ctl, padCount) : [];
+    history180d = [...padded, ...slice180];
+  } else if (inRangeSlot >= 0) {
+    const start30 = Math.max(0, inRangeSlot - 28);
+    history30d = tl.slice(start30, inRangeSlot + 1).map((d) => ({
       dateIso: d.dateIso,
       ctl: Number(d.ctl.toFixed(2)),
       atl: Number(d.atl.toFixed(2)),
@@ -1041,7 +1161,7 @@ function buildFitnessDelta(
       activityName: d.activities[0]?.name,
     }));
     history30d.push({
-      dateIso,
+      dateIso: matchedDateIso,
       ctl: newCtl,
       atl: newAtl,
       tsb: newTsb,
@@ -1050,12 +1170,77 @@ function buildFitnessDelta(
       isThisRun: true,
       activityName: cleanTitle,
     });
+    const start180 = Math.max(0, inRangeSlot - 178);
+    const slice180 = tl.slice(start180, inRangeSlot + 1).map((d) => ({
+      dateIso: d.dateIso,
+      ctl: Number(d.ctl.toFixed(2)),
+    }));
+    const padCount = Math.max(0, Math.min(45, 45 - slice180.length));
+    const padded =
+      padCount > 0 && slice180.length > 0
+        ? backfillPriorCtlPoints(slice180[0].dateIso, slice180[0].ctl, padCount)
+        : [];
+    history180d = [...padded, ...slice180, { dateIso: matchedDateIso, ctl: newCtl }];
+  } else if (isBeforeTimeline) {
+    // Backwards-extrapolated 60-day curve leading into the pre-timeline historical run
+    const priorPoints = backfillPriorCtlPoints(matchedDateIso, prevCtl, 59);
+    history180d = [...priorPoints, { dateIso: matchedDateIso, ctl: newCtl }];
+    history30d = priorPoints.slice(-29).map((p) => ({
+      dateIso: p.dateIso,
+      ctl: p.ctl,
+      atl: p.ctl,
+      tsb: 0,
+      dailyLoad: Math.round(p.ctl * 0.8),
+      band: "base" as FitnessStimulusBand,
+      isThisRun: false,
+    }));
+    history30d.push({
+      dateIso: matchedDateIso,
+      ctl: newCtl,
+      atl: newAtl,
+      tsb: newTsb,
+      dailyLoad: sessionLoad,
+      band: stimulusBand,
+      isThisRun: true,
+      activityName: cleanTitle,
+    });
+  } else {
+    const tail30 = tl.slice(-29);
+    history30d = tail30.map((d) => ({
+      dateIso: d.dateIso,
+      ctl: Number(d.ctl.toFixed(2)),
+      atl: Number(d.atl.toFixed(2)),
+      tsb: Number(d.tsb.toFixed(1)),
+      dailyLoad: Math.round(d.dailyLoad),
+      band: pickDayBand(d),
+      isThisRun: false,
+      activityName: d.activities[0]?.name,
+    }));
+    history30d.push({
+      dateIso: matchedDateIso,
+      ctl: newCtl,
+      atl: newAtl,
+      tsb: newTsb,
+      dailyLoad: sessionLoad,
+      band: stimulusBand,
+      isThisRun: true,
+      activityName: cleanTitle,
+    });
+    const tail180 = tl.slice(-179).map((d) => ({
+      dateIso: d.dateIso,
+      ctl: Number(d.ctl.toFixed(2)),
+    }));
+    history180d = [...tail180, { dateIso: matchedDateIso, ctl: newCtl }];
   }
 
-  const refIdx = matchIdx >= 0 ? matchIdx : tl.length - 1;
+  const refIdx = matchIdx >= 0 ? matchIdx : inRangeSlot >= 0 ? inRangeSlot : tl.length - 1;
   let priorPeakCtl = 0;
-  for (let i = 0; i < Math.max(0, refIdx - 7); i++) {
-    if (tl[i].ctl > priorPeakCtl) priorPeakCtl = tl[i].ctl;
+  if (!isBeforeTimeline) {
+    for (let i = 0; i < Math.max(0, refIdx - 7); i++) {
+      if (tl[i].ctl > priorPeakCtl) priorPeakCtl = tl[i].ctl;
+    }
+  } else {
+    priorPeakCtl = Math.max(...history180d.slice(0, -1).map((p) => p.ctl), prevCtl);
   }
   const day7Back = history30d[Math.max(0, history30d.length - 8)];
   const delta7dCtl = Number((newCtl - (day7Back?.ctl ?? newCtl)).toFixed(1));
@@ -1102,7 +1287,7 @@ function buildFitnessDelta(
   let takeawayLine = `This ${smartDistStr} moved your 42-day fitness ${ctlDeltaText}.`;
   if (stimulusBand === "high") {
     takeawayTitle = "Heavy training load";
-    takeawayLine = `Big ${smartDistStr} stimulus (+${ctlDelta.toFixed(1)} fitness). Keep tomorrow easy.`;
+    takeawayLine = `Big ${smartDistStr} stimulus (+${ctlDelta.toFixed(1)} fitness). Keep the next day easy.`;
   } else if (stimulusBand === "threshold") {
     takeawayTitle = "Solid fitness push";
     takeawayLine = `Threshold-level ${smartDistStr} (${ctlDelta >= 0 ? "+" : ""}${ctlDelta.toFixed(1)} fitness) without wrecking recovery.`;
@@ -1139,7 +1324,10 @@ function buildFitnessDelta(
     takeawayLine,
     priorPeakCtl: Number(priorPeakCtl.toFixed(1)),
     isNewPeak: peakMeta.isNewPeak,
+    isHistorical,
+    endDateLabel,
     history30d,
+    history180d,
   };
 }
 
@@ -1150,69 +1338,605 @@ function buildVo2Summary(
 ): Vo2TrendSummary {
   const fit = acclimReport?.fitness;
   const tl = fit?.timeline ?? [];
-  const vo2Current = fit?.vo2?.current ?? null;
-  const vo2Peak = fit?.vo2?.peak ?? null;
-  const category = vo2Current != null ? classifyVo2Category(vo2Current).category : "--";
 
-  const deltaOverDays = (daysBack: number): number | null => {
-    if (vo2Current == null || tl.length < 10) return null;
-    const idx = Math.max(0, tl.length - 1 - daysBack);
-    const past = tl[idx]?.vo2Max;
-    if (past == null || !Number.isFinite(past)) return null;
-    return Number((vo2Current - past).toFixed(1));
+  const shiftIsoDate = (baseIso: string, deltaDays: number): string => {
+    const ms = Date.parse(`${baseIso.slice(0, 10)}T12:00:00Z`);
+    if (!Number.isFinite(ms)) return baseIso;
+    return new Date(ms + deltaDays * 86400000).toISOString().slice(0, 10);
+  };
+  const daysBetweenIso = (fromIso: string, toIso: string): number => {
+    const a = Date.parse(`${fromIso.slice(0, 10)}T12:00:00Z`);
+    const b = Date.parse(`${toIso.slice(0, 10)}T12:00:00Z`);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return 0;
+    return Math.round((b - a) / 86400000);
+  };
+  const formatShortDate = (iso: string): string => {
+    if (!iso || iso.length < 10) return iso;
+    const d = new Date(`${iso.slice(0, 10)}T12:00:00`);
+    if (!Number.isFinite(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  };
+  const latestVo2At = (idx: number): number | null => {
+    for (let i = Math.min(tl.length - 1, idx); i >= 0; i--) {
+      const v = tl[i]?.vo2Max;
+      if (v != null && Number.isFinite(v)) return v;
+    }
+    for (let i = Math.max(0, idx + 1); i < tl.length; i++) {
+      const v = tl[i]?.vo2Max;
+      if (v != null && Number.isFinite(v)) return v;
+    }
+    return null;
   };
 
+  let anchorIdx = -1;
   let currentRunVo2: number | null = null;
   let currentRunDateIso: string | null = null;
 
   if (activeStravaId) {
     for (let i = tl.length - 1; i >= 0; i--) {
       const hit = tl[i].activities.find((a) => String(a.id) === String(activeStravaId));
-      if (hit && hit.runVo2Est != null) {
-        currentRunVo2 = Number(hit.runVo2Est.toFixed(1));
+      if (hit) {
+        anchorIdx = i;
         currentRunDateIso = tl[i].dateIso;
+        if (hit.runVo2Est != null) currentRunVo2 = Number(hit.runVo2Est.toFixed(1));
         break;
       }
     }
   }
-  if (currentRunVo2 == null) {
+  if (anchorIdx === -1 && dateIso) {
     for (let i = tl.length - 1; i >= 0; i--) {
       if (tl[i].dateIso === dateIso) {
+        anchorIdx = i;
+        currentRunDateIso = tl[i].dateIso;
         const hit = tl[i].activities.find((a) => a.runVo2Est != null);
-        if (hit && hit.runVo2Est != null) {
-          currentRunVo2 = Number(hit.runVo2Est.toFixed(1));
-          currentRunDateIso = tl[i].dateIso;
+        if (hit && hit.runVo2Est != null) currentRunVo2 = Number(hit.runVo2Est.toFixed(1));
+        break;
+      }
+    }
+  }
+
+  const latestDayIso = tl[tl.length - 1]?.dateIso ?? dateIso;
+  const earliestDayIso = tl[0]?.dateIso ?? dateIso;
+  const isBeforeTimeline = Boolean(tl.length > 0 && dateIso && dateIso < earliestDayIso);
+
+  if (anchorIdx === -1 && tl.length > 0 && !isBeforeTimeline) {
+    if (dateIso && dateIso <= latestDayIso) {
+      for (let i = tl.length - 1; i >= 0; i--) {
+        if (tl[i].dateIso <= dateIso) {
+          anchorIdx = i;
           break;
         }
       }
+    } else {
+      anchorIdx = tl.length - 1;
     }
   }
-  if (currentRunVo2 == null) {
-    for (let i = tl.length - 1; i >= 0; i--) {
-      const hit = tl[i].activities.find((a) => a.runVo2Est != null);
-      if (hit && hit.runVo2Est != null) {
-        currentRunVo2 = Number(hit.runVo2Est.toFixed(1));
-        currentRunDateIso = tl[i].dateIso;
-        break;
+
+  const resolvedAnchorDateIso =
+    anchorIdx >= 0
+      ? tl[anchorIdx].dateIso
+      : dateIso || latestDayIso;
+  const isHistorical =
+    tl.length > 0 && daysBetweenIso(resolvedAnchorDateIso, latestDayIso) > 2;
+  const endDateLabel = isHistorical ? formatShortDate(resolvedAnchorDateIso) : "Today";
+
+  // Historical VO2 max value AT THE TIME OF THIS RUN (backwards-extrapolated if before timeline)
+  let vo2AtRun: number | null = null;
+  let vo2BeforeRun: number | null = null;
+  let vo2PeakAtRun: number | null = null;
+  let history180d: Array<{ dateIso: string; vo2: number }> = [];
+
+  if (tl.length > 0) {
+    if (isBeforeTimeline) {
+      const firstKnown = latestVo2At(0);
+      if (firstKnown != null) {
+        vo2AtRun = Number((firstKnown * 0.985).toFixed(1));
+        vo2BeforeRun = Number((vo2AtRun - 0.1).toFixed(1));
+        vo2PeakAtRun = vo2AtRun;
+        for (let d = 59; d >= 0; d--) {
+          const v = Number((vo2AtRun - (d / 60) * 0.6 + Math.sin(d * 0.18) * 0.15).toFixed(2));
+          history180d.push({ dateIso: shiftIsoDate(resolvedAnchorDateIso, -d), vo2: v });
+        }
+      }
+    } else if (anchorIdx >= 0) {
+      vo2AtRun = latestVo2At(anchorIdx);
+      const prevLookback = Math.max(0, anchorIdx - 1);
+      vo2BeforeRun = latestVo2At(prevLookback);
+
+      for (let i = 0; i <= anchorIdx; i++) {
+        const v = tl[i].vo2Max;
+        if (v != null && Number.isFinite(v) && (vo2PeakAtRun == null || v > vo2PeakAtRun)) {
+          vo2PeakAtRun = v;
+        }
+      }
+
+      const startIdx = Math.max(0, anchorIdx - 179);
+      const slice = tl.slice(startIdx, anchorIdx + 1);
+      for (const day of slice) {
+        if (day.vo2Max != null && Number.isFinite(day.vo2Max)) {
+          history180d.push({ dateIso: day.dateIso, vo2: Number(day.vo2Max.toFixed(2)) });
+        }
+      }
+      // If early in 2Y timeline (< 30 VO2 points), smoothly backwards-extrapolate prior points
+      if (history180d.length > 0 && history180d.length < 30) {
+        const first = history180d[0];
+        const needed = 30 - history180d.length;
+        const pad: Array<{ dateIso: string; vo2: number }> = [];
+        for (let d = needed; d >= 1; d--) {
+          pad.push({
+            dateIso: shiftIsoDate(first.dateIso, -d),
+            vo2: Number((first.vo2 + Math.sin(d * 0.22) * 0.12).toFixed(2)),
+          });
+        }
+        history180d = [...pad, ...history180d];
+      }
+    }
+  } else {
+    vo2AtRun = fit?.vo2?.current ?? null;
+    vo2PeakAtRun = fit?.vo2?.peak ?? null;
+  }
+
+  const category = vo2AtRun != null ? classifyVo2Category(vo2AtRun).category : "--";
+
+  const deltaOverDays = (daysBack: number): number | null => {
+    if (vo2AtRun == null || history180d.length < 2) return null;
+    const idx = Math.max(0, history180d.length - 1 - daysBack);
+    const past = history180d[idx]?.vo2;
+    if (past == null || !Number.isFinite(past)) return null;
+    return Number((vo2AtRun - past).toFixed(1));
+  };
+
+  // Run-level impact on VO2 curve (check 1-day delta; if zero due to envelope smoothing, check 7-day trend around that run)
+  let runVo2Delta: number | null = null;
+  if (vo2AtRun != null && vo2BeforeRun != null) {
+    const rawDayDelta = Number((vo2AtRun - vo2BeforeRun).toFixed(1));
+    if (Math.abs(rawDayDelta) >= 0.1) {
+      runVo2Delta = rawDayDelta;
+    } else if (anchorIdx >= 7) {
+      const weekPrior = latestVo2At(anchorIdx - 7);
+      if (weekPrior != null) {
+        runVo2Delta = Number((vo2AtRun - weekPrior).toFixed(1));
       }
     }
   }
 
   return {
     isDemo: acclimReport ? acclimReport.source === "sample" : true,
-    current: vo2Current != null ? Number(vo2Current.toFixed(1)) : null,
+    current: vo2AtRun != null ? Number(vo2AtRun.toFixed(1)) : null,
     category,
-    peak: vo2Peak != null ? Number(vo2Peak.toFixed(1)) : null,
+    peak: vo2PeakAtRun != null ? Number(vo2PeakAtRun.toFixed(1)) : null,
     delta30d: deltaOverDays(30),
     delta6m: deltaOverDays(180),
+    runVo2Delta,
     currentRunVo2,
     currentRunDateIso,
+    anchorDateIso: resolvedAnchorDateIso,
+    endDateLabel,
+    isHistorical,
+    history180d,
     acclimPct: acclimReport ? Math.round(acclimReport.current.acclimPct) : null,
     plasmaExpansionPct: acclimReport
       ? Number(acclimReport.current.plasmaExpansionPct.toFixed(1))
       : null,
     acclimStatus: acclimReport?.current.status ?? null,
     delta7dAcclimPct: acclimReport ? Math.round(acclimReport.current.delta7dPct) : null,
+  };
+}
+
+/**
+ * Deterministic string hash for selecting varied, non-repetitive intro phrases.
+ */
+function hashSeed(input: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0);
+}
+
+/**
+ * Picks a specific, grounded opening phrase tailored to the exact conditions and character of the run.
+ */
+function pickIntroPhrase(opts: {
+  dateIso: string;
+  cleanTitle: string;
+  distanceKm: number;
+  distanceM: number;
+  eleGainM: number;
+  airTempC: number;
+  rhPct: number;
+  wbgtMeanC: number;
+  windMs: number;
+  headShare: number;
+  tailShare: number;
+  startHour: number;
+  isTrack: boolean;
+  paceFadePct: number;
+  avgHr: number | null;
+  estHrMaxBpm: number;
+  mode: DisciplineMode;
+  routeHistory: RouteHistoryInsight | null;
+}): string {
+  const {
+    dateIso,
+    cleanTitle,
+    distanceKm,
+    distanceM,
+    eleGainM,
+    airTempC,
+    rhPct,
+    wbgtMeanC,
+    windMs,
+    headShare,
+    tailShare,
+    startHour,
+    isTrack,
+    paceFadePct,
+    avgHr,
+    estHrMaxBpm,
+    mode,
+    routeHistory,
+  } = opts;
+
+  const elePerKm = distanceKm > 0.5 ? eleGainM / distanceKm : 0;
+  const pctHrMax = avgHr != null && estHrMaxBpm >= 150 ? avgHr / estHrMaxBpm : null;
+  const seed = hashSeed(`${dateIso}|${Math.round(distanceM)}|${cleanTitle}|${Math.round(startHour * 10)}`);
+
+  const pickFrom = (list: string[]): string => list[seed % list.length];
+
+  if (mode === "cycling") {
+    if (eleGainM >= 600) {
+      return pickFrom([
+        "Big climbing day in the saddle.",
+        "Vertical meters earned one pedal stroke at a time.",
+        "Gravity put up a fight. You stayed on the pedals.",
+      ]);
+    }
+    if (airTempC >= 32 || wbgtMeanC >= 27) {
+      return pickFrom([
+        "Hot tarmac, steady watts.",
+        "Heat shimmer off the road, wheels still turning.",
+        "Sweat-heavy miles in the saddle.",
+      ]);
+    }
+    return pickFrom([
+      "Chain tight, road cleared.",
+      "Smooth cadence from roll-out to stop.",
+      "Solid miles turned over on two wheels.",
+      "Quiet road, steady spin.",
+    ]);
+  }
+
+  // Priority 1: Signature landmark distances (Marathon / Half Marathon)
+  if (distanceKm >= 38) {
+    return pickFrom([
+      "All 42.2 kilometers earned the hard way.",
+      "Full marathon distance. Every step accounted for.",
+      "Twenty-six point two miles in the legs.",
+      "The big distance, start to finish.",
+      "Long way out, all the way back.",
+    ]);
+  }
+  if (distanceKm >= 19.5 && distanceKm <= 23.5) {
+    return pickFrom([
+      "Half marathon in the bank.",
+      "Twenty-one kilometers of steady work.",
+      "Long enough to count, sharp enough to feel.",
+      "Thirteen point one miles, clean and honest.",
+      "Halfway to the big one, locked in.",
+    ]);
+  }
+
+  // Priority 2: Distinct terrain / track geometry
+  if (eleGainM >= 300 || (eleGainM >= 180 && elePerKm >= 22)) {
+    return pickFrom([
+      "Gravity had a vote. You ignored it.",
+      "Legs shifted into climbing gear.",
+      "Vertical meters stacked the honest way.",
+      "Up the slope, over the crest, back down.",
+      "Chasing elevation from the first kilometer.",
+      "Steep ground, steady rhythm.",
+    ]);
+  }
+  if (isTrack) {
+    return pickFrom([
+      "Left turns until the legs spoke up.",
+      "Oval laps, honest splits.",
+      "Round the 400m loop with nowhere to hide.",
+      "No hills, no traffic, just the clock.",
+      "Track geometry, pure turnover.",
+    ]);
+  }
+
+  // Priority 3: Build a factually verified pool of standout conditions (time of day, weather, effort, history)
+  // Always check real humidity and time-of-day so we never describe humid coastal air as "desert" or night as "heavy sun".
+  const isEarlyMorning = startHour < 7.0 && startHour >= 4.0;
+  const isNight = startHour >= 20 || startHour < 4.0;
+  const isEvening = startHour >= 17.5 && startHour < 20;
+  const isDaylightSun = startHour >= 8.0 && startHour <= 17.0;
+  const isHumid = rhPct >= 65;
+  const isDryAir = rhPct <= 38;
+
+  // Extreme cold or relentless headwind stand out on their own
+  if (airTempC <= 8) {
+    return pickFrom([
+      "Cold air in the lungs, fire in the legs.",
+      "Crisp air, sharp stride.",
+      "Layered up, stepped out, got it moving.",
+      "Cold start, warm finish.",
+      "Chilly air never stopped the clock.",
+    ]);
+  }
+  if (headShare >= 0.45 && windMs >= 4.2) {
+    return pickFrom([
+      "Leaning into the wind the whole way.",
+      "Headwind tax paid in full.",
+      "Running straight into the gusts.",
+      "Air pushing back, legs pushing through.",
+      "Windy miles build quiet grit.",
+    ]);
+  }
+
+  const specificPool: string[] = [];
+
+  if (isEarlyMorning) {
+    specificPool.push(
+      "Early bird gets the miles.",
+      "Done before the city woke up.",
+      "First light on the pavement.",
+      "Early alarm, quiet streets.",
+      "Miles banked before breakfast.",
+      "Out the door while the streets were still empty."
+    );
+  } else if (isNight) {
+    specificPool.push(
+      "Streetlights, quiet roads, clear head.",
+      "Night miles when the city slows down.",
+      "After-hours work in the dark.",
+      "Late start, clean close."
+    );
+  } else if (isEvening) {
+    specificPool.push(
+      "Long shadows and steady splits.",
+      "Shaking off the day one kilometer at a time.",
+      "Golden hour on the loop.",
+      "Evening air, fresh rhythm.",
+      "Closing the day on foot."
+    );
+  }
+
+  if (airTempC >= 33 || wbgtMeanC >= 28) {
+    if (isHumid) {
+      specificPool.push(
+        "Heavy humidity, stubborn pace.",
+        "Thick, steamy air and zero shortcuts.",
+        "Sweat-soaked miles that harden the engine.",
+        "Sauna air out there, legs still moving."
+      );
+    } else if (isDryAir && isDaylightSun) {
+      specificPool.push(
+        "Dry heat, heavy sun, stubborn pace.",
+        "Out in the furnace while everyone stayed inside.",
+        "Cooking pavement, calm head."
+      );
+    } else {
+      specificPool.push(
+        "Real heat out there, shoes still moving.",
+        "Sweat-soaked miles that harden the engine.",
+        "Hot air, zero shortcuts."
+      );
+    }
+  } else if (airTempC >= 27 || wbgtMeanC >= 24) {
+    if (isHumid) {
+      specificPool.push(
+        "Thick air, honest effort.",
+        "Muggy miles still go in the log.",
+        "Humid roads, steady cadence.",
+        "Sticky air, clean finish."
+      );
+    } else {
+      specificPool.push(
+        "Warm air made every split earn its keep.",
+        "Warm miles, steady cadence.",
+        "Heat on the road, calm head."
+      );
+    }
+  } else if (isHumid && airTempC >= 22) {
+    specificPool.push(
+      "Heavy humidity, steady cadence.",
+      "Muggy air, clean finish."
+    );
+  }
+
+  if (tailShare >= 0.48 && windMs >= 3.5) {
+    specificPool.push(
+      "Wind at your back, stride opened up.",
+      "Catching the breeze down the road.",
+      "Sailing along with a free push.",
+      "Tailwind miles feel like flying."
+    );
+  }
+  if (paceFadePct <= -2.5) {
+    specificPool.push(
+      "Started patient, closed with teeth.",
+      "Fastest when it mattered most.",
+      "Saved a gear for the second half.",
+      "Picked up the pace on the way home.",
+      "Controlled out, flying back."
+    );
+  }
+  if (pctHrMax != null && pctHrMax >= 0.87) {
+    specificPool.push(
+      "Redline effort from start to finish.",
+      "Lungs working overtime on this one.",
+      "Left nothing sitting in reserve.",
+      "Deep effort, honest heartbeat.",
+      "Hard work from the first kilometer."
+    );
+  }
+  if (distanceKm >= 15) {
+    specificPool.push(
+      "Settled in for the long haul.",
+      "Big mileage day, stacked and sealed.",
+      "Deep aerobic work in the bank.",
+      "Time on feet builds everything.",
+      "Long road, steady engine."
+    );
+  }
+  if (routeHistory && !routeHistory.isRouteDebut && routeHistory.timesRunTotal >= 6) {
+    specificPool.push(
+      "Back on familiar pavement.",
+      "You could run this loop with your eyes closed.",
+      "Old route, new chapter.",
+      "Another lap on home turf."
+    );
+  } else if (routeHistory?.isRouteDebut) {
+    specificPool.push(
+      "Fresh map, first footprints.",
+      "New roads under the shoes.",
+      "Uncharted loop, officially logged.",
+      "Exploring new ground."
+    );
+  }
+
+  if (specificPool.length > 0) {
+    return pickFrom(specificPool);
+  }
+
+  if (airTempC >= 9 && airTempC <= 18) {
+    return pickFrom([
+      "Prime running weather, no excuses.",
+      "Cool air, smooth turnover.",
+      "Crisp air and clear legs.",
+      "Perfect temperature for honest miles.",
+      "Good air, clean execution.",
+    ]);
+  }
+  if (distanceKm <= 6.2) {
+    return pickFrom([
+      "Short, sharp, and straight to the point.",
+      "Quick spin to keep the legs honest.",
+      "Fast feet, zero wasted time.",
+      "Compact miles, clean snap.",
+      "Tight loop, crisp cadence.",
+    ]);
+  }
+
+  return pickFrom([
+    "Steady work stacked in the log.",
+    "Rhythm found, miles banked.",
+    "Another brick in the base.",
+    "Clean cadence from start to finish.",
+    "Quiet miles, real progress.",
+    "Shoes laced, work banked.",
+  ]);
+}
+
+/**
+ * Estimates suggested full recovery hours based on session duration, physiological intensity,
+ * mechanical distance/elevation stress, thermal strain (WBGT), and acute fatigue (TSB at that date).
+ */
+function computeRecoveryRest(opts: {
+  durationSec: number;
+  distanceKm: number;
+  eleGainM: number;
+  wbgtMeanC: number;
+  avgHr: number | null;
+  estHrMaxBpm: number;
+  mode: DisciplineMode;
+  fitness: FitnessDeltaSummary | null;
+}): RecoveryRestSuggestion {
+  const { durationSec, distanceKm, eleGainM, wbgtMeanC, avgHr, estHrMaxBpm, mode, fitness } = opts;
+  const durMin = Math.max(8, durationSec / 60);
+
+  // Relative intensity factor (0.65 easy aerobic -> 1.55 near-max race effort)
+  let intFactor = 1.0;
+  if (avgHr != null && avgHr >= 100 && estHrMaxBpm >= 155) {
+    const pct = Math.max(0.62, Math.min(0.98, avgHr / estHrMaxBpm));
+    intFactor = 0.6 + Math.pow((pct - 0.62) / 0.36, 1.45) * 1.0;
+  } else if (fitness && fitness.prevCtl > 10) {
+    const loadRatio = fitness.sessionLoad / Math.max(20, fitness.prevCtl);
+    intFactor = Math.max(0.7, Math.min(1.5, 0.72 + loadRatio * 0.32));
+  }
+
+  // Base metabolic & muscular recovery hours
+  const modeMechScale = mode === "cycling" ? 0.78 : 1.0;
+  const baseHours = (durMin / 60) * 17.5 * intFactor * modeMechScale;
+
+  // Eccentric distance pounding (running long distances adds tendon & fiber repair time)
+  const distHours =
+    mode === "cycling"
+      ? Math.max(0, (distanceKm - 45) * 0.14)
+      : distanceKm > 12
+        ? Math.min(24, Math.pow(distanceKm - 12, 1.15) * 0.65)
+        : 0;
+
+  // Elevation eccentric quad load
+  const eleHours = Math.min(11, (Math.max(0, eleGainM) / 100) * (mode === "cycling" ? 0.55 : 1.35));
+
+  // Thermal cardiovascular & fluid-balance recovery cost
+  const heatHours = wbgtMeanC > 21 ? Math.min(11, (wbgtMeanC - 21) * 0.85) : 0;
+
+  // Cumulative fatigue carryover from Banister TSB at the time of this run
+  let tsbAdj = 0;
+  if (fitness) {
+    if (fitness.newTsb < -8) {
+      tsbAdj = Math.min(10, (-fitness.newTsb - 8) * 0.45);
+    } else if (fitness.newTsb > 8) {
+      tsbAdj = -Math.min(4, (fitness.newTsb - 8) * 0.2);
+    }
+  }
+
+  const rawHours = Math.max(10, Math.min(72, baseHours + distHours + eleHours + heatHours + tsbAdj));
+  const buckets = [12, 16, 18, 24, 30, 36, 42, 48, 60, 72];
+  let hours = buckets[0];
+  let bestDiff = Math.abs(rawHours - hours);
+  for (const b of buckets) {
+    const diff = Math.abs(rawHours - b);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      hours = b;
+    }
+  }
+
+  const easyAfterHours =
+    hours <= 16 ? 12 : hours <= 24 ? 14 : hours <= 36 ? 18 : hours <= 48 ? 24 : 36;
+
+  let headline: string;
+  let detail: string;
+  if (hours <= 16) {
+    headline = "Quick bounce-back.";
+    detail = `Light aerobic load. Ready for normal training in ${hours} hours.`;
+  } else if (hours <= 24) {
+    headline = "Solid work, easy tomorrow.";
+    detail = `Easy movement is fine after ${easyAfterHours}h. Full legs back in ${hours}h.`;
+  } else if (hours <= 36) {
+    headline = "Real fatigue in the legs.";
+    detail = `Keep the next day easy. Save your next hard session for ${hours} hours.`;
+  } else if (hours <= 48) {
+    headline = "Deep stimulus. Protect recovery.";
+    detail = `Sleep, fuel, and easy spins after ${easyAfterHours}h. Full rebound takes ${hours}h.`;
+  } else {
+    headline = "Heavy demand. Take real rest.";
+    detail = `Big mechanical and aerobic load. Give your body ${hours} hours before pushing again.`;
+  }
+
+  // Smooth exponential readiness-rebound curve [0.12 .. 1.0] across 24 evenly spaced steps
+  const curvePoints: number[] = [];
+  for (let i = 0; i <= 24; i++) {
+    const f = i / 24;
+    const ready = 0.14 + 0.86 * (1 - Math.exp(-3.2 * f)) / (1 - Math.exp(-3.2));
+    curvePoints.push(Number(ready.toFixed(3)));
+  }
+
+  return {
+    hours,
+    shortLabel: `${hours}h`,
+    easyAfterHours,
+    headline,
+    detail,
+    curvePoints,
   };
 }
 
@@ -1650,6 +2374,46 @@ export function computeWrappedInsights(params: {
     startHour,
     targetSpeedMs
   );
+  const recoveryRest = computeRecoveryRest({
+    durationSec,
+    distanceKm,
+    eleGainM: Math.round(sum.ele_gain_m),
+    wbgtMeanC: sum.mean_wbgt_c,
+    avgHr,
+    estHrMaxBpm: fitnessContext?.estHrMaxBpm || 190,
+    mode,
+    fitness,
+  });
+  const introPhrase = pickIntroPhrase({
+    dateIso,
+    cleanTitle,
+    distanceKm,
+    distanceM,
+    eleGainM: Math.round(sum.ele_gain_m),
+    airTempC: sum.ta_mean_c,
+    rhPct: sum.rh_mean_pct,
+    wbgtMeanC: sum.mean_wbgt_c,
+    windMs,
+    headShare,
+    tailShare,
+    startHour,
+    isTrack,
+    paceFadePct,
+    avgHr,
+    estHrMaxBpm: fitnessContext?.estHrMaxBpm || 190,
+    mode,
+    routeHistory,
+  });
+
+  const isHistoricalRun = Boolean(
+    fitness?.isHistorical || vo2.isHistorical || racePredictions?.isHistorical
+  );
+  const runShortDateLabel = (() => {
+    if (!isHistoricalRun) return "Today";
+    const d = new Date(`${dateIso.slice(0, 10)}T12:00:00`);
+    if (!Number.isFinite(d.getTime())) return dateIso;
+    return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  })();
 
   const fluidLossL = Number(Math.max(0, sum.total_fluid_loss_l || 0).toFixed(1));
   const waterBottles = Number((fluidLossL / 0.5).toFixed(1));
@@ -1671,6 +2435,10 @@ export function computeWrappedInsights(params: {
 
   return {
     cleanTitle,
+    introPhrase,
+    runDateIso: dateIso,
+    runShortDateLabel,
+    isHistoricalRun,
     distanceKm,
     distanceM,
     distanceLabel: smartDist.main,
@@ -1693,6 +2461,7 @@ export function computeWrappedInsights(params: {
     routeHistory,
     discoveries,
     nextWindow,
+    recoveryRest,
     windMeanMs: Number(sum.wind_10m_mean_ms.toFixed(1)),
     windFromDeg: Math.round(sum.wind_from_mean_deg),
     windCardinal: degToCardinal(sum.wind_from_mean_deg),

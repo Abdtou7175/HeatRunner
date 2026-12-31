@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "motion/react";
 import type { DisciplineMode } from "../../types/telemetry";
 import { formatPaceOrSpeedValue } from "../../utils/heatInsights";
-import { formatHourClock } from "../../utils/timezone";
 import {
   EFFORT_STOPS,
   HR_STOPS,
@@ -90,19 +89,37 @@ export const SlideIntro: React.FC<{ data: WrappedInsightsData; dateLabel: string
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.45, delay: 0.22, ease: WRAPPED_EASE }}
-        className="text-lg sm:text-2xl font-bold text-[#090909]/85 tracking-[-0.015em]"
+        className="text-lg sm:text-2xl font-bold text-[#090909]/85 tracking-[-0.015em] max-w-md text-balance"
       >
-        Out the door and done.
+        {data.introPhrase}
       </motion.p>
     </div>
   </div>
 );
 
-/* 2. HEAT — Deep Ember #140907 + kinetic count-up + breathing thermal bars */
-export const SlideHeat: React.FC<{ data: WrappedInsightsData }> = ({ data }) => {
+/* 2. HEAT + COOL-DAY PACE — Deep Ember #140907, clean 2-beat reveal with zero clutter */
+export const SlideHeat: React.FC<{ data: WrappedInsightsData; mode: DisciplineMode }> = ({
+  data,
+  mode,
+}) => {
+  const { effort } = data;
   const target = Math.round(data.airTempC);
-  const animatedTemp = useKineticNumber(target, 950, true, Math.max(12, target - 16));
+  const animatedTemp = useKineticNumber(target, 880, true, Math.max(10, target - 14));
   const barsRef = useRef<Array<HTMLSpanElement | null>>([]);
+  const [flipped, setFlipped] = useState(false);
+
+  useEffect(() => {
+    setFlipped(false);
+    const t = window.setTimeout(() => setFlipped(true), 920);
+    return () => window.clearTimeout(t);
+  }, [effort.actualSpeedMs, effort.coolSpeedMs]);
+
+  const animatedSpeed = useKineticNumber(
+    flipped ? effort.coolSpeedMs : effort.actualSpeedMs,
+    860,
+    flipped,
+    effort.actualSpeedMs
+  );
 
   useEffect(() => {
     const prefersReduced =
@@ -129,42 +146,77 @@ export const SlideHeat: React.FC<{ data: WrappedInsightsData }> = ({ data }) => 
     };
   }, []);
 
+  const rawPaceLabel =
+    effort.isCoolConditions || !flipped
+      ? effort.clockPaceLabel
+      : formatPaceOrSpeedValue(animatedSpeed, mode);
+  const unit = mode === "cycling" ? "km/h" : "/km";
+  const paceNumber = rawPaceLabel.replace(/\s+(\/km|km\/h)$/, "");
+
   return (
     <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))]">
-      <div className="px-7 sm:px-14 flex-1 flex flex-col justify-center items-start max-w-4xl mx-auto w-full gap-4 sm:gap-5">
-        <motion.p
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-          className="text-xl sm:text-3xl font-semibold text-[#f5f2eb]/70 tracking-[-0.02em]"
-        >
-          Out there, it was
-        </motion.p>
+      <div className="px-7 sm:px-14 flex-1 flex flex-col justify-center items-start max-w-4xl mx-auto w-full gap-7 sm:gap-9">
+        {/* Beat 1: Air temperature */}
+        <div className="flex flex-col items-start gap-2 sm:gap-3">
+          <motion.p
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: WRAPPED_EASE }}
+            className="text-lg sm:text-2xl font-semibold text-[#f5f2eb]/65 tracking-[-0.02em]"
+          >
+            Out there, it was
+          </motion.p>
 
-        <motion.h2
-          initial={{ opacity: 0, y: 28, scale: 0.94 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-          className="font-display font-extrabold text-[clamp(5.2rem,24vw,13rem)] leading-[0.82] tracking-[-0.055em] text-[#ff5a1f] tabular-nums"
-        >
-          {Math.round(animatedTemp)}°
-        </motion.h2>
+          <div className="flex items-baseline gap-4 flex-wrap">
+            <motion.h2
+              initial={{ opacity: 0, y: 24, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ ...WRAPPED_SPRING, delay: 0.06 }}
+              className="font-display font-extrabold text-[clamp(4.6rem,20vw,10.2rem)] leading-[0.82] tracking-[-0.055em] text-[#ff5a1f] tabular-nums"
+            >
+              {Math.round(animatedTemp)}°
+            </motion.h2>
 
-        <motion.p
-          initial={{ opacity: 0, y: 14 }}
+            {data.rhPct >= 55 && (
+              <motion.span
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, delay: 0.22, ease: WRAPPED_EASE }}
+                className="font-mono-tech text-xs sm:text-sm font-bold uppercase tracking-[0.1em] text-[#f5f2eb]/45 tabular-nums"
+              >
+                {data.rhPct}% humidity
+              </motion.span>
+            )}
+          </div>
+        </div>
+
+        {/* Beat 2: Cool-day equivalent effort */}
+        <motion.div
+          initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, delay: 0.26, ease: WRAPPED_EASE }}
-          className="text-lg sm:text-2xl font-semibold text-[#f5f2eb]/85 max-w-sm leading-snug text-balance"
+          transition={{ duration: 0.48, delay: 0.55, ease: WRAPPED_EASE }}
+          className="w-full max-w-2xl pt-6 sm:pt-7 border-t border-white/12 flex flex-col items-start gap-2 sm:gap-2.5"
         >
-          {data.airTempC >= 30
-            ? "Hot enough to make every kilometer harder."
-            : "Warm air adds real work."}
-        </motion.p>
+          <p className="text-base sm:text-xl font-semibold text-[#f5f2eb]/65 tracking-[-0.015em]">
+            {effort.isCoolConditions
+              ? "Cool air today. Pure pace."
+              : "On a cool day, that effort would be"}
+          </p>
+
+          <div className="flex items-baseline gap-2 sm:gap-3">
+            <span className="font-display font-extrabold text-[clamp(3rem,13vw,6.4rem)] leading-[0.86] tracking-[-0.05em] text-[#d8ff4a] tabular-nums">
+              {paceNumber}
+            </span>
+            <span className="font-display font-extrabold text-xl sm:text-3xl text-[#d8ff4a]/70">
+              {unit}
+            </span>
+          </div>
+        </motion.div>
       </div>
 
       {/* Living thermal equalizer bars */}
       <div
-        className="w-full h-[14vh] sm:h-[16vh] flex items-end gap-1.5 sm:gap-2 px-4 sm:px-8 shrink-0"
+        className="w-full h-[11vh] sm:h-[13vh] flex items-end gap-1.5 sm:gap-2 px-4 sm:px-8 shrink-0"
         aria-hidden="true"
       >
         {Array.from({ length: 22 }).map((_, i) => (
@@ -176,105 +228,12 @@ export const SlideHeat: React.FC<{ data: WrappedInsightsData }> = ({ data }) => 
             className="flex-1 h-full origin-bottom"
             style={{
               background:
-                "linear-gradient(to top, rgba(255,90,31,0.72), rgba(255,140,66,0.12))",
+                "linear-gradient(to top, rgba(255,90,31,0.68), rgba(255,140,66,0.1))",
               transform: `scaleY(${(0.35 + (i % 4) * 0.14).toFixed(2)})`,
             }}
           />
         ))}
       </div>
-    </div>
-  );
-};
-
-/* 3. PACE — Acid Lime #d8ff4a + kinetic flip + 2-bar speed comparison */
-export const SlidePace: React.FC<{ data: WrappedInsightsData; mode: DisciplineMode }> = ({
-  data,
-  mode,
-}) => {
-  const { effort } = data;
-  const [flipped, setFlipped] = useState(false);
-
-  useEffect(() => {
-    setFlipped(false);
-    const t = window.setTimeout(() => setFlipped(true), 420);
-    return () => window.clearTimeout(t);
-  }, [effort.actualSpeedMs, effort.coolSpeedMs]);
-
-  const animatedSpeed = useKineticNumber(
-    flipped ? effort.coolSpeedMs : effort.actualSpeedMs,
-    920,
-    flipped,
-    effort.actualSpeedMs
-  );
-
-  const rawLabel =
-    effort.isCoolConditions || !flipped
-      ? effort.clockPaceLabel
-      : formatPaceOrSpeedValue(animatedSpeed, mode);
-  const unit = mode === "cycling" ? "km/h" : "/km";
-  const numberOnly = rawLabel.replace(/\s+(\/km|km\/h)$/, "");
-  const ratio = Math.min(
-    1,
-    Math.max(0.55, effort.actualSpeedMs / Math.max(0.5, effort.coolSpeedMs))
-  );
-
-  return (
-    <div className={`${SLIDE_PAD} flex flex-col items-center justify-center text-center gap-5 sm:gap-7`}>
-      <motion.p
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-        className="text-lg sm:text-2xl font-semibold text-[#090909]/70 max-w-sm leading-snug text-balance"
-      >
-        {effort.isCoolConditions
-          ? "Cool air today. Pure pace."
-          : "On a cool day, that effort would be"}
-      </motion.p>
-
-      <motion.div
-        initial={{ opacity: 0, scale: 0.92, y: 20 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-        className="flex items-baseline justify-center gap-2 sm:gap-3"
-      >
-        <span className="font-display font-extrabold text-[clamp(4.6rem,22vw,11.5rem)] leading-[0.82] tracking-[-0.055em] text-[#090909] tabular-nums">
-          {numberOnly}
-        </span>
-        <span className="font-display font-extrabold text-2xl sm:text-4xl text-[#090909]/60">
-          {unit}
-        </span>
-      </motion.div>
-
-      {/* Zero-label animated visual speed bars (pure intuition) */}
-      {!effort.isCoolConditions && (
-        <div className="w-full max-w-xs sm:max-w-sm flex flex-col gap-2.5" aria-hidden="true">
-          <div className="w-full h-3 bg-[#090909]/10 overflow-hidden">
-            <motion.div
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: ratio }}
-              transition={{ duration: 0.85, delay: 0.25, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#090909]/35"
-            />
-          </div>
-          <div className="w-full h-4 bg-[#090909]/10 overflow-hidden">
-            <motion.div
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: 1 }}
-              transition={{ duration: 1.0, delay: 0.55, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#090909]"
-            />
-          </div>
-        </div>
-      )}
-
-      <motion.p
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.45, delay: 0.32, ease: WRAPPED_EASE }}
-        className="text-lg sm:text-2xl font-bold text-[#090909]/85 max-w-sm leading-snug text-balance"
-      >
-        {effort.isCoolConditions ? "Nothing slowed you down." : "The heat held you back."}
-      </motion.p>
     </div>
   );
 };
@@ -442,7 +401,10 @@ export const SlideRouteEffort: React.FC<{
           className="text-sm sm:text-lg font-medium text-[#f4efe2]/60"
         >
           All {n} {nounPlural} on this exact route, with{" "}
-          <span className="text-[#f15007] font-semibold">today</span> vs your usual.
+          <span className="text-[#f15007] font-semibold">
+            {data.isHistoricalRun ? data.runShortDateLabel : "today"}
+          </span>{" "}
+          vs your usual.
         </motion.p>
       </div>
 
@@ -544,7 +506,7 @@ export const SlideRouteEffort: React.FC<{
             );
           })}
 
-          {/* Crisp Today label anchored above today's bar */}
+          {/* Crisp label anchored above this run's bar */}
           <motion.text
             x={Math.min(W - padR - 2, todayX)}
             y={Math.max(16, todayY - 14)}
@@ -558,7 +520,7 @@ export const SlideRouteEffort: React.FC<{
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, delay: 0.72, ease: WRAPPED_EASE }}
           >
-            TODAY
+            {(data.isHistoricalRun ? data.runShortDateLabel : "Today").toUpperCase()}
           </motion.text>
 
           {/* Minimal chronological axis anchors */}
@@ -581,7 +543,7 @@ export const SlideRouteEffort: React.FC<{
             fontFamily="var(--font-mono-tech, monospace)"
             fontWeight="700"
           >
-            Today
+            {data.runShortDateLabel}
           </text>
         </svg>
       </motion.div>
@@ -594,85 +556,7 @@ export const SlideRouteEffort: React.FC<{
   );
 };
 
-/* 6. COMPARE vs LAST TIME — Warm Editorial Bone #ece5d5 + Deep Ink #090909 + Signal Orange #f15007 */
-export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) => {
-  const vs = data.routeHistory?.vsLast;
-  if (!vs) return null;
-
-  const d = vs.coolDeltaSecPerKm;
-  const hero =
-    Math.abs(d) <= 1 ? "Dead even" : d < 0 ? `${Math.abs(d)}s faster` : `${d}s slower`;
-
-  // Lead fraction proportional to pace delta
-  const todayFinish = d < 0 ? 1 : d > 0 ? Math.max(0.76, 1 - d * 0.014) : 0.94;
-  const prevFinish = d < 0 ? Math.max(0.72, 1 + d * 0.014) : d > 0 ? 1 : 0.94;
-
-  return (
-    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(3.2rem+env(safe-area-inset-bottom,0px))]">
-      <div className="px-7 sm:px-14 flex-1 flex flex-col justify-center items-start max-w-4xl mx-auto w-full gap-4 sm:gap-5">
-        <motion.p
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-          className="text-xl sm:text-3xl font-semibold text-[#090909]/65 tracking-[-0.02em]"
-        >
-          Compared to last time here
-        </motion.p>
-
-        <motion.h2
-          initial={{ opacity: 0, y: 26, scale: 0.94 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ ...WRAPPED_SPRING, delay: 0.1 }}
-          className="font-display font-extrabold text-[clamp(3.6rem,17vw,9.5rem)] leading-[0.86] tracking-[-0.05em] text-[#f15007] tabular-nums"
-        >
-          {hero}
-        </motion.h2>
-
-        <motion.p
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, delay: 0.25, ease: WRAPPED_EASE }}
-          className="text-lg sm:text-2xl font-semibold text-[#090909]/80 max-w-md leading-snug text-balance"
-        >
-          per kilometer for the same effort.
-        </motion.p>
-      </div>
-
-      {/* Live 2-lane ghost race */}
-      <div className="px-7 sm:px-14 max-w-4xl mx-auto w-full flex flex-col gap-4 shrink-0" aria-hidden="true">
-        <div className="flex flex-col gap-1.5">
-          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#090909]/50">
-            Last time
-          </span>
-          <div className="relative h-2 w-full bg-[#090909]/10 overflow-hidden">
-            <motion.div
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: prevFinish }}
-              transition={{ duration: 1.9, delay: 0.25, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#090909]/35"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-1.5">
-          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f15007]">
-            Today
-          </span>
-          <div className="relative h-3 w-full bg-[#090909]/10 overflow-hidden">
-            <motion.div
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: todayFinish }}
-              transition={{ duration: 1.9, delay: 0.25, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#f15007]"
-            />
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* 7. HEART — Iconic Hot Crimson #e6193c + 3D HR Ribbon + real-BPM pulse rings + HR curve */
+/* 6. HEART — Iconic Hot Crimson #e6193c + 3D HR Ribbon + real-BPM pulse rings + HR curve */
 export const SlideHeart: React.FC<{ data: WrappedInsightsData; paused: boolean }> = ({
   data,
   paused,
@@ -810,31 +694,41 @@ export const SlideHeart: React.FC<{ data: WrappedInsightsData; paused: boolean }
   );
 };
 
-/* 7. NEXT TIME — Deep Forest #0d3b2e + animated 24-hour temperature curve */
-export const SlideNextTime: React.FC<{ data: WrappedInsightsData }> = ({ data }) => {
-  const nw = data.nextWindow;
-  if (!nw) return null;
-  const coolerDeg = Math.max(1, Math.round(Math.abs(nw.deltaC)));
-  const arr = data.hourlyWbgt24;
+/* 7. SUGGESTED RECOVERY REST — Deep Forest #0d3b2e + Volt Lime #d8ff4a + animated readiness rebound curve */
+export const SlideRecoveryRest: React.FC<{ data: WrappedInsightsData }> = ({ data }) => {
+  const rest = data.recoveryRest;
+  const animatedHours = useKineticNumber(rest.hours, 900, true, Math.max(6, Math.round(rest.hours * 0.4)));
 
-  const curve = (() => {
-    if (!arr || arr.length < 12) return null;
-    const min = Math.min(...arr);
-    const max = Math.max(...arr);
-    const span = Math.max(1, max - min);
+  const curve = useMemo(() => {
+    const arr = rest.curvePoints;
+    if (!arr || arr.length < 4) return null;
     const W = 800;
-    const H = 140;
-    const padX = 26;
-    const padY = 20;
-    const pts = arr.map((v, h) => ({
-      x: padX + (h / (arr.length - 1)) * (W - padX * 2),
-      y: padY + (1 - (v - min) / span) * (H - padY * 2),
+    const H = 148;
+    const padX = 28;
+    const padTop = 22;
+    const padBottom = 22;
+    const plotW = W - padX * 2;
+    const plotH = H - padTop - padBottom;
+    const pts = arr.map((v, i) => ({
+      x: padX + (i / (arr.length - 1)) * plotW,
+      y: padTop + (1 - v) * plotH,
     }));
-    const d = pts.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+    const d = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+      .join(" ");
     const areaD = `${d} L${pts[pts.length - 1].x.toFixed(1)},${H} L${pts[0].x.toFixed(1)},${H} Z`;
-    const bestIdx = Math.max(0, Math.min(pts.length - 1, Math.round(nw.hour)));
-    return { W, H, d, areaD, dot: pts[bestIdx] };
-  })();
+    const easyFrac = Math.max(0.25, Math.min(0.75, rest.easyAfterHours / Math.max(1, rest.hours)));
+    const easyIdx = Math.round(easyFrac * (pts.length - 1));
+    return {
+      W,
+      H,
+      padX,
+      d,
+      areaD,
+      easyDot: pts[easyIdx],
+      readyDot: pts[pts.length - 1],
+    };
+  }, [rest]);
 
   return (
     <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))]">
@@ -845,59 +739,76 @@ export const SlideNextTime: React.FC<{ data: WrappedInsightsData }> = ({ data })
           transition={{ duration: 0.4, ease: WRAPPED_EASE }}
           className="text-xl sm:text-3xl font-semibold text-[#d8ff4a]/75 tracking-[-0.02em]"
         >
-          Next time, try
+          Suggested rest
         </motion.p>
 
         <motion.h2
           initial={{ opacity: 0, y: 26, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ ...WRAPPED_SPRING, delay: 0.1 }}
-          className="font-display font-extrabold text-[clamp(3.6rem,17vw,9.5rem)] leading-[0.86] tracking-[-0.05em] text-[#d8ff4a] tabular-nums"
+          className="font-display font-extrabold text-[clamp(4.4rem,20vw,10.5rem)] leading-[0.84] tracking-[-0.055em] text-[#d8ff4a] tabular-nums"
         >
-          {formatHourClock(nw.hour)}
+          {Math.round(animatedHours)}h
         </motion.h2>
 
         <motion.p
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.25, ease: WRAPPED_EASE }}
-          className="text-lg sm:text-2xl font-semibold text-[#f4efe2]/90 max-w-sm leading-snug"
+          className="text-lg sm:text-2xl font-semibold text-[#f4efe2]/90 max-w-md leading-snug text-balance"
         >
-          {`It's about ${coolerDeg}° cooler then.`}
+          {rest.detail}
         </motion.p>
       </div>
 
       {curve && (
-        <div className="relative w-full h-[18vh] sm:h-[22vh] shrink-0" aria-hidden="true">
-          <svg
-            viewBox={`0 0 ${curve.W} ${curve.H}`}
-            preserveAspectRatio="none"
-            className="w-full h-full block"
-          >
-            <path d={curve.areaD} fill="rgba(216,255,74,0.12)" />
-            <motion.path
-              d={curve.d}
-              fill="none"
-              stroke="#d8ff4a"
-              strokeWidth="3.8"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              vectorEffect="non-scaling-stroke"
-              initial={{ pathLength: 0 }}
-              animate={{ pathLength: 1 }}
-              transition={{ duration: 1.35, ease: WRAPPED_EASE }}
+        <div className="relative w-full pb-[calc(1.2rem+env(safe-area-inset-bottom,0px))] shrink-0">
+          <div className="relative w-full h-[18vh] sm:h-[21vh]" aria-hidden="true">
+            <svg
+              viewBox={`0 0 ${curve.W} ${curve.H}`}
+              preserveAspectRatio="none"
+              className="w-full h-full block"
+            >
+              <path d={curve.areaD} fill="rgba(216,255,74,0.12)" />
+              <motion.path
+                d={curve.d}
+                fill="none"
+                stroke="#d8ff4a"
+                strokeWidth="3.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                vectorEffect="non-scaling-stroke"
+                initial={{ pathLength: 0 }}
+                animate={{ pathLength: 1 }}
+                transition={{ duration: 1.35, ease: WRAPPED_EASE }}
+              />
+            </svg>
+            <motion.span
+              initial={{ scale: 0, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ ...WRAPPED_SPRING, delay: 0.65 }}
+              className="absolute w-3 h-3 rounded-full bg-[#f4efe2] border-2 border-[#0d3b2e] -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${(curve.easyDot.x / curve.W) * 100}%`,
+                top: `${(curve.easyDot.y / curve.H) * 100}%`,
+              }}
             />
-          </svg>
-          <motion.span
-            initial={{ scale: 0, opacity: 0 }}
-            animate={{ scale: 1, opacity: 1 }}
-            transition={{ ...WRAPPED_SPRING, delay: 0.7 }}
-            className="absolute w-4 h-4 rounded-full bg-[#d8ff4a] border-2 border-[#0d3b2e] -translate-x-1/2 -translate-y-1/2"
-            style={{
-              left: `${(curve.dot.x / curve.W) * 100}%`,
-              top: `${(curve.dot.y / curve.H) * 100}%`,
-            }}
-          />
+            <motion.span
+              initial={{ scale: 0, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              transition={{ ...WRAPPED_SPRING, delay: 0.9 }}
+              className="absolute w-4 h-4 rounded-full bg-[#d8ff4a] border-2 border-[#0d3b2e] -translate-x-1/2 -translate-y-1/2"
+              style={{
+                left: `${(curve.readyDot.x / curve.W) * 100}%`,
+                top: `${(curve.readyDot.y / curve.H) * 100}%`,
+              }}
+            />
+          </div>
+          <div className="px-7 sm:px-14 max-w-4xl mx-auto w-full flex items-center justify-between font-mono-tech text-[11px] font-bold uppercase tracking-[0.1em] text-[#f4efe2]/55 tabular-nums pt-1">
+            <span>0h finish</span>
+            <span className="text-[#f4efe2]/75">Easy after {rest.easyAfterHours}h</span>
+            <span className="text-[#d8ff4a]">Ready at {rest.hours}h</span>
+          </div>
         </div>
       )}
     </div>

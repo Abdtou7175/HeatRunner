@@ -59,53 +59,46 @@ export const RacePredictionsSection: React.FC<RacePredictionsSectionProps> = ({
 
   if (!report || mode !== "running") return null;
 
-  const sourceLabel =
-    report.source === "strava"
-      ? `2Y Strava · ${report.runCount2y} runs`
-      : report.source === "sample"
-        ? "2Y Sample history"
-        : "Current route";
-
   return (
     <section
       id="sec-race-predictions"
-      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-6 sm:px-8 sm:py-7 font-mono-tech"
+      className="col-span-12 bg-[var(--white)] text-[var(--black-ink)] px-4 py-5 sm:px-8 sm:py-6 font-mono-tech"
       aria-label="Predicted race times"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--black-ink)]/15 pb-3">
-        <h2 className="font-display text-2xl sm:text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
+      <div className="flex items-baseline justify-between gap-4 border-b border-[var(--black-ink)]/15 pb-3">
+        <h2 className="font-display text-xl font-extrabold tracking-tight text-[var(--black-ink)]">
           Predicted race times
         </h2>
-        <span className="text-xs text-[var(--grey-mid)] tabular-nums">
-          {sourceLabel} · Cool flat course
+        <span className="hidden sm:inline text-xs text-[var(--grey-mid)]">
+          Cool flat course
         </span>
       </div>
 
-      <div className="pt-5 grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 items-stretch">
-        {report.items.map((item) => (
+      {/* Mobile: clean 4-row ledger (zero wrapped labels) · Desktop: unboxed 4-column strip */}
+      <div className="divide-y divide-[var(--black-ink)]/12 md:divide-y-0 md:divide-x md:grid md:grid-cols-4 md:pt-5">
+        {report.items.map((item, idx) => (
           <div
             key={item.key}
-            className="border border-[var(--black-ink)]/15 bg-[var(--white)] p-4 sm:p-5 flex flex-col justify-between gap-3"
+            className={`py-3.5 md:py-0 flex items-center justify-between gap-4 md:flex-col md:items-start md:justify-between md:gap-2.5 ${
+              idx > 0 ? "md:pl-6" : ""
+            } ${idx < report.items.length - 1 ? "md:pr-6" : ""}`}
           >
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[13px] sm:text-xs font-bold text-[var(--black-ink)]">
+            <div className="flex flex-col md:gap-0.5 min-w-0">
+              <span className="font-display text-base sm:text-sm font-extrabold tracking-tight text-[var(--black-ink)] whitespace-nowrap">
                 {item.label}
               </span>
-              <span className="text-[11px] text-[var(--grey-mid)] tabular-nums">
-                {item.distanceLabel}
+              <span className="text-xs text-[var(--grey-mid)] tabular-nums whitespace-nowrap md:hidden">
+                {item.pacePerKmLabel}
               </span>
             </div>
 
-            <div className="font-display text-[30px] sm:text-[36px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none">
+            <div className="font-display text-[28px] sm:text-[34px] font-extrabold tracking-tight text-[var(--black-ink)] tabular-nums leading-none whitespace-nowrap">
               {item.formattedTime}
             </div>
 
-            <div className="pt-2 border-t border-[var(--black-ink)]/10 flex items-baseline justify-between gap-2 text-xs text-[var(--grey-dark)] tabular-nums">
-              <span>Target pace</span>
-              <strong className="font-bold text-[var(--black-ink)]">
-                {item.pacePerKmLabel}
-              </strong>
-            </div>
+            <span className="hidden md:inline text-xs text-[var(--grey-mid)] tabular-nums whitespace-nowrap">
+              {item.pacePerKmLabel}
+            </span>
           </div>
         ))}
       </div>

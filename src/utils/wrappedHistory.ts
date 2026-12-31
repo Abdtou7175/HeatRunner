@@ -181,6 +181,7 @@ export function computeRouteHistory(params: {
 
   const withoutCurrent = all.filter((a) => {
     if (activeStravaActivityId && String(a.id) === String(activeStravaActivityId)) return false;
+    if (dateIso && a.dateIso > dateIso) return false;
     if (a.dateIso === dateIso && Math.abs(a.distanceKm - currentKm) <= 0.35) return false;
     return true;
   });

@@ -10,13 +10,10 @@ import type {
 } from "../../types/telemetry";
 import {
   computeWrappedInsights,
-  getSkipWrappedAuto,
-  setSkipWrappedAuto,
   type WrappedInsightsData,
 } from "../../utils/wrappedInsights";
 import { SlideFinale } from "./SlideFinale";
-import { SlideMedal } from "./SlideMedal";
-import { Slide3DRun, SlideUnroll, SlideWind3D } from "./Wrapped3DSlides";
+import { Slide3DRun, SlideWind3D } from "./Wrapped3DSlides";
 import {
   SlideElevationClimb,
   SlideMountain3D,
@@ -24,12 +21,10 @@ import {
 import { WrappedFluidCanvas } from "./WrappedFluidCanvas";
 import { WrappedProgressBar } from "./WrappedProgressBar";
 import {
-  SlideCompare,
   SlideHeart,
   SlideHeat,
   SlideIntro,
-  SlideNextTime,
-  SlidePace,
+  SlideRecoveryRest,
   SlideRepeats,
   SlideRouteEffort,
 } from "./WrappedStatSlides";
@@ -135,9 +130,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
   const [direction, setDirection] = useState<1 | -1>(1);
   const [manualPaused, setManualPaused] = useState(false);
   const [replayTick, setReplayTick] = useState(0);
-  const [skipAuto, setSkipAuto] = useState(() =>
-    typeof window !== "undefined" ? getSkipWrappedAuto() : false
-  );
 
   const pointerDownRef = useRef<{
     x: number;
@@ -175,14 +167,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
   const dateLabel = useMemo(() => formatDateBadge(dateIso), [dateIso]);
 
-  const handleToggleSkipAuto = useCallback(() => {
-    setSkipAuto((prev) => {
-      const next = !prev;
-      setSkipWrappedAuto(next);
-      return next;
-    });
-  }, []);
-
   const goToSlide = useCallback(
     (nextIdx: number, total: number, dir?: 1 | -1) => {
       const clamped = Math.max(0, Math.min(total - 1, nextIdx));
@@ -218,43 +202,19 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       waveB: "#22d3ee",
       intensity: 0,
       isLight: false,
-      durationSec: 8.8,
+      durationSec: 11.8,
       render: (d) => <Slide3DRun data={d} paused={manualPaused} />,
     });
 
-    if (insights.airTempC >= 24 || !insights.effort.isCoolConditions) {
-      deck.push({
-        id: "heat",
-        bg: "#140907",
-        waveA: "#ff5a1f",
-        waveB: "#ff5a1f",
-        intensity: 0.05,
-        isLight: false,
-        durationSec: 4.2,
-        render: (d) => <SlideHeat data={d} />,
-      });
-    }
-
     deck.push({
-      id: "pace",
-      bg: "#d8ff4a",
-      waveA: "#090909",
-      waveB: "#090909",
-      intensity: 0.04,
-      isLight: true,
-      durationSec: 5.2,
-      render: (d) => <SlidePace data={d} mode={mode} />,
-    });
-
-    deck.push({
-      id: "unroll",
-      bg: "#0e1015",
+      id: "heat",
+      bg: "#140907",
       waveA: "#ff5a1f",
-      waveB: "#e4daad",
-      intensity: 0,
+      waveB: "#d8ff4a",
+      intensity: 0.045,
       isLight: false,
-      durationSec: 6.5,
-      render: (d) => <SlideUnroll data={d} paused={manualPaused} />,
+      durationSec: 5.6,
+      render: (d) => <SlideHeat data={d} mode={mode} />,
     });
 
     // Adaptive Mountain / Big Elevation slides: topographic skyline + live 3D DEM summit orbit
@@ -328,19 +288,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       });
     }
 
-    if (insights.routeHistory?.vsLast) {
-      deck.push({
-        id: "compare",
-        bg: "#ece5d5",
-        waveA: "#090909",
-        waveB: "#f15007",
-        intensity: 0.035,
-        isLight: true,
-        durationSec: 4.5,
-        render: (d) => <SlideCompare data={d} />,
-      });
-    }
-
     if (insights.fitness) {
       deck.push({
         id: "fitness",
@@ -380,29 +327,15 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       });
     }
 
-    if (insights.nextWindow && insights.nextWindow.deltaC <= -0.5) {
-      deck.push({
-        id: "next-time",
-        bg: "#0d3b2e",
-        waveA: "#d8ff4a",
-        waveB: "#d8ff4a",
-        intensity: 0.045,
-        isLight: false,
-        durationSec: 4.5,
-        render: (d) => <SlideNextTime data={d} />,
-      });
-    }
-
-    // Earned finisher medal right before the final keepsake receipt
     deck.push({
-      id: "medal",
-      bg: "#090a0d",
-      waveA: "#e8c26b",
-      waveB: "#f15007",
-      intensity: 0.035,
+      id: "recovery-rest",
+      bg: "#0d3b2e",
+      waveA: "#d8ff4a",
+      waveB: "#d8ff4a",
+      intensity: 0.045,
       isLight: false,
-      durationSec: 5.6,
-      render: (d) => <SlideMedal data={d} mode={mode} />,
+      durationSec: 4.8,
+      render: (d) => <SlideRecoveryRest data={d} />,
     });
 
     deck.push({
@@ -418,8 +351,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           data={d}
           mode={mode}
           dateLabel={dateLabel}
-          skipAuto={skipAuto}
-          onToggleSkipAuto={handleToggleSkipAuto}
           onShareCard={onShareCard}
           onOpenDashboard={onClose}
           onReplay={() => goToSlide(0, deck.length, -1)}
@@ -449,8 +380,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     mode,
     manualPaused,
     acclimReport,
-    skipAuto,
-    handleToggleSkipAuto,
     onShareCard,
     onClose,
     goToSlide,
@@ -581,7 +510,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label="Run Wrapped"
+          aria-label="Run Recap"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -650,7 +579,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
                   e.stopPropagation();
                   onClose();
                 }}
-                aria-label="Close Wrapped"
+                aria-label="Close Run Recap"
                 className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center cursor-pointer transition-colors ${topBtnClass}`}
               >
                 <X className="w-5 h-5" strokeWidth={2.2} />
@@ -686,7 +615,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           </button>
 
           {/* Tiny quiet brand signature strictly on clean poster slides (no bar/curve overlap) */}
-          {["intro", "heat", "pace", "compare", "next-time"].includes(activeSlide.id) && (
+          {["intro", "heat"].includes(activeSlide.id) && (
             <span
               className={`pointer-events-none fixed bottom-[calc(0.9rem+env(safe-area-inset-bottom,0px))] right-5 z-20 font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] ${
                 isLight ? "text-[#090909]/35" : "text-white/35"

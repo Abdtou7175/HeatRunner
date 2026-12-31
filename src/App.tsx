@@ -26,6 +26,7 @@ import {
 } from "./components/ThermalMapViewport";
 import { TopBar } from "./components/TopBar";
 import { TrueEffortPaceSection } from "./components/TrueEffortPaceSection";
+import { RecapPromptModal } from "./components/wrapped/RecapPromptModal";
 import { RunWrappedOverlay } from "./components/wrapped/RunWrappedOverlay";
 import type {
   DisciplineMode,
@@ -42,7 +43,6 @@ import {
   type SavedRouteSlot,
 } from "./utils/routeLibrary";
 import { getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
-import { getSkipWrappedAuto } from "./utils/wrappedInsights";
 
 function shouldAutoUseMetar(dIso: string): boolean {
   const todayIso = getTodayLocalIso();
@@ -91,7 +91,9 @@ export default function App() {
   const [fitnessSummary, setFitnessSummary] = useState<FitnessSummarySnapshot | null>(null);
   const [acclimReport, setAcclimReport] = useState<HeatAcclimatizationReport | null>(null);
   const [wrappedOpen, setWrappedOpen] = useState(false);
-  const lastAutoWrappedKeyRef = useRef<string | null>(null);
+  const [recapPromptOpen, setRecapPromptOpen] = useState(false);
+  const pendingRecapPromptRef = useRef(false);
+  const prevLoadingRef = useRef(isLoading);
   const [requestedCardFormat, setRequestedCardFormat] = useState<{
     format: "square" | "story" | "wide";
     seq: number;
@@ -322,6 +324,7 @@ export default function App() {
         }
         await runSimulation(updatedSegs, enriched, dIso, hr, spd, disc, dynamicPace, mass);
       } catch (err) {
+        pendingRecapPromptRef.current = false;
         setModal({
           type: "error",
           title: "Simulation Error",
@@ -371,7 +374,11 @@ export default function App() {
     []
   );
 
-  const loadDemoRoute = useCallback(async () => {
+  const loadDemoRoute = useCallback(async (promptRecap = false) => {
+    if (promptRecap) {
+      pendingRecapPromptRef.current = true;
+      setRecapPromptOpen(false);
+    }
     setIsLoading(true);
     try {
       const res = await fetch("/api/demo-route");
@@ -427,6 +434,7 @@ export default function App() {
         latestParamsRef.current.massKg
       );
     } catch (err) {
+      pendingRecapPromptRef.current = false;
       setIsLoading(false);
       setModal({
         type: "error",
@@ -458,6 +466,7 @@ export default function App() {
         segments?: RouteSegment[];
       };
       if (!msg.ok || !msg.segments) {
+        pendingRecapPromptRef.current = false;
         setIsLoading(false);
         setModal({
           type: "error",
@@ -646,6 +655,8 @@ export default function App() {
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !workerRef.current) return;
+    pendingRecapPromptRef.current = true;
+    setRecapPromptOpen(false);
     setActiveStravaActivity(null);
     setIsLoading(true);
     document.getElementById("sec-viewport")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -752,6 +763,8 @@ export default function App() {
         }
       }
     }
+    pendingRecapPromptRef.current = true;
+    setRecapPromptOpen(false);
     setActiveStravaActivity({ id: activityId, startEpochSec });
     setModal({ type: "closed" });
     setIsLoading(true);
@@ -763,6 +776,8 @@ export default function App() {
   };
 
   const handleLoadSavedSlot = (slot: SavedRouteSlot) => {
+    pendingRecapPromptRef.current = true;
+    setRecapPromptOpen(false);
     const p = latestParamsRef.current;
     const slotOrigDate =
       slot.originalDateIso !== undefined ? slot.originalDateIso : slot.dateIso || null;
@@ -812,30 +827,33 @@ export default function App() {
 
   const canOpenWrapped = Boolean(simData && simData.segments.length >= 2);
 
-  // Auto-launch Run Wrapped once per newly loaded route (respects "Skip auto-play on load").
-  // Keyed by route identity so slider tweaks (startHour, targetSpeedMs, date) never re-open it.
+  // When an explicitly selected route finishes loading, ask the user if they want to view Run Recap.
   useEffect(() => {
-    if (!canOpenWrapped || isLoading || !routeName || routeName.startsWith("Loading")) return;
-    const routeKey = `${activeStravaActivity?.id ?? "local"}::${routeName}::${segments.length}`;
-    if (lastAutoWrappedKeyRef.current === routeKey) return;
-    lastAutoWrappedKeyRef.current = routeKey;
-    if (!getSkipWrappedAuto()) {
-      setWrappedOpen(true);
+    const justFinishedLoading = prevLoadingRef.current && !isLoading;
+    prevLoadingRef.current = isLoading;
+    if (!justFinishedLoading) return;
+    if (!pendingRecapPromptRef.current) return;
+    pendingRecapPromptRef.current = false;
+    if (canOpenWrapped && routeName && !routeName.startsWith("Loading")) {
+      setRecapPromptOpen(true);
     }
-  }, [canOpenWrapped, isLoading, routeName, activeStravaActivity?.id, segments.length]);
+  }, [isLoading, canOpenWrapped, routeName]);
 
   return (
     <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--page-frame)] text-[var(--black-ink)]">
       <TopBar
         routeName={routeName}
         canOpenWrapped={canOpenWrapped}
-        onOpenWrapped={() => setWrappedOpen(true)}
+        onOpenWrapped={() => {
+          setRecapPromptOpen(false);
+          setWrappedOpen(true);
+        }}
       />
 
       <main className="bento-grid-shell">
         {/* INGESTION ACTION BAR + SAVED ROUTE SLOTS */}
         <section
-          className="col-span-12 bg-[var(--white)] border-b border-[var(--black-ink)]/12 px-4 py-3 md:px-8 md:py-3.5 flex flex-col gap-2.5"
+          className="col-span-12 bg-[var(--white)] border-b border-[var(--black-ink)]/12 px-3 py-2 md:px-8 md:py-3 flex flex-col gap-2"
           aria-label="Activity route sources"
         >
           <input
@@ -845,14 +863,14 @@ export default function App() {
             onChange={handleFileChange}
             className="hidden"
           />
-          <div className="grid grid-cols-3 gap-2 md:gap-3">
+          <div className="grid grid-cols-3 gap-1.5 md:gap-2.5">
             <button
               type="button"
               onClick={handleUploadClick}
-              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-3 py-2.5 md:px-5 transition-colors cursor-pointer"
+              className="group min-h-[40px] md:min-h-[40px] flex items-center justify-center gap-1.5 md:gap-2 border border-[var(--black-ink)]/20 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/55 text-[var(--black-ink)] px-2.5 py-1.5 md:px-4 transition-colors cursor-pointer"
             >
-              <Upload className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
-              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+              <Upload className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
+              <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
                 <span className="md:hidden">GPX</span>
                 <span className="hidden md:inline">Upload .GPX</span>
               </span>
@@ -862,7 +880,7 @@ export default function App() {
               type="button"
               onClick={handleOpenStrava}
               disabled={stravaConnecting}
-              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--panel-border)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-3 py-2.5 md:px-5 disabled:opacity-65 transition-colors cursor-pointer"
+              className="group min-h-[40px] md:min-h-[40px] flex items-center justify-center gap-1.5 md:gap-2 border border-[var(--orange-safety)] bg-[var(--orange-safety)] hover:bg-[var(--orange-vivid)] text-[var(--fixed-black)] px-2.5 py-1.5 md:px-4 disabled:opacity-65 transition-colors cursor-pointer"
             >
               {stravaConnected ? (
                 stravaAvatarUrl && !stravaAvatarFailed ? (
@@ -871,26 +889,26 @@ export default function App() {
                     alt={stravaAthlete ? `${stravaAthlete} Strava avatar` : "Strava avatar"}
                     referrerPolicy="no-referrer"
                     onError={() => setStravaAvatarFailed(true)}
-                    className="w-5 h-5 rounded-full object-cover shrink-0 border border-[var(--black-ink)]/40 bg-[var(--white)]"
+                    className="w-4 h-4 md:w-5 md:h-5 rounded-full object-cover shrink-0 border border-[var(--black-ink)]/40 bg-[var(--white)]"
                   />
                 ) : (
                   <CheckCircle2
-                    className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0 text-[#4ade80] fill-[#040301]"
+                    className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0 text-[#4ade80] fill-[#040301]"
                     strokeWidth={2.35}
                   />
                 )
               ) : (
-                <Link2 className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
+                <Link2 className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
               )}
-              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+              <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
                 <span className="md:hidden">
                   {stravaConnecting ? "..." : "Strava"}
                 </span>
                 <span className="hidden md:inline">
                   {stravaConnecting
-                    ? "Connecting Strava..."
+                    ? "Connecting..."
                     : stravaConnected
-                      ? "Analyze Strava Route"
+                      ? "Strava Routes"
                       : "Connect Strava"}
                 </span>
               </span>
@@ -898,13 +916,13 @@ export default function App() {
 
             <button
               type="button"
-              onClick={loadDemoRoute}
-              className="group min-h-[48px] md:min-h-[44px] flex items-center justify-center gap-2 md:gap-2.5 border border-[var(--black-ink)]/25 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/60 text-[var(--black-ink)] px-3 py-2.5 md:px-5 transition-colors cursor-pointer"
+              onClick={() => loadDemoRoute(true)}
+              className="group min-h-[40px] md:min-h-[40px] flex items-center justify-center gap-1.5 md:gap-2 border border-[var(--black-ink)]/20 bg-[var(--white)] hover:bg-[var(--cream-tab)] hover:border-[var(--black-ink)]/55 text-[var(--black-ink)] px-2.5 py-1.5 md:px-4 transition-colors cursor-pointer"
             >
-              <Route className="w-[18px] h-[18px] md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
-              <span className="font-mono-tech text-sm md:text-[13px] font-bold tracking-tight whitespace-nowrap">
+              <Route className="w-3.5 h-3.5 md:w-4 md:h-4 shrink-0" strokeWidth={2.2} />
+              <span className="font-mono-tech text-xs md:text-[13px] font-bold tracking-tight whitespace-nowrap">
                 <span className="md:hidden">Demo</span>
-                <span className="hidden md:inline">Load Demo Route</span>
+                <span className="hidden md:inline">Demo Route</span>
               </span>
             </button>
           </div>
@@ -1126,6 +1144,17 @@ export default function App() {
         onRefreshStrava={() => openStravaActivities(true)}
         onDisconnectStrava={handleDisconnectStrava}
         onPullStravaStream={handlePullStravaStream}
+      />
+
+      <RecapPromptModal
+        open={recapPromptOpen}
+        routeName={routeName}
+        mode={mode}
+        onConfirm={() => {
+          setRecapPromptOpen(false);
+          setWrappedOpen(true);
+        }}
+        onDismiss={() => setRecapPromptOpen(false)}
       />
 
       <RunWrappedOverlay

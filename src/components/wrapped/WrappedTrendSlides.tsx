@@ -84,31 +84,13 @@ export const SlideFitness: React.FC<{
   const [elapsedSec, setElapsedSec] = useState(0);
   const rafRef = useRef(0);
 
-  // Build real 6-month (180-day) fitness timeline ending on today's run
+  // Use single-source-of-truth 6-month (180-day) fitness timeline ending on the run's exact date
   const series = useMemo(() => {
     if (!fit) return null;
 
-    const tl = acclimReport?.fitness?.timeline ?? [];
     let raw: Array<{ dateIso: string; ctl: number }> = [];
-
-    if (tl.length >= 10) {
-      let endIdx = tl.length - 1;
-      if (fit.isExactMatch) {
-        const hit = tl.findIndex((d) => d.dateIso === fit.matchedDateIso);
-        if (hit >= 0) endIdx = hit;
-      }
-      const startIdx = Math.max(0, endIdx - 179);
-      raw = tl.slice(startIdx, endIdx + 1).map((d) => ({
-        dateIso: d.dateIso,
-        ctl: Number(d.ctl.toFixed(2)),
-      }));
-      // If active run wasn't already inside timeline (e.g. demo/GPX), append today's projected fitness
-      if (!fit.isExactMatch) {
-        raw.push({
-          dateIso: fit.matchedDateIso,
-          ctl: Number(fit.newCtl.toFixed(2)),
-        });
-      }
+    if (fit.history180d && fit.history180d.length >= 3) {
+      raw = fit.history180d;
     } else if (fit.history30d.length >= 2) {
       raw = fit.history30d.map((d) => ({
         dateIso: d.dateIso,
@@ -138,29 +120,6 @@ export const SlideFitness: React.FC<{
     const zoomYMin = zMin - zSpan * 0.24;
     const zoomYMax = zMax + zSpan * 0.26;
 
-    // Trajectory-aware headline (never repeats "Fitness")
-    const priorZoomVals = raw.slice(zoomStartIdx, -1).map((d) => d.ctl);
-    const priorZoomMax = priorZoomVals.length > 0 ? Math.max(...priorZoomVals) : raw[0].ctl;
-    const todayCtl = raw[n - 1].ctl;
-    const zoomFirstCtl = raw[zoomStartIdx].ctl;
-
-    let headline: string;
-    if (fit.isNewPeak) {
-      headline = "New all-time high";
-    } else if (todayCtl >= priorZoomMax && fit.ctlDelta >= 0.3) {
-      headline = "Breaking higher";
-    } else if (fit.ctlDelta >= 0.3 && todayCtl < zoomFirstCtl) {
-      headline = "Back on the climb";
-    } else if (fit.ctlDelta > 0.05 && todayCtl >= zoomFirstCtl) {
-      headline = "Building momentum";
-    } else if (fit.ctlDelta > 0.05) {
-      headline = "Moving upward";
-    } else if (fit.ctlDelta <= -0.25) {
-      headline = "Recovery dip";
-    } else {
-      headline = "Holding steady";
-    }
-
     return {
       raw,
       n,
@@ -169,10 +128,9 @@ export const SlideFitness: React.FC<{
       fullYMax,
       zoomYMin,
       zoomYMax,
-      headline,
       spanTag: n >= 120 ? "6M" : `${n}D`,
     };
-  }, [fit, acclimReport]);
+  }, [fit]);
 
   // 4.4s 3-act choreography:
   // 0.00 -> 1.45s: Build full 6M fitness curve up to yesterday
@@ -217,10 +175,11 @@ export const SlideFitness: React.FC<{
 
   const W = 840;
   const H = 270;
-  const padX = 24;
+  const padLeft = 52;
+  const padRight = 20;
   const padTop = 34;
   const padBottom = 24;
-  const plotW = W - padX * 2;
+  const plotW = W - padLeft - padRight;
   const plotH = H - padTop - padBottom;
   const baseY = H - 6;
 
@@ -236,12 +195,23 @@ export const SlideFitness: React.FC<{
   const priorSpanFrac = lerp(0.96, 0.82, zoomT);
 
   const xOfIndex = (idx: number): number => {
-    if (idx >= lastIdx) return padX + plotW;
+    if (idx >= lastIdx) return padLeft + plotW;
     const denom = Math.max(1, prevIdx - curStartIdx);
     const frac = (idx - curStartIdx) / denom;
-    return padX + frac * (plotW * priorSpanFrac);
+    return padLeft + frac * (plotW * priorSpanFrac);
   };
   const yOfVal = (v: number): number => padTop + (1 - (v - curYMin) / curYSpan) * plotH;
+
+  // Live-interpolating Y-axis ticks that tighten smoothly as the camera zooms in
+  const useDecimalTicks = curYSpan < 5;
+  const yTicks = [
+    curYMax - curYSpan * 0.12,
+    (curYMin + curYMax) * 0.5,
+    curYMin + curYSpan * 0.12,
+  ].map((val) => ({
+    label: useDecimalTicks ? val.toFixed(1) : Math.round(val).toString(),
+    y: yOfVal(val),
+  }));
 
   // Build visible prior curve up to yesterday (controlled by buildT during Act 1)
   const visiblePriorMaxIdx = lerp(0, prevIdx, buildT);
@@ -252,14 +222,18 @@ export const SlideFitness: React.FC<{
   for (let i = firstVisIdx; i <= Math.min(prevIdx, wholePrior); i++) {
     priorPts.push({ x: xOfIndex(i), y: yOfVal(series.raw[i].ctl) });
   }
+  let liveCtl = series.raw[Math.min(prevIdx, wholePrior)]?.ctl ?? fit.prevCtl;
   if (wholePrior < prevIdx && wholePrior >= firstVisIdx) {
     const f = visiblePriorMaxIdx - wholePrior;
     const nextIdx = wholePrior + 1;
     const ctlInterp = lerp(series.raw[wholePrior].ctl, series.raw[nextIdx].ctl, f);
+    liveCtl = ctlInterp;
     priorPts.push({
       x: lerp(xOfIndex(wholePrior), xOfIndex(nextIdx), f),
       y: yOfVal(ctlInterp),
     });
+  } else if (buildT >= 0.999) {
+    liveCtl = series.raw[prevIdx].ctl;
   }
 
   const priorD = priorPts
@@ -283,11 +257,20 @@ export const SlideFitness: React.FC<{
     jumpD = `M${prevPt.x.toFixed(1)},${prevPt.y.toFixed(1)} L${jx.toFixed(1)},${jy.toFixed(1)}`;
     jumpAreaD = `${jumpD} L${jx.toFixed(1)},${baseY} L${prevPt.x.toFixed(1)},${baseY} Z`;
     tip = { x: jx, y: jy };
+    liveCtl = lerp(series.raw[prevIdx].ctl, series.raw[lastIdx].ctl, impactT);
   }
 
   const isUp = fit.ctlDelta >= 0.05;
-  const startDateLabel = formatMonthDay(series.raw[Math.round(curStartIdx)]?.dateIso ?? "");
+  const roundedStartIdx = Math.round(curStartIdx);
+  const midIdx = Math.round((roundedStartIdx + lastIdx) / 2);
+  const startDateLabel = formatMonthDay(series.raw[roundedStartIdx]?.dateIso ?? "");
+  const midDateLabel = formatMonthDay(series.raw[midIdx]?.dateIso ?? "");
   const isPausedBeat = elapsedSec >= 2.52 && elapsedSec < 2.95;
+
+  const signedDeltaLabel =
+    Math.abs(fit.ctlDelta) < 0.05
+      ? "Steady"
+      : `${fit.ctlDelta > 0 ? "+" : ""}${fit.ctlDelta.toFixed(1)} pts`;
 
   const tipPctX = (tip.x / W) * 100;
   const tipPctY = (tip.y / H) * 100;
@@ -298,33 +281,54 @@ export const SlideFitness: React.FC<{
     <div className="relative h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2.6rem+env(safe-area-inset-bottom,0px))] flex flex-col justify-center">
       <div className="max-w-4xl mx-auto w-full flex flex-col gap-6 sm:gap-9">
         <div className="flex flex-col gap-1.5">
-          <div className="flex items-center justify-between gap-3">
-            <motion.p
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-              className="font-mono-tech text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-[#f15007]"
-            >
-              Fitness
-            </motion.p>
+          <div className="flex items-end justify-between gap-4 flex-wrap">
+            <div className="flex flex-col gap-1">
+              <motion.p
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.4, ease: WRAPPED_EASE }}
+                className="font-mono-tech text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-[#f15007] tabular-nums"
+              >
+                {zoomT < 0.5 ? series.spanTag : "Last 10 days"}
+              </motion.p>
+              <motion.h2
+                initial={{ opacity: 0, y: 20, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
+                className="font-display font-extrabold text-[clamp(3.2rem,12vw,6.2rem)] leading-[0.88] tracking-[-0.045em] text-[#f4efe2]"
+              >
+                Fitness
+              </motion.h2>
+            </div>
 
-            <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.12em] text-[#f4efe2]/45 tabular-nums">
-              {zoomT < 0.5 ? series.spanTag : "Recent"}
-            </span>
+            {/* Live numeric fitness score & unit readout synced with the curve tip */}
+            <div className="flex flex-col items-end text-right shrink-0">
+              <div className="flex items-baseline gap-1.5">
+                <span className="font-display font-extrabold text-3xl sm:text-5xl leading-none tracking-[-0.04em] text-[#f4efe2] tabular-nums">
+                  {liveCtl.toFixed(1)}
+                </span>
+                <span className="font-mono-tech text-[11px] sm:text-xs font-bold uppercase tracking-[0.1em] text-[#f4efe2]/45">
+                  pts
+                </span>
+              </div>
+              <span
+                className={`mt-1 font-mono-tech text-xs font-bold tabular-nums transition-opacity duration-300 ${
+                  impactT >= 0.7 ? "opacity-100" : "opacity-0"
+                } ${isUp ? "text-[#f15007]" : "text-[#f4efe2]/60"}`}
+              >
+                {signedDeltaLabel}
+              </span>
+            </div>
           </div>
-
-          <motion.h2
-            initial={{ opacity: 0, y: 20, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-            className="font-display font-extrabold text-[clamp(2.8rem,11vw,5.8rem)] leading-[0.9] tracking-[-0.045em] text-[#f4efe2]"
-          >
-            {series.headline}
-          </motion.h2>
         </div>
 
         <div className="w-full flex flex-col gap-2.5">
           <div className="relative w-full h-[38vh] sm:h-[44vh] min-h-[215px] max-h-[350px] border-b border-white/12 overflow-hidden">
+            {/* Subtle top-left Y-axis unit tag */}
+            <span className="absolute left-0 top-0 font-mono-tech text-[9px] sm:text-[10px] font-bold uppercase tracking-[0.12em] text-[#f4efe2]/30 pointer-events-none">
+              PTS
+            </span>
+
             <svg
               viewBox={`0 0 ${W} ${H}`}
               preserveAspectRatio="none"
@@ -342,14 +346,29 @@ export const SlideFitness: React.FC<{
                 </linearGradient>
               </defs>
 
+              {/* Subtle architectural horizontal scale gridlines synced to live Y ticks */}
+              {yTicks.map((tk, idx) => (
+                <line
+                  key={idx}
+                  x1={padLeft}
+                  x2={W - padRight}
+                  y1={tk.y}
+                  y2={tk.y}
+                  stroke="rgba(244,239,226,0.08)"
+                  strokeWidth="1"
+                  strokeDasharray={idx === 1 ? "4 6" : undefined}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+
               {/* Horizontal reference line anchored at yesterday as zoom finishes */}
               {zoomT > 0.35 && (
                 <line
-                  x1={padX}
-                  x2={W - padX}
+                  x1={padLeft}
+                  x2={W - padRight}
                   y1={prevPt.y}
                   y2={prevPt.y}
-                  stroke={`rgba(244,239,226,${(0.18 * zoomT).toFixed(2)})`}
+                  stroke={`rgba(244,239,226,${(0.22 * zoomT).toFixed(2)})`}
                   strokeWidth="1.5"
                   strokeDasharray="5 6"
                   vectorEffect="non-scaling-stroke"
@@ -408,6 +427,17 @@ export const SlideFitness: React.FC<{
               )}
             </svg>
 
+            {/* Crisp left Y-axis score labels that smoothly tighten during the zoom */}
+            {yTicks.map((tk, idx) => (
+              <span
+                key={idx}
+                className="absolute left-0 -translate-y-1/2 font-mono-tech text-[10px] sm:text-[11px] font-bold text-[#f4efe2]/38 tabular-nums pointer-events-none"
+                style={{ top: `${(tk.y / H) * 100}%` }}
+              >
+                {tk.label}
+              </span>
+            ))}
+
             {/* Yesterday pause node */}
             {buildT >= 0.98 && (
               <>
@@ -440,13 +470,13 @@ export const SlideFitness: React.FC<{
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.3, ease: WRAPPED_EASE }}
-                  className="absolute -translate-x-full -translate-y-full font-mono-tech text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#f15007] whitespace-nowrap pointer-events-none"
+                  className="absolute -translate-x-full -translate-y-full font-mono-tech text-[11px] font-extrabold uppercase tracking-[0.08em] text-[#f15007] whitespace-nowrap pointer-events-none tabular-nums"
                   style={{
                     left: `${Math.min(97, tipPctX - 1.5)}%`,
                     top: `${Math.max(12, tipPctY - 5)}%`,
                   }}
                 >
-                  Today
+                  {fit.endDateLabel} · {fit.newCtl.toFixed(1)}
                 </motion.span>
               </>
             )}
@@ -461,9 +491,10 @@ export const SlideFitness: React.FC<{
             />
           </div>
 
-          <div className="flex items-center justify-between font-mono-tech text-xs font-semibold">
-            <span className="text-[#f4efe2]/45 tabular-nums">{startDateLabel}</span>
-            <span className="text-[#f15007] font-bold">Today</span>
+          <div className="flex items-center justify-between pl-12 pr-1 font-mono-tech text-xs font-semibold tabular-nums">
+            <span className="text-[#f4efe2]/45">{startDateLabel}</span>
+            <span className="text-[#f4efe2]/30">{midDateLabel}</span>
+            <span className="text-[#f15007] font-bold">{fit.endDateLabel}</span>
           </div>
         </div>
       </div>
@@ -485,23 +516,17 @@ export const SlideCardio: React.FC<{
 }> = ({ data, acclimReport }) => {
   const { vo2 } = data;
   const uid = useId().replace(/:/g, "");
-  const drawT = useSelfDraw(acclimReport, 1.55);
+  const drawT = useSelfDraw(vo2.anchorDateIso, 1.55);
 
   const curve = useMemo(() => {
-    const tl = acclimReport?.fitness?.timeline ?? [];
-    const slice = tl.slice(-180);
-    const pts: Array<{ i: number; v: number }> = [];
-    for (let i = 0; i < slice.length; i++) {
-      const v = slice[i].vo2Max;
-      if (v != null && Number.isFinite(v)) pts.push({ i, v });
-    }
-    if (pts.length < 2) return null;
+    const slice = vo2.history180d ?? [];
+    if (slice.length < 2) return null;
     const smoothed = smoothVals(
-      pts.map((p) => p.v),
+      slice.map((p) => p.vo2),
       3
     );
 
-    // Tight framing around the 6-month trajectory so the trend has clear shape and presence
+    // Tight framing around the 6-month trajectory ending on this run's exact date
     const rawMin = Math.min(...smoothed);
     const rawMax = Math.max(...smoothed);
     const rawSpan = Math.max(1.8, rawMax - rawMin);
@@ -536,15 +561,15 @@ export const SlideCardio: React.FC<{
       baseY: H - 2,
       startLabel: formatMonthShort(slice[0]?.dateIso ?? ""),
       midLabel: formatMonthShort(slice[midIdx]?.dateIso ?? ""),
-      endLabel: "Today",
+      endLabel: vo2.endDateLabel,
       startVal: smoothed[0],
       ticks,
-      pts: pts.map((p, k) => ({
-        x: padLeft + (p.i / spanX) * plotW,
+      pts: slice.map((_, k) => ({
+        x: padLeft + (k / spanX) * plotW,
         y: padTop + (1 - (smoothed[k] - yMin) / spanY) * plotH,
       })),
     };
-  }, [acclimReport]);
+  }, [vo2.history180d, vo2.endDateLabel]);
 
   if (vo2.current == null) return null;
 
@@ -608,6 +633,13 @@ export const SlideCardio: React.FC<{
               </span>
             </div>
           </div>
+
+          {vo2.runVo2Delta != null && Math.abs(vo2.runVo2Delta) >= 0.1 && (
+            <p className="font-mono-tech text-xs sm:text-sm font-bold text-[#f15007] tabular-nums">
+              {vo2.runVo2Delta > 0 ? `+${vo2.runVo2Delta.toFixed(1)}` : vo2.runVo2Delta.toFixed(1)}{" "}
+              {vo2.isHistorical ? `by ${vo2.endDateLabel}` : "this week"}
+            </p>
+          )}
         </motion.div>
 
         {/* Grounded architectural 6-month VO2 curve */}
@@ -739,30 +771,21 @@ export const SlideRacePredictions: React.FC<{
   if (!rp) return null;
 
   return (
-    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2.8rem+env(safe-area-inset-bottom,0px))] px-7 sm:px-14">
-      <div className="max-w-4xl mx-auto w-full flex flex-col gap-2">
-        <motion.p
+    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(4.6rem+env(safe-area-inset-top,0px))] pb-[calc(1.75rem+env(safe-area-inset-bottom,0px))] sm:pb-8 px-7 sm:px-14">
+      <div className="max-w-4xl mx-auto w-full shrink-0">
+        <motion.h2
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-          className="text-base sm:text-xl font-semibold text-[#f4efe2]/65"
+          className="font-display font-extrabold text-[clamp(1.6rem,min(5vw,5vh),2.5rem)] leading-[1.02] tracking-[-0.035em] text-[#f4efe2]"
         >
           Predicted race times
-        </motion.p>
-
-        <motion.h2
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-          className="font-display font-extrabold text-[clamp(2.4rem,9vw,5rem)] leading-[0.94] tracking-[-0.04em] text-[#f4efe2]"
-        >
-          {rp.impactHeadline}
         </motion.h2>
       </div>
 
-      {/* Crisp 4-row race prediction ledger: 5K / 10K / 21.1K / 42.2K */}
-      <div className="max-w-4xl mx-auto w-full flex-1 flex flex-col justify-center py-4">
-        <div className="w-full border-t border-white/12">
+      {/* Dominant 4-row race prediction ledger: 5K / 10K / 21.1K / 42.2K */}
+      <div className="max-w-4xl mx-auto w-full flex-1 min-h-0 flex flex-col justify-center py-3">
+        <div className="w-full border-t border-white/15">
           {rp.items.map((item, idx) => {
             const isFaster = item.deltaSec <= -2;
             const isSlower = item.deltaSec >= 2;
@@ -771,25 +794,24 @@ export const SlideRacePredictions: React.FC<{
             return (
               <motion.div
                 key={item.key}
-                initial={{ opacity: 0, y: 14 }}
+                initial={{ opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{
-                  duration: 0.45,
-                  delay: 0.22 + idx * 0.08,
-                  ease: WRAPPED_EASE,
+                  ...WRAPPED_SPRING,
+                  delay: 0.14 + idx * 0.08,
                 }}
-                className="flex items-baseline justify-between gap-4 py-3.5 sm:py-4 border-b border-white/12"
+                className="flex items-center justify-between gap-4 py-[clamp(0.7rem,2.3vh,1.4rem)] border-b border-white/15"
               >
-                <div className="flex items-baseline gap-3 min-w-0">
-                  <span className="font-display font-extrabold text-xl sm:text-2xl tracking-tight text-[#f4efe2]">
+                <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-4 min-w-0">
+                  <span className="font-display font-extrabold text-[clamp(1.35rem,min(4.2vw,4.4vh),2.25rem)] tracking-[-0.03em] text-[#f4efe2] leading-none">
                     {item.shortLabel}
                   </span>
-                  <span className="hidden sm:inline font-mono-tech text-xs text-[#f4efe2]/45 tabular-nums">
+                  <span className="mt-1 sm:mt-0 font-mono-tech text-xs sm:text-sm text-[#f4efe2]/50 tabular-nums whitespace-nowrap">
                     {item.pacePerKmLabel}
                   </span>
                 </div>
 
-                <div className="flex items-baseline gap-3 sm:gap-5 shrink-0">
+                <div className="flex items-baseline gap-2.5 sm:gap-5 shrink-0">
                   <span
                     className={`font-mono-tech text-xs sm:text-sm font-bold tabular-nums transition-opacity duration-300 ${
                       settled ? "opacity-100" : "opacity-0"
@@ -804,7 +826,7 @@ export const SlideRacePredictions: React.FC<{
                     {item.deltaLabel}
                   </span>
 
-                  <strong className="font-display font-extrabold text-2xl sm:text-4xl tracking-[-0.03em] text-[#f4efe2] tabular-nums leading-none">
+                  <strong className="font-display font-extrabold text-[clamp(2.1rem,min(8vw,8.6vh),4.4rem)] tracking-[-0.04em] text-[#f4efe2] tabular-nums leading-none">
                     {displayTime}
                   </strong>
                 </div>
@@ -817,10 +839,12 @@ export const SlideRacePredictions: React.FC<{
       <motion.p
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
-        transition={{ duration: 0.45, delay: 0.65 }}
-        className="max-w-4xl mx-auto w-full font-mono-tech text-[11px] uppercase tracking-[0.1em] text-[#f4efe2]/40"
+        transition={{ duration: 0.45, delay: 0.55 }}
+        className="max-w-4xl mx-auto w-full shrink-0 font-mono-tech text-[11px] uppercase tracking-[0.1em] text-[#f4efe2]/40"
       >
-        Cool flat course · Based on your 2-year history
+        {rp.isHistorical
+          ? `As of ${formatMonthShort(rp.asOfDateIso)} · Cool flat course`
+          : "Cool flat course · Based on your 2-year history"}
       </motion.p>
     </div>
   );

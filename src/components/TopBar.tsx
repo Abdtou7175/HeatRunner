@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Activity, Flame, Map as MapIcon, Play, Share2 } from "lucide-react";
+import { Play } from "lucide-react";
 import { ThemeToggle } from "./ThemeToggle";
 
 interface TopBarProps {
@@ -14,12 +14,11 @@ const DESKTOP_SECTIONS: Array<{
   id: DesktopSectionId;
   label: string;
   targetId: string | null;
-  Icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }> = [
-  { id: "route", label: "Route", targetId: null, Icon: MapIcon },
-  { id: "acclim", label: "Fitness", targetId: "sec-heat-acclimatization", Icon: Flame },
-  { id: "insights", label: "Insights", targetId: "sec-telemetry-channels", Icon: Activity },
-  { id: "share", label: "Share", targetId: "sec-share-card", Icon: Share2 },
+  { id: "route", label: "Route", targetId: null },
+  { id: "acclim", label: "Fitness", targetId: "sec-heat-acclimatization" },
+  { id: "insights", label: "Insights", targetId: "sec-telemetry-channels" },
+  { id: "share", label: "Share", targetId: "sec-share-card" },
 ];
 
 export const TopBar: React.FC<TopBarProps> = ({
@@ -107,9 +106,9 @@ export const TopBar: React.FC<TopBarProps> = ({
       </div>
 
       {/* Desktop navigation + Thermal Eclipse theme switch */}
-      <div className="hidden md:flex items-center gap-1.5 shrink-0">
-        <nav aria-label="Page sections" className="flex items-center gap-1.5 shrink-0">
-          {DESKTOP_SECTIONS.map(({ id, label, targetId, Icon }) => {
+      <div className="hidden md:flex items-center gap-2 shrink-0">
+        <nav aria-label="Page sections" className="flex items-center gap-5 mr-2 shrink-0">
+          {DESKTOP_SECTIONS.map(({ id, label, targetId }) => {
             const active = activeSection === id;
             return (
               <button
@@ -117,13 +116,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                 type="button"
                 onClick={() => handleJump(id, targetId)}
                 aria-current={active ? "location" : undefined}
-                className={`h-8 px-3 inline-flex items-center gap-1.5 font-mono-tech text-xs font-bold whitespace-nowrap cursor-pointer border transition-colors ${
+                className={`h-12 px-0.5 inline-flex items-center font-mono-tech text-xs whitespace-nowrap cursor-pointer border-b-2 transition-colors ${
                   active
-                    ? "border-[var(--top-bar-active-border)] bg-[var(--top-bar-active-bg)] text-[var(--top-bar-active-text)]"
-                    : "border-[var(--top-bar-pill-border)] bg-[var(--top-bar-pill-bg)] text-[var(--top-bar-ink)] hover:border-[var(--top-bar-pill-hover-border)] hover:bg-[var(--top-bar-pill-hover-bg)]"
+                    ? "border-[var(--top-bar-ink)] text-[var(--top-bar-ink)] font-bold"
+                    : "border-transparent text-[var(--top-bar-ink)]/70 font-semibold hover:text-[var(--top-bar-ink)]"
                 }`}
               >
-                <Icon className="w-3.5 h-3.5 shrink-0" strokeWidth={active ? 2.3 : 2} />
                 <span>{label}</span>
               </button>
             );
@@ -138,7 +136,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             className="h-8 px-3.5 inline-flex items-center gap-1.5 font-mono-tech text-xs font-extrabold whitespace-nowrap cursor-pointer border bg-[var(--wrapped-btn-bg)] border-[var(--wrapped-btn-border)] text-[var(--wrapped-btn-fg)] hover:bg-[var(--wrapped-btn-hover-bg)] disabled:opacity-45 transition-colors ml-0.5"
           >
             <Play className="w-3 h-3 shrink-0 fill-current text-[var(--wrapped-btn-icon)]" />
-            <span>Wrapped</span>
+            <span>Run Recap</span>
           </button>
         )}
 
@@ -146,17 +144,17 @@ export const TopBar: React.FC<TopBarProps> = ({
         <ThemeToggle />
       </div>
 
-      {/* Mobile single main Wrapped trigger + compact eclipse toggle */}
+      {/* Mobile single main Run Recap trigger + compact eclipse toggle */}
       <div className="md:hidden flex items-center gap-2 min-w-0">
         {onOpenWrapped ? (
           <button
             type="button"
             onClick={onOpenWrapped}
             disabled={!canOpenWrapped}
-            className="h-8 px-3 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border bg-[var(--wrapped-btn-bg)] border-[var(--wrapped-btn-border)] text-[var(--wrapped-btn-fg)] hover:bg-[var(--wrapped-btn-hover-bg)] disabled:opacity-45 shrink-0"
+            className="h-8 px-2.5 inline-flex items-center gap-1 font-mono-tech text-[11px] font-extrabold whitespace-nowrap cursor-pointer border bg-[var(--wrapped-btn-bg)] border-[var(--wrapped-btn-border)] text-[var(--wrapped-btn-fg)] hover:bg-[var(--wrapped-btn-hover-bg)] disabled:opacity-45 shrink-0"
           >
             <Play className="w-2.5 h-2.5 shrink-0 fill-current text-[var(--wrapped-btn-icon)]" />
-            <span>Wrapped</span>
+            <span>Run Recap</span>
           </button>
         ) : (
           shortRoute && (

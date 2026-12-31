@@ -42,6 +42,10 @@ export interface RacePredictionsReport {
   hasNotableChange: boolean;
   /** Primary highlighted shift (e.g., 10K or Marathon delta) */
   headlineDeltaSec: number;
+  /** Date these predictions correspond to (today for dashboard, run date for wrapped) */
+  asOfDateIso: string;
+  /** True when evaluating a historical run older than 2 days before latest timeline day */
+  isHistorical: boolean;
 }
 
 const RACE_DISTANCES: ReadonlyArray<{
@@ -264,14 +268,33 @@ function trimmedUpperWeightedMean(
   return accW > 0 ? accV / accW : sorted[0].value;
 }
 
+interface BackfillVolumeBaseline {
+  weeklyKm: number;
+  longestKm: number;
+  longRuns16Count: number;
+  longRuns24Count: number;
+}
+
 function evaluateSnapshot(params: {
   refDateIso: string;
   ctl: number;
   vo2CurveVal: number | null;
   runs: RunningEffortSample[];
   estHrMaxBpm: number;
+  /** Number of days of history observed up to refDateIso (for accurate early-timeline scaling) */
+  observedSpanDays?: number;
+  /** Backwards-extrapolated baseline volume from earliest available window when observedSpanDays < 90 */
+  backfillBaseline?: BackfillVolumeBaseline | null;
 }): PredictionSnapshot | null {
-  const { refDateIso, ctl, vo2CurveVal, runs, estHrMaxBpm } = params;
+  const {
+    refDateIso,
+    ctl,
+    vo2CurveVal,
+    runs,
+    estHrMaxBpm,
+    observedSpanDays = 365,
+    backfillBaseline = null,
+  } = params;
   if (vo2CurveVal == null && runs.length === 0) return null;
 
   let km90d = 0;
@@ -362,13 +385,37 @@ function evaluateSnapshot(params: {
     }
   }
 
-  // Training volume & long-run durability metrics
-  const weekly90d = km90d / (90 / 7);
-  const weekly365d = km365d / (365 / 7);
-  const blendedWeeklyKm = weekly90d * 0.68 + weekly365d * 0.32;
-  const effectiveLongestKm = Math.max(longest180dKm, longest2yKm * 0.82);
-
+  // Training volume & long-run durability metrics (normalized to actual observed window + backwards extrapolation when early in 2Y history)
   const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+  const effSpan90 = Math.max(14, Math.min(90, observedSpanDays));
+  const effSpan365 = Math.max(21, Math.min(365, observedSpanDays));
+  const weekly90d = km90d / (effSpan90 / 7);
+  const weekly365d = km365d / (effSpan365 / 7);
+  const rawBlendedWeeklyKm = weekly90d * 0.68 + weekly365d * 0.32;
+  const rawLongestKm = Math.max(longest180dKm, longest2yKm * 0.82);
+
+  // If the historical run sits near or before the start of the 2Y log, smoothly backfill
+  // unobserved prior weeks using the earliest available training block so volume does not collapse.
+  const historyCoverage = clamp01(observedSpanDays / 90);
+  const blendedWeeklyKm =
+    backfillBaseline && historyCoverage < 1
+      ? rawBlendedWeeklyKm * historyCoverage + backfillBaseline.weeklyKm * (1 - historyCoverage)
+      : rawBlendedWeeklyKm;
+  const effectiveLongestKm =
+    backfillBaseline && historyCoverage < 1
+      ? Math.max(rawLongestKm, backfillBaseline.longestKm * (1 - historyCoverage * 0.35))
+      : rawLongestKm;
+  const effectiveLong16 =
+    backfillBaseline && historyCoverage < 1
+      ? Math.max(longRuns16Plus180d, backfillBaseline.longRuns16Count * (1 - historyCoverage * 0.5))
+      : longRuns16Plus180d;
+  const effectiveLong24 =
+    backfillBaseline && historyCoverage < 1
+      ? Math.max(
+          longRuns24Plus180d + longRuns28Plus2y * 0.45,
+          backfillBaseline.longRuns24Count * (1 - historyCoverage * 0.5)
+        )
+      : longRuns24Plus180d + longRuns28Plus2y * 0.45;
 
   // Proven pace VDOT from actual sustained running speeds (trimmed upper 76th-96th percentile band)
   const provenPaceVdot = trimmedUpperWeightedMean(paceImpliedCandidates, 0.04, 0.2);
@@ -435,14 +482,14 @@ function evaluateSnapshot(params: {
   const readyHalf =
     clamp01(blendedWeeklyKm / 65) * 0.48 +
     clamp01(effectiveLongestKm / 21) * 0.28 +
-    clamp01(longRuns16Plus180d / 5) * 0.12 +
+    clamp01(effectiveLong16 / 5) * 0.12 +
     clamp01(ctl / 52) * 0.12;
   const k21k = 1.132 - readyHalf * 0.066; // [1.066 .. 1.132]
 
   const readyMara =
     clamp01(blendedWeeklyKm / 95) * 0.46 +
     clamp01(effectiveLongestKm / 33) * 0.26 +
-    clamp01((longRuns24Plus180d + longRuns28Plus2y * 0.45) / 5) * 0.18 +
+    clamp01(effectiveLong24 / 5) * 0.18 +
     clamp01(ctl / 70) * 0.1;
   const k42k = 1.168 - readyMara * 0.096; // [1.072 .. 1.168]
 
@@ -527,6 +574,42 @@ function latestVo2AtOrBefore(timeline: FitnessDayPoint[], endIdx: number): numbe
     if (v != null && Number.isFinite(v)) return v;
   }
   return null;
+}
+
+function computeEarliestVolumeBaseline(timeline: FitnessDayPoint[]): BackfillVolumeBaseline | null {
+  if (timeline.length < 7) return null;
+  const windowEnd = Math.min(timeline.length - 1, 89);
+  const spanDays = Math.max(7, windowEnd + 1);
+  let totalKm = 0;
+  let longestKm = 0;
+  let long16 = 0;
+  let long24 = 0;
+  for (let i = 0; i <= windowEnd; i++) {
+    for (const a of timeline[i].activities) {
+      if (a.sport !== "running" || a.distanceKm < 1.2) continue;
+      totalKm += a.distanceKm;
+      if (a.distanceKm > longestKm) longestKm = a.distanceKm;
+      if (a.distanceKm >= 16) long16 += 1;
+      if (a.distanceKm >= 24) long24 += 1;
+    }
+  }
+  const scale180 = 180 / spanDays;
+  return {
+    weeklyKm: totalKm / (spanDays / 7),
+    longestKm,
+    longRuns16Count: Math.min(8, long16 * scale180),
+    longRuns24Count: Math.min(6, long24 * scale180),
+  };
+}
+
+function findDateSlotIndex(timeline: FitnessDayPoint[], dateIso: string): number {
+  if (!dateIso || timeline.length === 0) return -1;
+  if (dateIso < timeline[0].dateIso) return -1;
+  if (dateIso > timeline[timeline.length - 1].dateIso) return -1;
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    if (timeline[i].dateIso <= dateIso) return i;
+  }
+  return -1;
 }
 
 function findMatchedActivityIndex(
@@ -635,8 +718,14 @@ export function computeRacePredictions(
 
   let afterSnap: PredictionSnapshot | null = null;
   let beforeSnap: PredictionSnapshot | null = null;
+  let asOfDateIso = activeRun?.dateIso ?? tl[tl.length - 1]?.dateIso ?? "";
+  let isHistorical = false;
 
   if (tl.length >= 2) {
+    const lastIdx = tl.length - 1;
+    const latestDay = tl[lastIdx];
+    const earliestDay = tl[0];
+    const earliestBaseline = computeEarliestVolumeBaseline(tl);
     const { matchIdx } = findMatchedActivityIndex(
       tl,
       activeRun?.activeStravaActivityId ?? null,
@@ -644,12 +733,12 @@ export function computeRacePredictions(
     );
 
     if (scope === "dashboard") {
-      // Dashboard always reflects current 2Y timeline state up to the latest day
-      const lastIdx = tl.length - 1;
-      const latestDay = tl[lastIdx];
+      // Dashboard always reflects up-to-date predictions using full 2Y timeline up to today
+      asOfDateIso = latestDay.dateIso;
+      isHistorical = false;
       const runsAll = collectTimelineRunsUpTo(tl, lastIdx);
+      const totalSpanDays = Math.max(30, daysBetweenIso(earliestDay.dateIso, latestDay.dateIso) + 1);
 
-      // If user loaded a brand-new GPX/demo route not present in timeline, project it on top so Dashboard & Wrapped never drift
       if (matchIdx === -1 && activeRunSample && !activeRun?.activeStravaActivityId && isDemo) {
         const prevIdx = Math.max(0, lastIdx - 1);
         beforeSnap = evaluateSnapshot({
@@ -658,6 +747,8 @@ export function computeRacePredictions(
           vo2CurveVal: latestVo2AtOrBefore(tl, lastIdx),
           runs: runsAll,
           estHrMaxBpm,
+          observedSpanDays: totalSpanDays,
+          backfillBaseline: earliestBaseline,
         });
         const kCtl = 1 / Math.max(1, fit?.model?.ctlTauDays || 42);
         const projectedCtl = latestDay.ctl + (activeRunSessionLoad - latestDay.ctl) * kCtl;
@@ -667,13 +758,15 @@ export function computeRacePredictions(
             ? baseVo2 + Math.max(-0.4, Math.min(0.6, (activeRunSample.runVo2Est - baseVo2) * 0.14))
             : baseVo2;
         afterSnap = evaluateSnapshot({
-          refDateIso: activeRunSample.dateIso >= latestDay.dateIso ? activeRunSample.dateIso : latestDay.dateIso,
+          refDateIso:
+            activeRunSample.dateIso >= latestDay.dateIso ? activeRunSample.dateIso : latestDay.dateIso,
           ctl: projectedCtl,
           vo2CurveVal: projectedVo2,
           runs: [...runsAll, activeRunSample],
           estHrMaxBpm,
+          observedSpanDays: totalSpanDays,
+          backfillBaseline: earliestBaseline,
         });
-        // Keep previous snapshot for consistency
         if (!beforeSnap) {
           beforeSnap = evaluateSnapshot({
             refDateIso: tl[prevIdx].dateIso,
@@ -681,6 +774,8 @@ export function computeRacePredictions(
             vo2CurveVal: latestVo2AtOrBefore(tl, prevIdx),
             runs: collectTimelineRunsUpTo(tl, prevIdx),
             estHrMaxBpm,
+            observedSpanDays: Math.max(14, totalSpanDays - 1),
+            backfillBaseline: earliestBaseline,
           });
         }
       } else {
@@ -691,6 +786,8 @@ export function computeRacePredictions(
           vo2CurveVal: latestVo2AtOrBefore(tl, lastIdx),
           runs: runsAll,
           estHrMaxBpm,
+          observedSpanDays: totalSpanDays,
+          backfillBaseline: earliestBaseline,
         });
         beforeSnap = evaluateSnapshot({
           refDateIso: tl[prevIdx].dateIso,
@@ -698,31 +795,139 @@ export function computeRacePredictions(
           vo2CurveVal: latestVo2AtOrBefore(tl, prevIdx),
           runs: collectTimelineRunsUpTo(tl, prevIdx),
           estHrMaxBpm,
+          observedSpanDays: Math.max(14, totalSpanDays - 1),
+          backfillBaseline: earliestBaseline,
         });
       }
     } else {
-      // Wrapped scope: measure exact before vs. after of the active run
-      if (matchIdx >= 1) {
+      // Wrapped scope: measure exact point-in-time before vs. after at the date of the active run
+      const runDateIso = activeRun?.dateIso ?? latestDay.dateIso;
+      const inRangeSlot = matchIdx >= 0 ? matchIdx : findDateSlotIndex(tl, runDateIso);
+      const isBeforeTimeline = Boolean(runDateIso && runDateIso < earliestDay.dateIso);
+
+      if (matchIdx >= 0) {
         const curDay = tl[matchIdx];
-        const prevDay = tl[matchIdx - 1];
+        const prevIdx = Math.max(0, matchIdx - 1);
+        const prevDay = tl[prevIdx];
+        asOfDateIso = curDay.dateIso;
+        isHistorical = daysBetweenIso(curDay.dateIso, latestDay.dateIso) > 2;
+
+        const observedSpanDays = Math.max(1, daysBetweenIso(earliestDay.dateIso, curDay.dateIso) + 1);
+        const runsAfter = collectTimelineRunsUpTo(tl, matchIdx);
+        const runsBefore = matchIdx >= 1 ? collectTimelineRunsUpTo(tl, prevIdx) : [];
+
+        // If the matched run is on day 0 of the timeline, backwards-extrapolate the pre-run day cleanly
+        const kCtl = 1 / Math.max(1, fit?.model?.ctlTauDays || 42);
+        const beforeCtl =
+          matchIdx >= 1
+            ? prevDay.ctl
+            : Math.max(5, curDay.ctl - (curDay.dailyLoad - curDay.ctl) * kCtl);
+        const afterVo2 = latestVo2AtOrBefore(tl, matchIdx);
+        const beforeVo2 =
+          matchIdx >= 1
+            ? latestVo2AtOrBefore(tl, prevIdx)
+            : afterVo2 != null
+              ? Number((afterVo2 - 0.1).toFixed(1))
+              : null;
+
         afterSnap = evaluateSnapshot({
           refDateIso: curDay.dateIso,
           ctl: curDay.ctl,
-          vo2CurveVal: latestVo2AtOrBefore(tl, matchIdx),
-          runs: collectTimelineRunsUpTo(tl, matchIdx),
+          vo2CurveVal: afterVo2,
+          runs: runsAfter,
           estHrMaxBpm,
+          observedSpanDays,
+          backfillBaseline: earliestBaseline,
         });
         beforeSnap = evaluateSnapshot({
           refDateIso: prevDay.dateIso,
-          ctl: prevDay.ctl,
-          vo2CurveVal: latestVo2AtOrBefore(tl, matchIdx - 1),
-          runs: collectTimelineRunsUpTo(tl, matchIdx - 1),
+          ctl: beforeCtl,
+          vo2CurveVal: beforeVo2,
+          runs: runsBefore.length > 0 ? runsBefore : runsAfter.slice(0, Math.max(0, runsAfter.length - 1)),
           estHrMaxBpm,
+          observedSpanDays: Math.max(1, observedSpanDays - 1),
+          backfillBaseline: earliestBaseline,
+        });
+      } else if (inRangeSlot >= 0) {
+        // Historical run date inside timeline range (e.g., uploaded GPX from months ago):
+        // anchor strictly to that historical date instead of jumping forward to today.
+        const anchorDay = tl[inRangeSlot];
+        asOfDateIso = runDateIso;
+        isHistorical = daysBetweenIso(runDateIso, latestDay.dateIso) > 2;
+        const observedSpanDays = Math.max(1, daysBetweenIso(earliestDay.dateIso, runDateIso) + 1);
+        const runsBefore = collectTimelineRunsUpTo(tl, inRangeSlot);
+        const baseVo2 = latestVo2AtOrBefore(tl, inRangeSlot);
+
+        beforeSnap = evaluateSnapshot({
+          refDateIso: runDateIso,
+          ctl: anchorDay.ctl,
+          vo2CurveVal: baseVo2,
+          runs: runsBefore,
+          estHrMaxBpm,
+          observedSpanDays,
+          backfillBaseline: earliestBaseline,
+        });
+
+        if (activeRunSample) {
+          const kCtl = 1 / Math.max(1, fit?.model?.ctlTauDays || 42);
+          const projectedCtl = anchorDay.ctl + (activeRunSessionLoad - anchorDay.ctl) * kCtl;
+          const projectedVo2 =
+            baseVo2 != null && activeRunSample.runVo2Est != null
+              ? baseVo2 + Math.max(-0.4, Math.min(0.6, (activeRunSample.runVo2Est - baseVo2) * 0.14))
+              : baseVo2;
+          afterSnap = evaluateSnapshot({
+            refDateIso: runDateIso,
+            ctl: projectedCtl,
+            vo2CurveVal: projectedVo2,
+            runs: [...runsBefore, activeRunSample],
+            estHrMaxBpm,
+            observedSpanDays,
+            backfillBaseline: earliestBaseline,
+          });
+        } else {
+          afterSnap = beforeSnap;
+        }
+      } else if (isBeforeTimeline && activeRunSample) {
+        // Run predates the 2-year Strava window: backwards-extrapolate baseline from the earliest timeline block
+        asOfDateIso = runDateIso;
+        isHistorical = true;
+        const earliestVo2 = latestVo2AtOrBefore(tl, Math.min(lastIdx, 30));
+        const earliestCtl = earliestDay.ctl || 32;
+        const kCtl = 1 / Math.max(1, fit?.model?.ctlTauDays || 42);
+        const preCtl = Math.max(8, earliestCtl * 0.94);
+        const postCtl = preCtl + (activeRunSessionLoad - preCtl) * kCtl;
+        const preVo2 = earliestVo2 != null ? earliestVo2 * 0.985 : null;
+        const postVo2 =
+          preVo2 != null && activeRunSample.runVo2Est != null
+            ? preVo2 + Math.max(-0.4, Math.min(0.6, (activeRunSample.runVo2Est - preVo2) * 0.14))
+            : preVo2;
+
+        beforeSnap = evaluateSnapshot({
+          refDateIso: runDateIso,
+          ctl: preCtl,
+          vo2CurveVal: preVo2,
+          runs: [],
+          estHrMaxBpm,
+          observedSpanDays: 14,
+          backfillBaseline: earliestBaseline,
+        });
+        afterSnap = evaluateSnapshot({
+          refDateIso: runDateIso,
+          ctl: postCtl,
+          vo2CurveVal: postVo2,
+          runs: [activeRunSample],
+          estHrMaxBpm,
+          observedSpanDays: 14,
+          backfillBaseline: earliestBaseline,
         });
       } else {
-        // Active run is not yet in timeline (uploaded GPX or demo route) -> project onto latest timeline
-        const lastIdx = tl.length - 1;
-        const latestDay = tl[lastIdx];
+        // Brand-new run newer than timeline (uploaded GPX today or demo route)
+        asOfDateIso =
+          activeRunSample && activeRunSample.dateIso >= latestDay.dateIso
+            ? activeRunSample.dateIso
+            : latestDay.dateIso;
+        isHistorical = false;
+        const totalSpanDays = Math.max(30, daysBetweenIso(earliestDay.dateIso, latestDay.dateIso) + 1);
         const runsBefore = collectTimelineRunsUpTo(tl, lastIdx);
         beforeSnap = evaluateSnapshot({
           refDateIso: latestDay.dateIso,
@@ -730,6 +935,8 @@ export function computeRacePredictions(
           vo2CurveVal: latestVo2AtOrBefore(tl, lastIdx),
           runs: runsBefore,
           estHrMaxBpm,
+          observedSpanDays: totalSpanDays,
+          backfillBaseline: earliestBaseline,
         });
         if (activeRunSample) {
           const kCtl = 1 / Math.max(1, fit?.model?.ctlTauDays || 42);
@@ -740,14 +947,13 @@ export function computeRacePredictions(
               ? baseVo2 + Math.max(-0.4, Math.min(0.6, (activeRunSample.runVo2Est - baseVo2) * 0.14))
               : baseVo2;
           afterSnap = evaluateSnapshot({
-            refDateIso:
-              activeRunSample.dateIso >= latestDay.dateIso
-                ? activeRunSample.dateIso
-                : latestDay.dateIso,
+            refDateIso: asOfDateIso,
             ctl: projectedCtl,
             vo2CurveVal: projectedVo2,
             runs: [...runsBefore, activeRunSample],
             estHrMaxBpm,
+            observedSpanDays: totalSpanDays,
+            backfillBaseline: earliestBaseline,
           });
         } else {
           afterSnap = beforeSnap;
@@ -756,6 +962,7 @@ export function computeRacePredictions(
     }
   } else if (activeRunSample) {
     // Fallback if no 2Y timeline has loaded yet: single-session pace-anchored estimate
+    asOfDateIso = activeRunSample.dateIso;
     afterSnap = evaluateSnapshot({
       refDateIso: activeRunSample.dateIso,
       ctl: 32,
@@ -809,13 +1016,13 @@ export function computeRacePredictions(
     impactDetail = "This run pushed your predicted race times faster across every distance.";
   } else if (bestImprovement.deltaSec <= -2) {
     impactHeadline = `${formatRaceDelta(bestImprovement.deltaSec)} off your ${bestImprovement.label}`;
-    impactDetail = "Today's effort nudged your race predictions in the right direction.";
+    impactDetail = "This effort nudged your race predictions in the right direction.";
   } else if (biggestShift.deltaSec >= 4) {
     impactHeadline = "Holding your range";
-    impactDetail = "Lighter load today. Your race projections stayed close to baseline.";
+    impactDetail = "Lighter load on this one. Your race projections stayed close to baseline.";
   } else {
     impactHeadline = "Locked in";
-    impactDetail = "Today's run reinforced your current race projections across all four distances.";
+    impactDetail = "This run reinforced your race projections across all four distances.";
   }
 
   return {
@@ -831,5 +1038,7 @@ export function computeRacePredictions(
     improved,
     hasNotableChange,
     headlineDeltaSec: bestImprovement.deltaSec <= -2 ? bestImprovement.deltaSec : item10k.deltaSec,
+    asOfDateIso,
+    isHistorical,
   };
 }
