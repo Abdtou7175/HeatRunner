@@ -349,116 +349,246 @@ export const SlideRepeats: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
   );
 };
 
-/* 5. ROUTE PACE & RELATIVE EFFORT — Deep Charcoal #111216 */
+/* 5. ROUTE RELATIVE EFFORT GRAPH — Deep Charcoal #111216 (No big number; clean graph of all runs on this route) */
 export const SlideRouteEffort: React.FC<{
   data: WrappedInsightsData;
   mode: DisciplineMode;
 }> = ({ data, mode }) => {
-  const rpe = data.routeHistory?.routePaceEffort;
-  const animatedScore = useKineticNumber(rpe?.currentRelativeEffort ?? 0, 950, Boolean(rpe), 0);
-  if (!rpe) return null;
+  const rh = data.routeHistory;
+  const rpe = rh?.routePaceEffort;
+  if (!rh || !rpe || rh.allRuns.length < 2) return null;
 
-  const maxEffort = Math.max(1, rpe.currentRelativeEffort, rpe.priorAvgRelativeEffort);
-  const todayBar = Math.max(0.24, rpe.currentRelativeEffort / maxEffort);
-  const usualBar = Math.max(0.24, rpe.priorAvgRelativeEffort / maxEffort);
-  const paceLabel = mode === "cycling" ? "Avg speed" : "Avg pace";
+  const allRuns = rh.allRuns;
+  const n = allRuns.length;
+  const nounPlural = mode === "cycling" ? "rides" : "runs";
+
+  const effortDiff = rpe.currentRelativeEffort - rpe.priorAvgRelativeEffort;
+  const headline =
+    effortDiff >= 8
+      ? "Harder than usual"
+      : effortDiff <= -8
+        ? "Lighter than usual"
+        : "Right on your usual";
+
+  // SVG coordinate space matching WrappedTrendSlides aesthetic
+  const W = 680;
+  const H = 250;
+  const padL = 16;
+  const padR = 16;
+  const padT = 40;
+  const padB = 34;
+  const innerW = W - padL - padR;
+  const innerH = H - padT - padB;
+  const baseY = padT + innerH;
+
+  const values = allRuns.map((r) => r.relativeEffort);
+  const rawMax = Math.max(...values, rpe.priorAvgRelativeEffort, 10);
+  const rawMin = Math.min(...values, rpe.priorAvgRelativeEffort);
+  const yMin = Math.max(0, Math.floor(rawMin * 0.65));
+  const yMax = Math.max(yMin + 12, Math.ceil(rawMax * 1.12));
+  const ySpan = Math.max(1, yMax - yMin);
+
+  const yOf = (val: number) =>
+    padT + innerH - Math.max(0.06, Math.min(1, (val - yMin) / ySpan)) * innerH;
+
+  const stepX = n > 1 ? innerW / (n - 1) : 0;
+  const xOf = (idx: number) =>
+    n === 1 ? padL + innerW / 2 : padL + idx * stepX;
+
+  const avgY = yOf(rpe.priorAvgRelativeEffort);
+  const dense = n > 20;
+  const barW = Math.max(3, Math.min(18, (innerW / Math.max(n, 6)) * (dense ? 0.56 : 0.42)));
+
+  const formatShortIso = (iso: string): string => {
+    if (!iso || iso.length < 10) return "";
+    const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const m = Number(iso.slice(5, 7));
+    const d = Number(iso.slice(8, 10));
+    if (!Number.isFinite(m) || !Number.isFinite(d) || m < 1 || m > 12) return iso;
+    return `${months[m - 1]} ${d}`;
+  };
+
+  const firstDateLabel = formatShortIso(allRuns[0]?.dateIso ?? "");
+  const todayIdx = allRuns.findIndex((r) => r.isCurrent);
+  const currentRun = allRuns[todayIdx >= 0 ? todayIdx : n - 1];
+  const todayX = xOf(todayIdx >= 0 ? todayIdx : n - 1);
+  const todayY = yOf(currentRun.relativeEffort);
 
   return (
-    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))]">
-      <div className="px-7 sm:px-14 flex-1 flex flex-col justify-center items-start max-w-4xl mx-auto w-full gap-5 sm:gap-6">
-        <div className="flex flex-col gap-2">
-          <motion.p
-            initial={{ opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-            className="text-lg sm:text-2xl font-semibold text-[#f4efe2]/70"
-          >
-            Relative effort on this loop
-          </motion.p>
-
-          <motion.div
-            initial={{ opacity: 0, y: 24, scale: 0.94 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-            className="flex items-baseline gap-3 sm:gap-4 flex-wrap"
-          >
-            <h2 className="font-display font-extrabold text-[clamp(4.6rem,21vw,10.5rem)] leading-[0.82] tracking-[-0.055em] text-[#f15007] tabular-nums">
-              {Math.round(animatedScore)}
-            </h2>
-            <span className="font-mono-tech text-xs sm:text-sm font-bold uppercase tracking-[0.08em] text-[#f4efe2]/55">
-              vs {rpe.priorAvgRelativeEffort} usual
-            </span>
-          </motion.div>
-
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.2, ease: WRAPPED_EASE }}
-            className="text-base sm:text-xl font-semibold text-[#f4efe2]/85"
-          >
-            {rpe.effortVerdict}
-          </motion.p>
-        </div>
-
-        {/* Clean side-by-side real pace comparison: this run vs every other time */}
-        <motion.div
+    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2.8rem+env(safe-area-inset-bottom,0px))] px-7 sm:px-14">
+      <div className="max-w-4xl mx-auto w-full flex flex-col gap-2">
+        <motion.p
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.45, delay: 0.26, ease: WRAPPED_EASE }}
-          className="w-full max-w-lg grid grid-cols-2 gap-6 pt-4 border-t border-white/15"
+          transition={{ duration: 0.4, ease: WRAPPED_EASE }}
+          className="text-base sm:text-xl font-semibold text-[#f4efe2]/65"
         >
-          <div className="flex flex-col gap-1">
-            <span className="font-mono-tech text-[10px] sm:text-xs font-bold uppercase tracking-[0.1em] text-[#f15007]">
-              This run · {paceLabel}
-            </span>
-            <strong className="font-display text-2xl sm:text-4xl font-extrabold text-[#f4efe2] tabular-nums leading-none whitespace-nowrap">
-              {rpe.currentClockPaceLabel}
-            </strong>
-          </div>
+          Relative effort on this route
+        </motion.p>
 
-          <div className="flex flex-col gap-1">
-            <span className="font-mono-tech text-[10px] sm:text-xs font-bold uppercase tracking-[0.1em] text-[#f4efe2]/50">
-              Other {rpe.priorCount} {rpe.priorCount === 1 ? "run" : "runs"} avg
-            </span>
-            <strong className="font-display text-2xl sm:text-4xl font-extrabold text-[#f4efe2]/65 tabular-nums leading-none whitespace-nowrap">
-              {rpe.priorAvgClockPaceLabel}
-            </strong>
-          </div>
-        </motion.div>
+        <motion.h2
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
+          className="font-display font-extrabold text-[clamp(2.5rem,9vw,5.2rem)] leading-[0.94] tracking-[-0.04em] text-[#f4efe2]"
+        >
+          {headline}
+        </motion.h2>
+
+        <motion.p
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, delay: 0.18, ease: WRAPPED_EASE }}
+          className="text-sm sm:text-lg font-medium text-[#f4efe2]/60"
+        >
+          All {n} {nounPlural} on this exact route, with{" "}
+          <span className="text-[#f15007] font-semibold">today</span> vs your usual.
+        </motion.p>
       </div>
 
-      {/* Relative effort comparison bars */}
-      <div
-        className="px-7 sm:px-14 max-w-4xl mx-auto w-full flex flex-col gap-3 shrink-0"
-        aria-hidden="true"
+      {/* Full-width frameless relative effort chart */}
+      <motion.div
+        initial={{ opacity: 0, y: 16 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.55, delay: 0.22, ease: WRAPPED_EASE }}
+        className="max-w-4xl mx-auto w-full flex-1 flex flex-col justify-center py-4"
       >
-        <div className="flex flex-col gap-1.5">
-          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f4efe2]/45">
-            Route average
-          </span>
-          <div className="h-2 w-full bg-white/10 overflow-hidden">
-            <motion.div
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: usualBar }}
-              transition={{ duration: 1.0, delay: 0.2, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#f4efe2]/45"
-            />
-          </div>
-        </div>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="w-full h-auto max-h-[44vh] overflow-visible"
+          role="img"
+          aria-label={`Relative effort across all ${n} ${nounPlural} on this route, with today highlighted`}
+        >
+          {/* Baseline */}
+          <line
+            x1={padL}
+            y1={baseY}
+            x2={W - padR}
+            y2={baseY}
+            stroke="rgba(244,239,226,0.16)"
+            strokeWidth={1.25}
+          />
 
-        <div className="flex flex-col gap-1.5">
-          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f15007]">
+          {/* Usual average reference line */}
+          <motion.line
+            x1={padL}
+            y1={avgY}
+            x2={W - padR}
+            y2={avgY}
+            stroke="rgba(244,239,226,0.38)"
+            strokeWidth={1.25}
+            strokeDasharray="5 5"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.5, delay: 0.35 }}
+          />
+          <motion.text
+            x={padL}
+            y={avgY - 7}
+            fill="rgba(244,239,226,0.52)"
+            fontSize="11"
+            fontFamily="var(--font-mono-tech, monospace)"
+            fontWeight="700"
+            letterSpacing="0.08em"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{ duration: 0.45, delay: 0.4 }}
+          >
+            USUAL
+          </motion.text>
+
+          {/* All runs on this exact route */}
+          {allRuns.map((run, idx) => {
+            const cx = xOf(idx);
+            const cy = yOf(run.relativeEffort);
+            const barH = Math.max(4, baseY - cy);
+            const isToday = run.isCurrent;
+            const staggerDelay = isToday
+              ? 0.55
+              : 0.22 + (idx / Math.max(1, n - 1)) * 0.3;
+
+            return (
+              <g key={`${run.id}-${idx}`}>
+                <motion.rect
+                  x={cx - barW / 2}
+                  y={cy}
+                  width={barW}
+                  height={barH}
+                  fill={isToday ? "#f15007" : "rgba(244,239,226,0.30)"}
+                  style={{ transformOrigin: `${cx}px ${baseY}px` }}
+                  initial={{ scaleY: 0, opacity: 0 }}
+                  animate={{ scaleY: 1, opacity: 1 }}
+                  transition={{
+                    duration: isToday ? 0.65 : 0.45,
+                    delay: staggerDelay,
+                    ease: WRAPPED_EASE,
+                  }}
+                />
+                {(!dense || isToday) && (
+                  <motion.circle
+                    cx={cx}
+                    cy={cy}
+                    r={isToday ? 6 : 3.2}
+                    fill={isToday ? "#f15007" : "#f4efe2"}
+                    stroke={isToday ? "#111216" : "none"}
+                    strokeWidth={isToday ? 2 : 0}
+                    initial={{ scale: 0, opacity: 0 }}
+                    animate={{ scale: 1, opacity: isToday ? 1 : 0.72 }}
+                    transition={{
+                      ...WRAPPED_SPRING,
+                      delay: staggerDelay + 0.08,
+                    }}
+                  />
+                )}
+              </g>
+            );
+          })}
+
+          {/* Crisp Today label anchored above today's bar */}
+          <motion.text
+            x={Math.min(W - padR - 2, todayX)}
+            y={Math.max(16, todayY - 14)}
+            textAnchor="end"
+            fill="#f15007"
+            fontSize="12"
+            fontFamily="var(--font-mono-tech, monospace)"
+            fontWeight="800"
+            letterSpacing="0.09em"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.72, ease: WRAPPED_EASE }}
+          >
+            TODAY
+          </motion.text>
+
+          {/* Minimal chronological axis anchors */}
+          <text
+            x={padL}
+            y={H - 8}
+            fill="rgba(244,239,226,0.45)"
+            fontSize="11"
+            fontFamily="var(--font-mono-tech, monospace)"
+            fontWeight="600"
+          >
+            {firstDateLabel}
+          </text>
+          <text
+            x={W - padR}
+            y={H - 8}
+            textAnchor="end"
+            fill="#f15007"
+            fontSize="11"
+            fontFamily="var(--font-mono-tech, monospace)"
+            fontWeight="700"
+          >
             Today
-          </span>
-          <div className="h-3 w-full bg-white/10 overflow-hidden">
-            <motion.div
-              initial={{ scaleX: 0 }}
-              animate={{ scaleX: todayBar }}
-              transition={{ duration: 1.15, delay: 0.3, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#f15007]"
-            />
-          </div>
-        </div>
+          </text>
+        </svg>
+      </motion.div>
+
+      <div className="max-w-4xl mx-auto w-full flex items-center justify-between text-xs font-mono-tech text-[#f4efe2]/45 uppercase tracking-[0.1em]">
+        <span>Lower effort</span>
+        <span>Higher effort</span>
       </div>
     </div>
   );

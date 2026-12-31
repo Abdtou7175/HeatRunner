@@ -69,283 +69,403 @@ function formatMonthDay(iso: string): string {
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/* FITNESS — Deep Ink #0a0b0e: no meaningless numbers, graph-first with zoomed contrast on today's jump */
-export const SlideFitness: React.FC<{ data: WrappedInsightsData }> = ({ data }) => {
+function easeInOutCubic(t: number): number {
+  const c = clamp01(t);
+  return c < 0.5 ? 4 * c * c * c : 1 - Math.pow(-2 * c + 2, 3) / 2;
+}
+
+/* FITNESS: Deep Ink #0a0b0e. Act 1 builds 6-month curve, Act 2 smoothly zooms into recent days & pauses, Act 3 launches today's impact. */
+export const SlideFitness: React.FC<{
+  data: WrappedInsightsData;
+  acclimReport: HeatAcclimatizationReport | null;
+}> = ({ data, acclimReport }) => {
   const fit = data.fitness;
   const uid = useId().replace(/:/g, "");
-  const drawT = useSelfDraw(fit, 1.65);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const rafRef = useRef(0);
 
-  const chart = useMemo(() => {
-    const full = fit?.history30d ?? [];
-    // Zoom into recent 8 days so today's fitness breakout pops unmistakably above the past week
-    const hist = full.slice(-8);
-    if (hist.length < 2) return null;
+  // Build real 6-month (180-day) fitness timeline ending on today's run
+  const series = useMemo(() => {
+    if (!fit) return null;
 
-    const vals = hist.map((d) => d.ctl);
-    const min = Math.min(...vals);
-    const max = Math.max(...vals);
-    const span = Math.max(0.9, max - min);
-    const yMin = min - span * 0.22;
-    const yMax = max + span * 0.26;
-    const ySpan = Math.max(0.5, yMax - yMin);
+    const tl = acclimReport?.fitness?.timeline ?? [];
+    let raw: Array<{ dateIso: string; ctl: number }> = [];
 
-    const W = 840;
-    const H = 260;
-    const padX = 28;
-    const padTop = 34;
-    const padBottom = 26;
-    const plotW = W - padX * 2;
-    const plotH = H - padTop - padBottom;
+    if (tl.length >= 10) {
+      let endIdx = tl.length - 1;
+      if (fit.isExactMatch) {
+        const hit = tl.findIndex((d) => d.dateIso === fit.matchedDateIso);
+        if (hit >= 0) endIdx = hit;
+      }
+      const startIdx = Math.max(0, endIdx - 179);
+      raw = tl.slice(startIdx, endIdx + 1).map((d) => ({
+        dateIso: d.dateIso,
+        ctl: Number(d.ctl.toFixed(2)),
+      }));
+      // If active run wasn't already inside timeline (e.g. demo/GPX), append today's projected fitness
+      if (!fit.isExactMatch) {
+        raw.push({
+          dateIso: fit.matchedDateIso,
+          ctl: Number(fit.newCtl.toFixed(2)),
+        });
+      }
+    } else if (fit.history30d.length >= 2) {
+      raw = fit.history30d.map((d) => ({
+        dateIso: d.dateIso,
+        ctl: d.ctl,
+      }));
+    }
 
-    // Reserve slightly wider horizontal room for the final jump segment so today's surge stands out clearly
-    const priorCount = hist.length - 1;
-    const priorSpanW = plotW * 0.84;
-    const pts = hist.map((d, i) => {
-      const x =
-        i < priorCount
-          ? padX + (i / Math.max(1, priorCount - 1)) * priorSpanW
-          : padX + plotW;
-      const y = padTop + (1 - (d.ctl - yMin) / ySpan) * plotH;
-      return { x, y, ctl: d.ctl, dateIso: d.dateIso };
-    });
+    if (raw.length < 3) return null;
+
+    const n = raw.length;
+    const zoomWindowDays = Math.min(9, n - 1);
+    const zoomStartIdx = Math.max(0, n - 1 - zoomWindowDays);
+
+    // Full 6M Y-range
+    const allVals = raw.map((d) => d.ctl);
+    const fullMin = Math.min(...allVals);
+    const fullMax = Math.max(...allVals);
+    const fullSpan = Math.max(2.0, fullMax - fullMin);
+    const fullYMin = fullMin - fullSpan * 0.16;
+    const fullYMax = fullMax + fullSpan * 0.18;
+
+    // Tight zoomed-in Y-range around recent window so today's surge hits hard
+    const zoomVals = raw.slice(zoomStartIdx).map((d) => d.ctl);
+    const zMin = Math.min(...zoomVals);
+    const zMax = Math.max(...zoomVals);
+    const zSpan = Math.max(0.85, zMax - zMin);
+    const zoomYMin = zMin - zSpan * 0.24;
+    const zoomYMax = zMax + zSpan * 0.26;
+
+    // Trajectory-aware headline (never repeats "Fitness")
+    const priorZoomVals = raw.slice(zoomStartIdx, -1).map((d) => d.ctl);
+    const priorZoomMax = priorZoomVals.length > 0 ? Math.max(...priorZoomVals) : raw[0].ctl;
+    const todayCtl = raw[n - 1].ctl;
+    const zoomFirstCtl = raw[zoomStartIdx].ctl;
+
+    let headline: string;
+    if (fit.isNewPeak) {
+      headline = "New all-time high";
+    } else if (todayCtl >= priorZoomMax && fit.ctlDelta >= 0.3) {
+      headline = "Breaking higher";
+    } else if (fit.ctlDelta >= 0.3 && todayCtl < zoomFirstCtl) {
+      headline = "Back on the climb";
+    } else if (fit.ctlDelta > 0.05 && todayCtl >= zoomFirstCtl) {
+      headline = "Building momentum";
+    } else if (fit.ctlDelta > 0.05) {
+      headline = "Moving upward";
+    } else if (fit.ctlDelta <= -0.25) {
+      headline = "Recovery dip";
+    } else {
+      headline = "Holding steady";
+    }
 
     return {
-      W,
-      H,
-      padX,
-      baseY: H - 6,
-      startLabel: formatMonthDay(hist[0]?.dateIso ?? ""),
-      pts,
-      prevPt: pts[pts.length - 2],
-      todayPt: pts[pts.length - 1],
+      raw,
+      n,
+      zoomStartIdx,
+      fullYMin,
+      fullYMax,
+      zoomYMin,
+      zoomYMax,
+      headline,
+      spanTag: n >= 120 ? "6M" : `${n}D`,
+    };
+  }, [fit, acclimReport]);
+
+  // 4.4s 3-act choreography:
+  // 0.00 -> 1.45s: Build full 6M fitness curve up to yesterday
+  // 1.45 -> 2.55s: Smoothly zoom camera from 6M into last ~10 days
+  // 2.55 -> 2.95s: Crisp dramatic pause on yesterday's point
+  // 2.95 -> 4.10s: Big explosive orange surge for today's run impact
+  const TOTAL_ANIM_SEC = 4.2;
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced) {
+      setElapsedSec(TOTAL_ANIM_SEC);
+      return;
+    }
+
+    setElapsedSec(0);
+    let acc = 0;
+    let lastTs = performance.now();
+
+    const tick = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+      acc = Math.min(TOTAL_ANIM_SEC, acc + dt);
+      setElapsedSec(acc);
+      if (acc < TOTAL_ANIM_SEC) {
+        rafRef.current = window.requestAnimationFrame(tick);
+      }
+    };
+    rafRef.current = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
     };
   }, [fit]);
 
-  if (!fit) return null;
+  if (!fit || !series) return null;
+
+  const buildT = easeOutCubic(clamp01(elapsedSec / 1.45));
+  const zoomT = easeInOutCubic(clamp01((elapsedSec - 1.45) / 1.1));
+  const impactT = easeOutCubic(clamp01((elapsedSec - 2.95) / 0.95));
+
+  const W = 840;
+  const H = 270;
+  const padX = 24;
+  const padTop = 34;
+  const padBottom = 24;
+  const plotW = W - padX * 2;
+  const plotH = H - padTop - padBottom;
+  const baseY = H - 6;
+
+  // Interpolate visible X window [curStartIdx .. n-1] and Y scale [curYMin .. curYMax]
+  const curStartIdx = lerp(0, series.zoomStartIdx, zoomT);
+  const curYMin = lerp(series.fullYMin, series.zoomYMin, zoomT);
+  const curYMax = lerp(series.fullYMax, series.zoomYMax, zoomT);
+  const curYSpan = Math.max(0.5, curYMax - curYMin);
+
+  // Reserve a wider final runway as we zoom in so today's jump reads big and bold
+  const lastIdx = series.n - 1;
+  const prevIdx = series.n - 2;
+  const priorSpanFrac = lerp(0.96, 0.82, zoomT);
+
+  const xOfIndex = (idx: number): number => {
+    if (idx >= lastIdx) return padX + plotW;
+    const denom = Math.max(1, prevIdx - curStartIdx);
+    const frac = (idx - curStartIdx) / denom;
+    return padX + frac * (plotW * priorSpanFrac);
+  };
+  const yOfVal = (v: number): number => padTop + (1 - (v - curYMin) / curYSpan) * plotH;
+
+  // Build visible prior curve up to yesterday (controlled by buildT during Act 1)
+  const visiblePriorMaxIdx = lerp(0, prevIdx, buildT);
+  const wholePrior = Math.floor(visiblePriorMaxIdx);
+  const firstVisIdx = Math.max(0, Math.floor(curStartIdx));
+
+  const priorPts: Array<{ x: number; y: number }> = [];
+  for (let i = firstVisIdx; i <= Math.min(prevIdx, wholePrior); i++) {
+    priorPts.push({ x: xOfIndex(i), y: yOfVal(series.raw[i].ctl) });
+  }
+  if (wholePrior < prevIdx && wholePrior >= firstVisIdx) {
+    const f = visiblePriorMaxIdx - wholePrior;
+    const nextIdx = wholePrior + 1;
+    const ctlInterp = lerp(series.raw[wholePrior].ctl, series.raw[nextIdx].ctl, f);
+    priorPts.push({
+      x: lerp(xOfIndex(wholePrior), xOfIndex(nextIdx), f),
+      y: yOfVal(ctlInterp),
+    });
+  }
+
+  const priorD = priorPts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
+    .join(" ");
+  const priorAreaD =
+    priorPts.length >= 2
+      ? `${priorD} L${priorPts[priorPts.length - 1].x.toFixed(1)},${baseY} L${priorPts[0].x.toFixed(1)},${baseY} Z`
+      : "";
+
+  const prevPt = { x: xOfIndex(prevIdx), y: yOfVal(series.raw[prevIdx].ctl) };
+  const todayPt = { x: xOfIndex(lastIdx), y: yOfVal(series.raw[lastIdx].ctl) };
+
+  // Today's impact segment (Act 3)
+  let jumpD = "";
+  let jumpAreaD = "";
+  let tip = priorPts[priorPts.length - 1] ?? prevPt;
+  if (impactT > 0.005) {
+    const jx = lerp(prevPt.x, todayPt.x, impactT);
+    const jy = lerp(prevPt.y, todayPt.y, impactT);
+    jumpD = `M${prevPt.x.toFixed(1)},${prevPt.y.toFixed(1)} L${jx.toFixed(1)},${jy.toFixed(1)}`;
+    jumpAreaD = `${jumpD} L${jx.toFixed(1)},${baseY} L${prevPt.x.toFixed(1)},${baseY} Z`;
+    tip = { x: jx, y: jy };
+  }
 
   const isUp = fit.ctlDelta >= 0.05;
-  const headline = fit.isNewPeak
-    ? "New fitness high"
-    : fit.ctlDelta >= 0.35
-      ? "Fitness jumped"
-      : fit.ctlDelta > 0.05
-        ? "Moving upward"
-        : fit.ctlDelta <= -0.3
-          ? "Recovery dip"
-          : "Holding steady";
+  const startDateLabel = formatMonthDay(series.raw[Math.round(curStartIdx)]?.dateIso ?? "");
+  const isPausedBeat = elapsedSec >= 2.52 && elapsedSec < 2.95;
 
-  // Two-stage draw: 0..0.68 draws prior muted line, 0.68..1.0 pops the bright orange jump from today's run
-  const priorDrawT = clamp01(drawT / 0.68);
-  const jumpDrawT = clamp01((drawT - 0.68) / 0.32);
-
-  const paths = (() => {
-    if (!chart) return null;
-    const priorPts = chart.pts.slice(0, -1);
-    const head = lerp(0, priorPts.length - 1, priorDrawT);
-    const whole = Math.floor(head);
-    const visPrior: Array<{ x: number; y: number }> = [];
-    for (let i = 0; i <= Math.min(priorPts.length - 1, whole); i++) visPrior.push(priorPts[i]);
-    if (whole < priorPts.length - 1) {
-      const f = head - whole;
-      visPrior.push({
-        x: lerp(priorPts[whole].x, priorPts[whole + 1].x, f),
-        y: lerp(priorPts[whole].y, priorPts[whole + 1].y, f),
-      });
-    }
-    const priorD = visPrior
-      .map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-      .join(" ");
-    const priorAreaD =
-      visPrior.length >= 2
-        ? `${priorD} L${visPrior[visPrior.length - 1].x.toFixed(1)},${chart.baseY} L${visPrior[0].x.toFixed(1)},${chart.baseY} Z`
-        : "";
-
-    let jumpD = "";
-    let jumpAreaD = "";
-    let tip = visPrior[visPrior.length - 1];
-    if (jumpDrawT > 0) {
-      const easedJump = easeOutCubic(jumpDrawT);
-      const jx = lerp(chart.prevPt.x, chart.todayPt.x, easedJump);
-      const jy = lerp(chart.prevPt.y, chart.todayPt.y, easedJump);
-      jumpD = `M${chart.prevPt.x.toFixed(1)},${chart.prevPt.y.toFixed(1)} L${jx.toFixed(1)},${jy.toFixed(1)}`;
-      jumpAreaD = `${jumpD} L${jx.toFixed(1)},${chart.baseY} L${chart.prevPt.x.toFixed(1)},${chart.baseY} Z`;
-      tip = { x: jx, y: jy };
-    }
-
-    return { priorD, priorAreaD, jumpD, jumpAreaD, tip };
-  })();
-
-  const jumpTipPctX = chart ? (chart.todayPt.x / chart.W) * 100 : 95;
-  const jumpTipPctY = chart ? (chart.todayPt.y / chart.H) * 100 : 30;
-  const prevPctY = chart ? (chart.prevPt.y / chart.H) * 100 : 60;
+  const tipPctX = (tip.x / W) * 100;
+  const tipPctY = (tip.y / H) * 100;
+  const prevPctX = (prevPt.x / W) * 100;
+  const prevPctY = (prevPt.y / H) * 100;
 
   return (
     <div className="relative h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2.6rem+env(safe-area-inset-bottom,0px))] flex flex-col justify-center">
       <div className="max-w-4xl mx-auto w-full flex flex-col gap-6 sm:gap-9">
         <div className="flex flex-col gap-1.5">
-          <motion.p
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-            className="text-lg sm:text-2xl font-semibold text-[#f4efe2]/60"
-          >
-            Your fitness
-          </motion.p>
+          <div className="flex items-center justify-between gap-3">
+            <motion.p
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.4, ease: WRAPPED_EASE }}
+              className="font-mono-tech text-xs sm:text-sm font-bold uppercase tracking-[0.14em] text-[#f15007]"
+            >
+              Fitness
+            </motion.p>
+
+            <span className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.12em] text-[#f4efe2]/45 tabular-nums">
+              {zoomT < 0.5 ? series.spanTag : "Recent"}
+            </span>
+          </div>
 
           <motion.h2
             initial={{ opacity: 0, y: 20, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-            className="font-display font-extrabold text-[clamp(3rem,12vw,6.4rem)] leading-[0.9] tracking-[-0.045em] text-[#f4efe2]"
+            className="font-display font-extrabold text-[clamp(2.8rem,11vw,5.8rem)] leading-[0.9] tracking-[-0.045em] text-[#f4efe2]"
           >
-            {headline}
+            {series.headline}
           </motion.h2>
         </div>
 
-        {chart && paths && (
-          <div className="w-full flex flex-col gap-2.5">
-            <div className="relative w-full h-[36vh] sm:h-[42vh] min-h-[210px] max-h-[340px] border-b border-white/12">
-              <svg
-                viewBox={`0 0 ${chart.W} ${chart.H}`}
-                preserveAspectRatio="none"
-                className="w-full h-full block"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient id={`fitPrior_${uid}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#f4efe2" stopOpacity="0.1" />
-                    <stop offset="100%" stopColor="#f4efe2" stopOpacity="0" />
-                  </linearGradient>
-                  <linearGradient id={`fitJump_${uid}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#ff5a1f" stopOpacity="0.4" />
-                    <stop offset="100%" stopColor="#ff5a1f" stopOpacity="0.02" />
-                  </linearGradient>
-                </defs>
+        <div className="w-full flex flex-col gap-2.5">
+          <div className="relative w-full h-[38vh] sm:h-[44vh] min-h-[215px] max-h-[350px] border-b border-white/12 overflow-hidden">
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              preserveAspectRatio="none"
+              className="w-full h-full block"
+              aria-hidden="true"
+            >
+              <defs>
+                <linearGradient id={`fitPrior_${uid}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#f4efe2" stopOpacity="0.12" />
+                  <stop offset="100%" stopColor="#f4efe2" stopOpacity="0" />
+                </linearGradient>
+                <linearGradient id={`fitJump_${uid}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#f15007" stopOpacity="0.45" />
+                  <stop offset="100%" stopColor="#f15007" stopOpacity="0.02" />
+                </linearGradient>
+              </defs>
 
-                {/* Subtle horizontal baseline anchored at yesterday's fitness so today's rise is obvious */}
+              {/* Horizontal reference line anchored at yesterday as zoom finishes */}
+              {zoomT > 0.35 && (
                 <line
-                  x1={chart.padX}
-                  x2={chart.W - chart.padX}
-                  y1={chart.prevPt.y}
-                  y2={chart.prevPt.y}
-                  stroke="rgba(244,239,226,0.14)"
+                  x1={padX}
+                  x2={W - padX}
+                  y1={prevPt.y}
+                  y2={prevPt.y}
+                  stroke={`rgba(244,239,226,${(0.18 * zoomT).toFixed(2)})`}
                   strokeWidth="1.5"
                   strokeDasharray="5 6"
                   vectorEffect="non-scaling-stroke"
                 />
+              )}
 
-                {/* Prior 2 weeks (muted) */}
-                {paths.priorAreaD && <path d={paths.priorAreaD} fill={`url(#fitPrior_${uid})`} />}
-                {paths.priorD && (
-                  <path
-                    d={paths.priorD}
-                    fill="none"
-                    stroke="rgba(244,239,226,0.36)"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
-
-                {/* Today's jump segment (bold glowing orange emphasis) */}
-                {paths.jumpAreaD && <path d={paths.jumpAreaD} fill={`url(#fitJump_${uid})`} />}
-                {paths.jumpD && (
-                  <>
-                    <path
-                      d={paths.jumpD}
-                      fill="none"
-                      stroke="rgba(255,90,31,0.35)"
-                      strokeWidth="14"
-                      strokeLinecap="round"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                    <path
-                      d={paths.jumpD}
-                      fill="none"
-                      stroke="#ff5a1f"
-                      strokeWidth="5.5"
-                      strokeLinecap="round"
-                      vectorEffect="non-scaling-stroke"
-                    />
-                  </>
-                )}
-
-                {/* Vertical lift bracket from yesterday's level up to today's peak */}
-                {jumpDrawT > 0.7 && isUp && (
-                  <line
-                    x1={chart.todayPt.x}
-                    x2={chart.todayPt.x}
-                    y1={chart.prevPt.y}
-                    y2={chart.todayPt.y}
-                    stroke="#ff5a1f"
-                    strokeWidth="2"
-                    strokeDasharray="3 4"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                )}
-              </svg>
-
-              {/* Yesterday anchor dot */}
-              {priorDrawT >= 0.98 && (
-                <span
-                  className="absolute w-2.5 h-2.5 rounded-full bg-[#f4efe2]/55 border border-[#0a0b0e] -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                  style={{
-                    left: `${(chart.prevPt.x / chart.W) * 100}%`,
-                    top: `${prevPctY}%`,
-                  }}
+              {/* Prior fitness curve */}
+              {priorAreaD && <path d={priorAreaD} fill={`url(#fitPrior_${uid})`} />}
+              {priorD && (
+                <path
+                  d={priorD}
+                  fill="none"
+                  stroke="rgba(244,239,226,0.48)"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
                 />
               )}
 
-              {/* Today's pulsing dot + TODAY'S RUN tag */}
-              {paths.tip && (
+              {/* Today's dramatic impact surge */}
+              {jumpAreaD && <path d={jumpAreaD} fill={`url(#fitJump_${uid})`} />}
+              {jumpD && (
                 <>
-                  {jumpDrawT >= 0.9 && (
-                    <>
-                      <motion.span
-                        className="absolute w-5 h-5 rounded-full border-2 border-[#ff5a1f] -translate-x-1/2 -translate-y-1/2 pointer-events-none"
-                        style={{
-                          left: `${jumpTipPctX}%`,
-                          top: `${jumpTipPctY}%`,
-                        }}
-                        animate={{ scale: [1, 2.5], opacity: [0.8, 0] }}
-                        transition={{ duration: 1.35, repeat: Infinity, ease: "easeOut" }}
-                      />
-                      <motion.span
-                        initial={{ opacity: 0, y: 6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ duration: 0.3, ease: WRAPPED_EASE }}
-                        className="absolute -translate-x-full -translate-y-full px-2.5 py-1 bg-[#ff5a1f] text-[#090909] font-mono-tech text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.06em] whitespace-nowrap pointer-events-none"
-                        style={{
-                          left: `${Math.min(97, jumpTipPctX - 1.5)}%`,
-                          top: `${Math.max(14, jumpTipPctY - 6)}%`,
-                        }}
-                      >
-                        Today&apos;s run
-                      </motion.span>
-                    </>
-                  )}
-                  <span
-                    className={`absolute rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none ${
-                      jumpDrawT > 0
-                        ? "w-4 h-4 bg-[#ff5a1f] border-[2.5px] border-[#f4efe2]"
-                        : "w-2.5 h-2.5 bg-[#f4efe2]/70"
-                    }`}
-                    style={{
-                      left: `${(paths.tip.x / chart.W) * 100}%`,
-                      top: `${(paths.tip.y / chart.H) * 100}%`,
-                    }}
+                  <path
+                    d={jumpD}
+                    fill="none"
+                    stroke="rgba(241,80,7,0.34)"
+                    strokeWidth="15"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <path
+                    d={jumpD}
+                    fill="none"
+                    stroke="#f15007"
+                    strokeWidth="5.5"
+                    strokeLinecap="round"
+                    vectorEffect="non-scaling-stroke"
                   />
                 </>
               )}
-            </div>
 
-            <div className="flex items-center justify-between font-mono-tech text-xs font-semibold">
-              <span className="text-[#f4efe2]/40">{chart.startLabel}</span>
-              <span className="text-[#ff5a1f] font-bold">Today</span>
-            </div>
+              {/* Vertical lift guide from yesterday up to today */}
+              {impactT > 0.65 && isUp && (
+                <line
+                  x1={todayPt.x}
+                  x2={todayPt.x}
+                  y1={prevPt.y}
+                  y2={todayPt.y}
+                  stroke="#f15007"
+                  strokeWidth="2"
+                  strokeDasharray="3 4"
+                  vectorEffect="non-scaling-stroke"
+                />
+              )}
+            </svg>
+
+            {/* Yesterday pause node */}
+            {buildT >= 0.98 && (
+              <>
+                {isPausedBeat && (
+                  <motion.span
+                    className="absolute w-5 h-5 rounded-full border-2 border-[#f4efe2]/80 -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                    style={{ left: `${prevPctX}%`, top: `${prevPctY}%` }}
+                    initial={{ scale: 0.7, opacity: 0.9 }}
+                    animate={{ scale: 2.2, opacity: 0 }}
+                    transition={{ duration: 0.42, ease: "easeOut" }}
+                  />
+                )}
+                <span
+                  className="absolute w-2.5 h-2.5 rounded-full bg-[#f4efe2]/70 border border-[#0a0b0e] -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ left: `${prevPctX}%`, top: `${prevPctY}%` }}
+                />
+              </>
+            )}
+
+            {/* Active tip + explosive pulse ring on Today's impact */}
+            {impactT >= 0.85 && (
+              <>
+                <motion.span
+                  className="absolute w-6 h-6 rounded-full border-2 border-[#f15007] -translate-x-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ left: `${tipPctX}%`, top: `${tipPctY}%` }}
+                  animate={{ scale: [1, 2.7], opacity: [0.85, 0] }}
+                  transition={{ duration: 1.35, repeat: Infinity, ease: "easeOut" }}
+                />
+                <motion.span
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, ease: WRAPPED_EASE }}
+                  className="absolute -translate-x-full -translate-y-full font-mono-tech text-[11px] font-extrabold uppercase tracking-[0.1em] text-[#f15007] whitespace-nowrap pointer-events-none"
+                  style={{
+                    left: `${Math.min(97, tipPctX - 1.5)}%`,
+                    top: `${Math.max(12, tipPctY - 5)}%`,
+                  }}
+                >
+                  Today
+                </motion.span>
+              </>
+            )}
+
+            <span
+              className={`absolute rounded-full -translate-x-1/2 -translate-y-1/2 pointer-events-none ${
+                impactT > 0.01
+                  ? "w-4 h-4 bg-[#f15007] border-[2.5px] border-[#f4efe2]"
+                  : "w-2.5 h-2.5 bg-[#f4efe2]/80"
+              }`}
+              style={{ left: `${tipPctX}%`, top: `${tipPctY}%` }}
+            />
           </div>
-        )}
+
+          <div className="flex items-center justify-between font-mono-tech text-xs font-semibold">
+            <span className="text-[#f4efe2]/45 tabular-nums">{startDateLabel}</span>
+            <span className="text-[#f15007] font-bold">Today</span>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -602,3 +722,107 @@ export const SlideCardio: React.FC<{
     </div>
   );
 };
+
+/* RACE PREDICTIONS IMPACT — Deep Ink #0b0c10 + Bone #f4efe2 + Signal Orange #f15007 + Electric Lime #d8ff4a */
+export const SlideRacePredictions: React.FC<{
+  data: WrappedInsightsData;
+}> = ({ data }) => {
+  const rp = data.racePredictions;
+  const [settled, setSettled] = useState(false);
+
+  useEffect(() => {
+    setSettled(false);
+    const id = window.setTimeout(() => setSettled(true), 520);
+    return () => window.clearTimeout(id);
+  }, [rp]);
+
+  if (!rp) return null;
+
+  return (
+    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2.8rem+env(safe-area-inset-bottom,0px))] px-7 sm:px-14">
+      <div className="max-w-4xl mx-auto w-full flex flex-col gap-2">
+        <motion.p
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4, ease: WRAPPED_EASE }}
+          className="text-base sm:text-xl font-semibold text-[#f4efe2]/65"
+        >
+          Predicted race times
+        </motion.p>
+
+        <motion.h2
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
+          className="font-display font-extrabold text-[clamp(2.4rem,9vw,5rem)] leading-[0.94] tracking-[-0.04em] text-[#f4efe2]"
+        >
+          {rp.impactHeadline}
+        </motion.h2>
+      </div>
+
+      {/* Crisp 4-row race prediction ledger: 5K / 10K / 21.1K / 42.2K */}
+      <div className="max-w-4xl mx-auto w-full flex-1 flex flex-col justify-center py-4">
+        <div className="w-full border-t border-white/12">
+          {rp.items.map((item, idx) => {
+            const isFaster = item.deltaSec <= -2;
+            const isSlower = item.deltaSec >= 2;
+            const displayTime = settled ? item.formattedTime : item.formattedBeforeTime;
+
+            return (
+              <motion.div
+                key={item.key}
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{
+                  duration: 0.45,
+                  delay: 0.22 + idx * 0.08,
+                  ease: WRAPPED_EASE,
+                }}
+                className="flex items-baseline justify-between gap-4 py-3.5 sm:py-4 border-b border-white/12"
+              >
+                <div className="flex items-baseline gap-3 min-w-0">
+                  <span className="font-display font-extrabold text-xl sm:text-2xl tracking-tight text-[#f4efe2]">
+                    {item.shortLabel}
+                  </span>
+                  <span className="hidden sm:inline font-mono-tech text-xs text-[#f4efe2]/45 tabular-nums">
+                    {item.pacePerKmLabel}
+                  </span>
+                </div>
+
+                <div className="flex items-baseline gap-3 sm:gap-5 shrink-0">
+                  <span
+                    className={`font-mono-tech text-xs sm:text-sm font-bold tabular-nums transition-opacity duration-300 ${
+                      settled ? "opacity-100" : "opacity-0"
+                    } ${
+                      isFaster
+                        ? "text-[#d8ff4a]"
+                        : isSlower
+                          ? "text-[#f15007]"
+                          : "text-[#f4efe2]/40"
+                    }`}
+                  >
+                    {item.deltaLabel}
+                  </span>
+
+                  <strong className="font-display font-extrabold text-2xl sm:text-4xl tracking-[-0.03em] text-[#f4efe2] tabular-nums leading-none">
+                    {displayTime}
+                  </strong>
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      </div>
+
+      <motion.p
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        transition={{ duration: 0.45, delay: 0.65 }}
+        className="max-w-4xl mx-auto w-full font-mono-tech text-[11px] uppercase tracking-[0.1em] text-[#f4efe2]/40"
+      >
+        Cool flat course · Based on your 2-year history
+      </motion.p>
+    </div>
+  );
+};
+

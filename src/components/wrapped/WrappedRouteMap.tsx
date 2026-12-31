@@ -77,6 +77,9 @@ interface WrappedRouteMapProps {
   basemap?: "dark" | "none";
   /** Background color when basemap === "none" */
   bgHex?: string;
+  /** Enable real 3D DEM mountain terrain & hillshading when basemap === "dark" */
+  enableTerrain?: boolean;
+  terrainExaggeration?: number;
   /** Ambient 3D camera choreography */
   cameraMotion?: "static" | "orbit" | "run3d";
   run3dDurationSec?: number;
@@ -707,6 +710,8 @@ const LiveMapLibreRoute: React.FC<{
   colorMode: WrappedColorMode;
   basemap?: "dark" | "none";
   bgHex?: string;
+  enableTerrain?: boolean;
+  terrainExaggeration?: number;
   cameraMotion?: "static" | "orbit" | "run3d";
   run3dDurationSec?: number;
   onRun3dProgress?: (frac: number) => void;
@@ -730,6 +735,8 @@ const LiveMapLibreRoute: React.FC<{
   colorMode,
   basemap = "dark",
   bgHex = "#0e1015",
+  enableTerrain = false,
+  terrainExaggeration = 1.35,
   cameraMotion = "static",
   run3dDurationSec = 4.8,
   onRun3dProgress,
@@ -916,6 +923,28 @@ const LiveMapLibreRoute: React.FC<{
             paint: { "raster-opacity": 0.85 },
           }
         );
+        if (enableTerrain) {
+          sources.terrainDem = {
+            type: "raster-dem",
+            tiles: [
+              "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png",
+            ],
+            tileSize: 256,
+            encoding: "terrarium",
+            maxzoom: 14,
+          };
+          layers.push({
+            id: "terrain-hillshade",
+            type: "hillshade",
+            source: "terrainDem",
+            paint: {
+              "hillshade-exaggeration": 0.34,
+              "hillshade-shadow-color": "#05070a",
+              "hillshade-highlight-color": "#7b899c",
+              "hillshade-accent-color": "#1e2430",
+            },
+          });
+        }
       }
       layers.push(
         {
@@ -997,6 +1026,14 @@ const LiveMapLibreRoute: React.FC<{
           intensity: 0.52,
           position: [1.25, 210, 42],
         },
+        ...(basemap === "dark" && enableTerrain
+          ? {
+              terrain: {
+                source: "terrainDem",
+                exaggeration: terrainExaggeration,
+              },
+            }
+          : {}),
         sources,
         layers,
       };
@@ -1043,7 +1080,7 @@ const LiveMapLibreRoute: React.FC<{
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [segments]);
+  }, [segments, enableTerrain]);
 
   // Re-push colors, highlights & pins whenever state updates
   useEffect(() => {
@@ -1138,8 +1175,8 @@ const LiveMapLibreRoute: React.FC<{
           map.jumpTo({
             center,
             bearing: smoothBearing,
-            pitch: 62,
-            zoom: isTrackRef.current ? 17.2 : 15.2,
+            pitch: isTrackRef.current ? 52 : 54,
+            zoom: isTrackRef.current ? 16.3 : 14.1,
           });
         } catch {
           return;
@@ -1152,11 +1189,11 @@ const LiveMapLibreRoute: React.FC<{
         const fullBounds = computeSegBounds(coords, undefined, isTrackRef.current);
         if (fullBounds) {
           map.fitBounds(fullBounds, {
-            padding: { top: 96, bottom: 205, left: 48, right: 48 },
-            pitch: isTrackRef.current ? 40 : 48,
+            padding: { top: 104, bottom: 215, left: 56, right: 56 },
+            pitch: isTrackRef.current ? 38 : 44,
             bearing: -14,
-            maxZoom: isTrackRef.current ? 17.4 : 15.0,
-            duration: 950,
+            maxZoom: isTrackRef.current ? 16.6 : 14.3,
+            duration: 1150,
           });
         }
       }
@@ -1372,6 +1409,8 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
   variant,
   basemap = "dark",
   bgHex = "#0e1015",
+  enableTerrain = false,
+  terrainExaggeration = 1.35,
   cameraMotion = "static",
   run3dDurationSec = 4.8,
   onRun3dProgress,
@@ -1401,6 +1440,8 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
         colorMode={colorMode}
         basemap={basemap}
         bgHex={bgHex}
+        enableTerrain={enableTerrain}
+        terrainExaggeration={terrainExaggeration}
         cameraMotion={cameraMotion}
         run3dDurationSec={run3dDurationSec}
         onRun3dProgress={onRun3dProgress}

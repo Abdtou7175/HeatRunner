@@ -15,7 +15,7 @@ import {
 import { RibbonScaleLegend, WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
 
 const EMPTY_MARKERS: WrappedMapMarker[] = [];
-const RUN3D_FIT_PADDING = { top: 96, bottom: 215, left: 44, right: 44 };
+const RUN3D_FIT_PADDING = { top: 104, bottom: 220, left: 56, right: 56 };
 const UNROLL_FIT_PADDING = { top: 94, bottom: 230, left: 42, right: 42 };
 const WIND_FIT_PADDING = { top: 96, bottom: 245, left: 56, right: 56 };
 const EFFORT_GRADIENT = stopsToCssGradient(EFFORT_STOPS);
@@ -37,19 +37,21 @@ export const Slide3DRun: React.FC<{ data: WrappedInsightsData; paused: boolean }
   );
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#090909]">
+    <div className="relative h-full w-full overflow-hidden bg-[#0e1015]">
       <WrappedRouteMap
         segments={data.geometry.segments}
         isTrack={data.isTrack}
         metrics={data.metrics}
         colorMode="effort"
         variant="interactive"
-        basemap="none"
-        bgHex="#090909"
+        basemap="dark"
+        bgHex="#0e1015"
+        enableTerrain={data.elevation.isMountain}
+        terrainExaggeration={1.45}
         cameraMotion="run3d"
-        run3dDurationSec={4.6}
+        run3dDurationSec={6.8}
         onRun3dProgress={handleProgress}
-        initialPitch={60}
+        initialPitch={data.elevation.isMountain ? 60 : 54}
         initialBearing={-14}
         fitPadding={RUN3D_FIT_PADDING}
         markers={EMPTY_MARKERS}
@@ -61,7 +63,7 @@ export const Slide3DRun: React.FC<{ data: WrappedInsightsData; paused: boolean }
         className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-7 sm:px-14 pt-24 pb-[calc(2.4rem+env(safe-area-inset-bottom,0px))]"
         style={{
           background:
-            "linear-gradient(to top, rgba(9,9,9,0.96) 28%, rgba(9,9,9,0.5) 68%, rgba(9,9,9,0) 100%)",
+            "linear-gradient(to top, rgba(14,16,21,0.95) 28%, rgba(14,16,21,0.48) 68%, rgba(14,16,21,0) 100%)",
         }}
       >
         <div className="max-w-4xl mx-auto flex flex-col gap-1.5">
@@ -441,6 +443,8 @@ export const SlideWind3D: React.FC<{ data: WrappedInsightsData; paused: boolean 
         variant="interactive"
         basemap="dark"
         bgHex="#081124"
+        enableTerrain={data.elevation.isMountain}
+        terrainExaggeration={1.35}
         cameraMotion="static"
         initialPitch={50}
         initialBearing={-16}
@@ -480,10 +484,6 @@ export const SlideWind3D: React.FC<{ data: WrappedInsightsData; paused: boolean 
               >
                 {copy.hero}
               </h2>
-
-              <p className="text-sm sm:text-lg font-semibold text-white/85 max-w-lg leading-snug">
-                {copy.sub}
-              </p>
             </motion.div>
           </AnimatePresence>
 

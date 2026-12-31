@@ -59,6 +59,7 @@ export interface RouteHistoryInsight {
   rankLabel: string; // e.g., "#2 of 7 heat-adjusted"
   currentRank: number;
   runs: RouteRepeatRun[]; // chronological, up to 6 prior + current run at end
+  allRuns: RouteRepeatRun[]; // chronological, every matched prior run + current run at end
   vsLast: RouteVsLastComparison | null;
   routePaceEffort: RoutePaceEffortSummary | null;
 }
@@ -379,6 +380,7 @@ export function computeRouteHistory(params: {
     rankLabel,
     currentRank,
     runs,
+    allRuns: [...allPriorRuns, currentRun],
     vsLast,
     routePaceEffort,
   };
@@ -512,7 +514,7 @@ export function computeRunDiscoveries(params: {
           : pct >= 50
             ? "Morning runner pattern"
             : "Off-pattern early start",
-        detail: `You started at ${formatHourShort(startHour)} — ${pct}% of tracked runs fall in that window.`,
+        detail: `You started at ${formatHourShort(startHour)}, and ${pct}% of tracked runs fall in that window.`,
         tone: "cream",
       });
     }

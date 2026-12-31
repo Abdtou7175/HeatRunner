@@ -25,6 +25,16 @@ import {
   type RouteHistoryInsight,
   type RunDiscoveryCard,
 } from "./wrappedHistory";
+import {
+  computeRacePredictions,
+  type RacePredictionsReport,
+} from "./racePredictions";
+import {
+  computeElevationInsights,
+  computeTrackWorkoutSummary,
+  type ElevationInsightsSummary,
+  type TrackWorkoutSummary,
+} from "./wrappedAdaptive";
 
 export type WrappedColorMode = "effort" | "pace" | "hr" | "wind" | "wbgt";
 
@@ -610,6 +620,7 @@ export interface WrappedInsightsData {
   } | null;
   fitness: FitnessDeltaSummary | null;
   vo2: Vo2TrendSummary;
+  racePredictions: RacePredictionsReport | null;
   routeHistory: RouteHistoryInsight | null;
   discoveries: RunDiscoveryCard[];
   nextWindow: NextWindowSuggestion | null;
@@ -626,6 +637,8 @@ export interface WrappedInsightsData {
   waterBottles: number;
   hourlyWbgt24: number[];
   windRegions: WindRegionsSummary;
+  trackAnalysis: TrackWorkoutSummary | null;
+  elevation: ElevationInsightsSummary;
 }
 
 function detectWindRegions(segments: DisplaySegment[]): WindRegionsSummary {
@@ -1098,7 +1111,7 @@ function buildFitnessDelta(
     takeawayLine = `Threshold-level ${smartDistStr} (${ctlDelta >= 0 ? "+" : ""}${ctlDelta.toFixed(1)} fitness) without wrecking recovery.`;
   } else if (stimulusBand === "easy") {
     takeawayTitle = "Easy recovery miles";
-    takeawayLine = `Light ${smartDistStr} — maintains momentum while letting fatigue drop.`;
+    takeawayLine = `Light ${smartDistStr}. Maintains momentum while letting fatigue drop.`;
   }
 
   return {
@@ -1362,7 +1375,7 @@ export function computeWrappedInsights(params: {
             : `Shifting crosswinds around ${windMs.toFixed(1)} m/s kept things interesting.`,
     gradeLine:
       sum.ele_gain_m >= 60
-        ? `You climbed ${Math.round(sum.ele_gain_m)} m — hills always make pace feel tougher.`
+        ? `You climbed ${Math.round(sum.ele_gain_m)} m. Hills always make pace feel tougher.`
         : `Mostly flat course with ${Math.round(sum.ele_gain_m)} m of climbing.`,
     penaltyPct: paceAnalysis.penaltyPct,
     impactLabel: paceAnalysis.impactLabel,
@@ -1447,13 +1460,13 @@ export function computeWrappedInsights(params: {
 
   let verdict = "You kept your heart rate nice and steady the whole way.";
   if (!hasHr) {
-    verdict = "No heart rate strap on this one — just pure pace, hills, and weather.";
+    verdict = "No heart rate strap on this one, just pure pace, hills, and weather.";
   } else if (hrDriftBpm != null && hrDriftBpm >= 8) {
-    verdict = `Your heart worked +${hrDriftBpm.toFixed(0)} bpm harder in the second half — classic heat creep.`;
+    verdict = `Your heart worked +${hrDriftBpm.toFixed(0)} bpm harder in the second half. Classic heat creep.`;
   } else if (avgHr != null && avgHr >= 168) {
-    verdict = `You went deep today — held an average of ${avgHr} bpm.`;
+    verdict = `You went deep today, holding an average of ${avgHr} bpm.`;
   } else if (avgHr != null && avgHr <= 142) {
-    verdict = "Super relaxed effort — you stayed comfortable from start to finish.";
+    verdict = "Super relaxed effort. You stayed comfortable from start to finish.";
   }
 
   const hr: HeartRateSummary = {
@@ -1513,7 +1526,7 @@ export function computeWrappedInsights(params: {
   if (isTrack) {
     archetype = {
       title: "Track Session",
-      tagline: `Laps on the 400m oval — ${sum.ta_mean_c.toFixed(0)}°C air, ${sum.peak_wbgt_c.toFixed(1)}°C peak perceived.`,
+      tagline: `Laps on the 400m oval, ${sum.ta_mean_c.toFixed(0)}°C air, ${sum.peak_wbgt_c.toFixed(1)}°C peak perceived.`,
       accentHex: "#f15007",
       isExtremeHeat,
     };
@@ -1592,6 +1605,20 @@ export function computeWrappedInsights(params: {
     activeStravaActivityId
   );
   const vo2 = buildVo2Summary(acclimReport, activeStravaActivityId, dateIso);
+  const racePredictions = computeRacePredictions({
+    acclimReport,
+    mode,
+    scope: "wrapped",
+    activeRun: {
+      simData,
+      distanceM,
+      durationSec,
+      avgHr,
+      dateIso,
+      targetSpeedMs,
+      activeStravaActivityId,
+    },
+  });
   const firstSeg = rawSegments[0] ?? segs[0];
   const routeHistory = computeRouteHistory({
     startLat: firstSeg?.lat ?? null,
@@ -1665,6 +1692,7 @@ export function computeWrappedInsights(params: {
     hotSpots,
     fitness,
     vo2,
+    racePredictions,
     routeHistory,
     discoveries,
     nextWindow,
@@ -1681,5 +1709,13 @@ export function computeWrappedInsights(params: {
     waterBottles,
     hourlyWbgt24,
     windRegions: detectWindRegions(geometry.segments),
+    trackAnalysis: computeTrackWorkoutSummary(geometry.segments, isTrack, distanceM, mode),
+    elevation: computeElevationInsights(
+      geometry.segments,
+      sum.ele_gain_m,
+      distanceM,
+      durationSec,
+      mode
+    ),
   };
 }

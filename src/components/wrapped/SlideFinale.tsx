@@ -8,6 +8,7 @@ import {
   stopsToCssGradient,
   type WrappedInsightsData,
 } from "../../utils/wrappedInsights";
+import { computeRunMedal } from "../../utils/wrappedMedal";
 import { WrappedRouteMap } from "./WrappedRouteMap";
 import { RibbonScaleLegend, WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
 
@@ -34,6 +35,8 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
   onOpenDashboard,
   onReplay,
 }) => {
+  const medal = computeRunMedal(data, mode);
+
   return (
     <div className="h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center justify-center gap-6 sm:gap-8">
       {/* Minimal Spotify-Wrapped-style keepsake receipt */}
@@ -70,7 +73,8 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
 
         <div className="text-center">
           <p className="font-mono-tech text-[11px] font-bold uppercase tracking-[0.1em] text-white/45">
-            {dateLabel}
+            {dateLabel} ·{" "}
+            <span style={{ color: medal.accentHex }}>{medal.title}</span>
           </p>
           <h2 className="mt-1 font-display font-extrabold text-3xl sm:text-4xl leading-none tracking-[-0.04em] text-white">
             {data.cleanTitle}

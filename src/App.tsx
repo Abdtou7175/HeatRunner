@@ -11,6 +11,7 @@ import {
   HeatAcclimatizationSection,
   type FitnessSummarySnapshot,
 } from "./components/HeatAcclimatizationSection";
+import { RacePredictionsSection } from "./components/RacePredictionsSection";
 import { ShareableCardSection } from "./components/ShareableCardSection";
 import { SimulationControls } from "./components/SimulationControls";
 import {
@@ -1055,6 +1056,17 @@ export default function App() {
           onConnectStrava={startStravaOAuthPopup}
           onFitnessSummary={setFitnessSummary}
           onReportUpdate={setAcclimReport}
+        />
+
+        {/* 2-YEAR PREDICTED RACE TIMES (5K / 10K / HALF / MARATHON) */}
+        <RacePredictionsSection
+          acclimReport={acclimReport}
+          mode={mode}
+          simData={simData}
+          segments={segments}
+          dateIso={dateIso}
+          targetSpeedMs={targetSpeedMs}
+          activeStravaActivityId={activeStravaActivity?.id ?? null}
         />
 
         {/* TRUE EFFORT PACE, BETTER START TIMES & TELEMETRY */}

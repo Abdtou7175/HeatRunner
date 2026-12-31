@@ -15,7 +15,14 @@ import {
   type WrappedInsightsData,
 } from "../../utils/wrappedInsights";
 import { SlideFinale } from "./SlideFinale";
+import { SlideMedal } from "./SlideMedal";
 import { Slide3DRun, SlideUnroll, SlideWind3D } from "./Wrapped3DSlides";
+import {
+  SlideElevationClimb,
+  SlideMountain3D,
+  SlideTrackLaps,
+  SlideTrackSplits,
+} from "./WrappedAdaptiveSlides";
 import { WrappedFluidCanvas } from "./WrappedFluidCanvas";
 import { WrappedProgressBar } from "./WrappedProgressBar";
 import {
@@ -28,7 +35,7 @@ import {
   SlideRepeats,
   SlideRouteEffort,
 } from "./WrappedStatSlides";
-import { SlideCardio, SlideFitness } from "./WrappedTrendSlides";
+import { SlideCardio, SlideFitness, SlideRacePredictions } from "./WrappedTrendSlides";
 import { WRAPPED_EASE } from "./WrappedUI";
 
 interface RunWrappedOverlayProps {
@@ -208,12 +215,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
     deck.push({
       id: "run3d",
-      bg: "#090909",
+      bg: "#0e1015",
       waveA: "#ff5a1f",
       waveB: "#22d3ee",
       intensity: 0,
       isLight: false,
-      durationSec: 6.2,
+      durationSec: 8.8,
       render: (d) => <Slide3DRun data={d} paused={manualPaused} />,
     });
 
@@ -252,6 +259,60 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       render: (d) => <SlideUnroll data={d} paused={manualPaused} />,
     });
 
+    // Adaptive Track Workout slides: 400m oval lap counter + lap-by-lap split bars
+    if (insights.isTrack && insights.trackAnalysis) {
+      deck.push({
+        id: "track-laps",
+        bg: "#1a0c08",
+        waveA: "#f15007",
+        waveB: "#d8ff4a",
+        intensity: 0.035,
+        isLight: false,
+        durationSec: 5.0,
+        render: (d) => <SlideTrackLaps data={d} />,
+      });
+
+      if (insights.trackAnalysis.laps.length >= 3) {
+        deck.push({
+          id: "track-splits",
+          bg: "#0c0d11",
+          waveA: "#d8ff4a",
+          waveB: "#f15007",
+          intensity: 0.03,
+          isLight: false,
+          durationSec: 5.4,
+          render: (d) => <SlideTrackSplits data={d} />,
+        });
+      }
+    }
+
+    // Adaptive Mountain / Big Elevation slides: topographic skyline + live 3D DEM summit orbit
+    if (insights.elevation.isMountain) {
+      deck.push({
+        id: "elevation-climb",
+        bg: "#12100e",
+        waveA: "#f15007",
+        waveB: "#f4efe2",
+        intensity: 0.035,
+        isLight: false,
+        durationSec: 5.2,
+        render: (d) => <SlideElevationClimb data={d} />,
+      });
+
+      if (insights.elevation.steepestClimb) {
+        deck.push({
+          id: "mountain-3d",
+          bg: "#0c1017",
+          waveA: "#f15007",
+          waveB: "#e4daad",
+          intensity: 0,
+          isLight: false,
+          durationSec: 6.2,
+          render: (d) => <SlideMountain3D data={d} paused={manualPaused} />,
+        });
+      }
+    }
+
     if (insights.windMeanMs >= 1.2) {
       deck.push({
         id: "wind3d",
@@ -278,7 +339,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       });
     }
 
-    if (insights.routeHistory?.routePaceEffort) {
+    if (
+      insights.routeHistory &&
+      !insights.routeHistory.isRouteDebut &&
+      insights.routeHistory.routePaceEffort &&
+      insights.routeHistory.allRuns.length >= 2
+    ) {
       deck.push({
         id: "route-effort",
         bg: "#111216",
@@ -286,7 +352,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         waveB: "#f4efe2",
         intensity: 0.035,
         isLight: false,
-        durationSec: 5.0,
+        durationSec: 5.4,
         render: (d) => <SlideRouteEffort data={d} mode={mode} />,
       });
     }
@@ -304,19 +370,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       });
     }
 
-    if (insights.hr.hasHr && insights.hr.maxHr != null) {
-      deck.push({
-        id: "heart",
-        bg: "#e6193c",
-        waveA: "#fff8f5",
-        waveB: "#fff8f5",
-        intensity: 0.04,
-        isLight: false,
-        durationSec: 5.2,
-        render: (d) => <SlideHeart data={d} paused={manualPaused} />,
-      });
-    }
-
     if (insights.fitness) {
       deck.push({
         id: "fitness",
@@ -325,8 +378,8 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         waveB: "#f4efe2",
         intensity: 0.04,
         isLight: false,
-        durationSec: 5.2,
-        render: (d) => <SlideFitness data={d} />,
+        durationSec: 6.6,
+        render: (d) => <SlideFitness data={d} acclimReport={acclimReport} />,
       });
     }
 
@@ -343,6 +396,19 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       });
     }
 
+    if (mode === "running" && insights.racePredictions) {
+      deck.push({
+        id: "race-predictions",
+        bg: "#0b0c10",
+        waveA: "#f15007",
+        waveB: "#d8ff4a",
+        intensity: 0.035,
+        isLight: false,
+        durationSec: 5.8,
+        render: (d) => <SlideRacePredictions data={d} />,
+      });
+    }
+
     if (insights.nextWindow && insights.nextWindow.deltaC <= -0.5) {
       deck.push({
         id: "next-time",
@@ -355,6 +421,18 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         render: (d) => <SlideNextTime data={d} />,
       });
     }
+
+    // Earned finisher medal right before the final keepsake receipt
+    deck.push({
+      id: "medal",
+      bg: "#090a0d",
+      waveA: "#e8c26b",
+      waveB: "#f15007",
+      intensity: 0.035,
+      isLight: false,
+      durationSec: 5.6,
+      render: (d) => <SlideMedal data={d} mode={mode} />,
+    });
 
     deck.push({
       id: "finale",
@@ -377,6 +455,21 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         />
       ),
     });
+
+    // Guarantee Heart Rate is always Slide 5 (0-based index 4) whenever HR telemetry is present
+    if (insights.hr.hasHr && insights.hr.maxHr != null) {
+      const insertAt = Math.min(4, deck.length - 2);
+      deck.splice(insertAt, 0, {
+        id: "heart",
+        bg: "#e6193c",
+        waveA: "#fff8f5",
+        waveB: "#fff8f5",
+        intensity: 0.04,
+        isLight: false,
+        durationSec: 5.2,
+        render: (d) => <SlideHeart data={d} paused={manualPaused} />,
+      });
+    }
 
     return deck;
   }, [
