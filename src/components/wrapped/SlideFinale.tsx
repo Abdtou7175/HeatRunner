@@ -2,6 +2,7 @@ import React from "react";
 import { motion } from "motion/react";
 import { ArrowRight, RotateCcw, Share2 } from "lucide-react";
 import type { DisciplineMode } from "../../types/telemetry";
+import { formatElapsedTime } from "../../utils/heatInsights";
 import {
   EFFORT_STOPS,
   stopsToCssGradient,
@@ -25,6 +26,7 @@ interface SlideFinaleProps {
 
 export const SlideFinale: React.FC<SlideFinaleProps> = ({
   data,
+  mode,
   dateLabel,
   skipAuto,
   onToggleSkipAuto,
@@ -32,16 +34,9 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
   onOpenDashboard,
   onReplay,
 }) => {
-  const thirdRow =
-    data.routeHistory && !data.routeHistory.isRouteDebut
-      ? { label: "This route", value: `${data.routeHistory.timesRunTotal}×` }
-      : data.hr.hasHr && data.hr.maxHr != null
-        ? { label: "Peak heart", value: `${data.hr.maxHr}` }
-        : { label: "Outside", value: `${Math.round(data.airTempC)}°` };
-
   return (
     <div className="h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(2rem+env(safe-area-inset-bottom,0px))] flex flex-col items-center justify-center gap-6 sm:gap-8">
-      {/* Minimal Spotify-Wrapped-style keepsake receipt — frameless, airy, 3 crisp rows */}
+      {/* Minimal Spotify-Wrapped-style keepsake receipt */}
       <motion.div
         initial={{ opacity: 0, y: 20, scale: 0.96 }}
         animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -90,15 +85,17 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
             </strong>
           </div>
           <div className="flex items-baseline justify-between gap-4">
-            <span className="text-sm font-medium text-white/55">Cool-day pace</span>
+            <span className="text-sm font-medium text-white/55">
+              {mode === "cycling" ? "Average speed" : "Average pace"}
+            </span>
             <strong className="font-display text-2xl font-extrabold text-[#d8ff4a] tabular-nums leading-none whitespace-nowrap">
-              {data.effort.coolPaceLabel}
+              {data.effort.clockPaceLabel}
             </strong>
           </div>
           <div className="flex items-baseline justify-between gap-4">
-            <span className="text-sm font-medium text-white/55">{thirdRow.label}</span>
+            <span className="text-sm font-medium text-white/55">Time</span>
             <strong className="font-display text-2xl font-extrabold text-[#ff5a1f] tabular-nums leading-none">
-              {thirdRow.value}
+              {formatElapsedTime(data.durationSec)}
             </strong>
           </div>
         </div>

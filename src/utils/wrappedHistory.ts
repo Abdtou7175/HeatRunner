@@ -21,7 +21,18 @@ export interface RouteRepeatRun {
   wbgtC: number;
   startHour: number | null;
   efficiency: number | null; // speed (m/min) per bpm
+  relativeEffort: number;
   isCurrent: boolean;
+}
+
+export interface RoutePaceEffortSummary {
+  currentClockPaceLabel: string;
+  priorAvgClockPaceLabel: string;
+  currentRelativeEffort: number;
+  priorAvgRelativeEffort: number;
+  priorCount: number;
+  paceDeltaSecPerKm: number; // negative = today faster than route avg
+  effortVerdict: string;
 }
 
 export interface RouteVsLastComparison {
@@ -49,6 +60,7 @@ export interface RouteHistoryInsight {
   currentRank: number;
   runs: RouteRepeatRun[]; // chronological, up to 6 prior + current run at end
   vsLast: RouteVsLastComparison | null;
+  routePaceEffort: RoutePaceEffortSummary | null;
 }
 
 export interface RunDiscoveryCard {
@@ -209,6 +221,22 @@ export function computeRouteHistory(params: {
   const sortedPrior = matched.slice().sort((a, b) => a.dateIso.localeCompare(b.dateIso));
   const recentPrior = sortedPrior.slice(-6);
 
+  const hrMaxEst = Math.max(175, acclimReport?.fitness?.model?.estHrMaxBpm ?? 190);
+  const computeRelativeEffort = (
+    durationMin: number,
+    avgHrVal: number | null,
+    speedMs: number
+  ): number => {
+    const dur = Math.max(5, durationMin);
+    if (avgHrVal != null && Number.isFinite(avgHrVal) && avgHrVal >= 70) {
+      const hrr = Math.max(0.25, Math.min(1.06, (avgHrVal - 55) / Math.max(85, hrMaxEst - 55)));
+      return Math.max(8, Math.round(dur * (0.45 + 1.65 * Math.pow(hrr, 2.2))));
+    }
+    const refSpeed = mode === "cycling" ? 7.5 : 3.2;
+    const ratio = Math.max(0.45, Math.min(1.4, speedMs / refSpeed));
+    return Math.max(8, Math.round(dur * (0.5 + 0.9 * Math.pow(ratio, 2))));
+  };
+
   const toRepeatRun = (a: FitnessActivityPoint): RouteRepeatRun => {
     const spd =
       a.avgSpeedMs && a.avgSpeedMs > 0.5
@@ -230,6 +258,7 @@ export function computeRouteHistory(params: {
       wbgtC: a.wbgtC,
       startHour: a.startHour ?? null,
       efficiency: eff != null ? Number(eff.toFixed(3)) : null,
+      relativeEffort: computeRelativeEffort(a.durationMin, a.avgHr, spd),
       isCurrent: false,
     };
   };
@@ -248,6 +277,7 @@ export function computeRouteHistory(params: {
     wbgtC: Number(wbgtC.toFixed(1)),
     startHour: Math.round(startHour),
     efficiency: avgHr && avgHr >= 80 ? Number(((clockSpeedMs * 60) / avgHr).toFixed(3)) : null,
+    relativeEffort: computeRelativeEffort(durationSec / 60, avgHr, clockSpeedMs),
     isCurrent: true,
   };
 
@@ -311,6 +341,35 @@ export function computeRouteHistory(params: {
     };
   }
 
+  // Aggregate real avg pace & Strava-style Relative Effort vs all prior runs on this route
+  let routePaceEffort: RoutePaceEffortSummary | null = null;
+  if (allPriorRuns.length > 0) {
+    const priorAvgSpeedMs =
+      allPriorRuns.reduce((acc, r) => acc + r.clockSpeedMs, 0) / allPriorRuns.length;
+    const priorAvgRelativeEffort = Math.round(
+      allPriorRuns.reduce((acc, r) => acc + r.relativeEffort, 0) / allPriorRuns.length
+    );
+    const todaySecKm = 1000 / Math.max(0.5, clockSpeedMs);
+    const priorSecKm = 1000 / Math.max(0.5, priorAvgSpeedMs);
+    const paceDeltaSecPerKm = Math.round(todaySecKm - priorSecKm);
+    const effortDiff = currentRun.relativeEffort - priorAvgRelativeEffort;
+    const effortVerdict =
+      effortDiff >= 8
+        ? "Harder than your usual loop."
+        : effortDiff <= -8
+          ? "Lighter than your usual loop."
+          : "Right in line with your usual loop.";
+    routePaceEffort = {
+      currentClockPaceLabel: currentRun.clockPaceLabel,
+      priorAvgClockPaceLabel: formatPaceOrSpeedValue(priorAvgSpeedMs, mode),
+      currentRelativeEffort: currentRun.relativeEffort,
+      priorAvgRelativeEffort,
+      priorCount: allPriorRuns.length,
+      paceDeltaSecPerKm,
+      effortVerdict,
+    };
+  }
+
   return {
     isDemo,
     timesRunTotal: isRouteDebut ? 1 : sortedPrior.length + 1,
@@ -321,6 +380,7 @@ export function computeRouteHistory(params: {
     currentRank,
     runs,
     vsLast,
+    routePaceEffort,
   };
 }
 

@@ -27,7 +27,6 @@ const SLIDE_PAD =
   "h-full w-full overflow-hidden px-7 sm:px-14 pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))]";
 
 const EMPTY_MARKERS: WrappedMapMarker[] = [];
-const HR_FIT_PADDING = { top: 96, bottom: 225, left: 48, right: 48 };
 const EFFORT_GRADIENT = stopsToCssGradient(EFFORT_STOPS);
 const HR_GRADIENT = stopsToCssGradient(HR_STOPS);
 
@@ -350,7 +349,122 @@ export const SlideRepeats: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
   );
 };
 
-/* 5. COMPARE vs LAST TIME — Electric Cobalt #2618c9 + animated 2-lane ghost race */
+/* 5. ROUTE PACE & RELATIVE EFFORT — Deep Charcoal #111216 */
+export const SlideRouteEffort: React.FC<{
+  data: WrappedInsightsData;
+  mode: DisciplineMode;
+}> = ({ data, mode }) => {
+  const rpe = data.routeHistory?.routePaceEffort;
+  const animatedScore = useKineticNumber(rpe?.currentRelativeEffort ?? 0, 950, Boolean(rpe), 0);
+  if (!rpe) return null;
+
+  const maxEffort = Math.max(1, rpe.currentRelativeEffort, rpe.priorAvgRelativeEffort);
+  const todayBar = Math.max(0.24, rpe.currentRelativeEffort / maxEffort);
+  const usualBar = Math.max(0.24, rpe.priorAvgRelativeEffort / maxEffort);
+  const paceLabel = mode === "cycling" ? "Avg speed" : "Avg pace";
+
+  return (
+    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(5.2rem+env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))]">
+      <div className="px-7 sm:px-14 flex-1 flex flex-col justify-center items-start max-w-4xl mx-auto w-full gap-5 sm:gap-6">
+        <div className="flex flex-col gap-2">
+          <motion.p
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: WRAPPED_EASE }}
+            className="text-lg sm:text-2xl font-semibold text-[#f4efe2]/70"
+          >
+            Relative effort on this loop
+          </motion.p>
+
+          <motion.div
+            initial={{ opacity: 0, y: 24, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
+            className="flex items-baseline gap-3 sm:gap-4 flex-wrap"
+          >
+            <h2 className="font-display font-extrabold text-[clamp(4.6rem,21vw,10.5rem)] leading-[0.82] tracking-[-0.055em] text-[#f15007] tabular-nums">
+              {Math.round(animatedScore)}
+            </h2>
+            <span className="font-mono-tech text-xs sm:text-sm font-bold uppercase tracking-[0.08em] text-[#f4efe2]/55">
+              vs {rpe.priorAvgRelativeEffort} usual
+            </span>
+          </motion.div>
+
+          <motion.p
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.2, ease: WRAPPED_EASE }}
+            className="text-base sm:text-xl font-semibold text-[#f4efe2]/85"
+          >
+            {rpe.effortVerdict}
+          </motion.p>
+        </div>
+
+        {/* Clean side-by-side real pace comparison: this run vs every other time */}
+        <motion.div
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.45, delay: 0.26, ease: WRAPPED_EASE }}
+          className="w-full max-w-lg grid grid-cols-2 gap-6 pt-4 border-t border-white/15"
+        >
+          <div className="flex flex-col gap-1">
+            <span className="font-mono-tech text-[10px] sm:text-xs font-bold uppercase tracking-[0.1em] text-[#f15007]">
+              This run · {paceLabel}
+            </span>
+            <strong className="font-display text-2xl sm:text-4xl font-extrabold text-[#f4efe2] tabular-nums leading-none whitespace-nowrap">
+              {rpe.currentClockPaceLabel}
+            </strong>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <span className="font-mono-tech text-[10px] sm:text-xs font-bold uppercase tracking-[0.1em] text-[#f4efe2]/50">
+              Other {rpe.priorCount} {rpe.priorCount === 1 ? "run" : "runs"} avg
+            </span>
+            <strong className="font-display text-2xl sm:text-4xl font-extrabold text-[#f4efe2]/65 tabular-nums leading-none whitespace-nowrap">
+              {rpe.priorAvgClockPaceLabel}
+            </strong>
+          </div>
+        </motion.div>
+      </div>
+
+      {/* Relative effort comparison bars */}
+      <div
+        className="px-7 sm:px-14 max-w-4xl mx-auto w-full flex flex-col gap-3 shrink-0"
+        aria-hidden="true"
+      >
+        <div className="flex flex-col gap-1.5">
+          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f4efe2]/45">
+            Route average
+          </span>
+          <div className="h-2 w-full bg-white/10 overflow-hidden">
+            <motion.div
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: usualBar }}
+              transition={{ duration: 1.0, delay: 0.2, ease: WRAPPED_EASE }}
+              className="h-full w-full origin-left bg-[#f4efe2]/45"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f15007]">
+            Today
+          </span>
+          <div className="h-3 w-full bg-white/10 overflow-hidden">
+            <motion.div
+              initial={{ scaleX: 0 }}
+              animate={{ scaleX: todayBar }}
+              transition={{ duration: 1.15, delay: 0.3, ease: WRAPPED_EASE }}
+              className="h-full w-full origin-left bg-[#f15007]"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* 6. COMPARE vs LAST TIME — Warm Editorial Bone #ece5d5 + Deep Ink #090909 + Signal Orange #f15007 */
 export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) => {
   const vs = data.routeHistory?.vsLast;
   if (!vs) return null;
@@ -370,7 +484,7 @@ export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-          className="text-xl sm:text-3xl font-semibold text-[#f4efe2]/75 tracking-[-0.02em]"
+          className="text-xl sm:text-3xl font-semibold text-[#090909]/65 tracking-[-0.02em]"
         >
           Compared to last time here
         </motion.p>
@@ -379,7 +493,7 @@ export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
           initial={{ opacity: 0, y: 26, scale: 0.94 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           transition={{ ...WRAPPED_SPRING, delay: 0.1 }}
-          className="font-display font-extrabold text-[clamp(3.6rem,17vw,9.5rem)] leading-[0.86] tracking-[-0.05em] text-[#d8ff4a] tabular-nums"
+          className="font-display font-extrabold text-[clamp(3.6rem,17vw,9.5rem)] leading-[0.86] tracking-[-0.05em] text-[#f15007] tabular-nums"
         >
           {hero}
         </motion.h2>
@@ -388,7 +502,7 @@ export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.45, delay: 0.25, ease: WRAPPED_EASE }}
-          className="text-lg sm:text-2xl font-semibold text-[#f4efe2]/85 max-w-md leading-snug text-balance"
+          className="text-lg sm:text-2xl font-semibold text-[#090909]/80 max-w-md leading-snug text-balance"
         >
           per kilometer for the same effort.
         </motion.p>
@@ -397,29 +511,29 @@ export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
       {/* Live 2-lane ghost race */}
       <div className="px-7 sm:px-14 max-w-4xl mx-auto w-full flex flex-col gap-4 shrink-0" aria-hidden="true">
         <div className="flex flex-col gap-1.5">
-          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f4efe2]/55">
+          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#090909]/50">
             Last time
           </span>
-          <div className="relative h-2 w-full bg-white/12 overflow-hidden">
+          <div className="relative h-2 w-full bg-[#090909]/10 overflow-hidden">
             <motion.div
               initial={{ scaleX: 0 }}
               animate={{ scaleX: prevFinish }}
               transition={{ duration: 1.9, delay: 0.25, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#f4efe2]/55"
+              className="h-full w-full origin-left bg-[#090909]/35"
             />
           </div>
         </div>
 
         <div className="flex flex-col gap-1.5">
-          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#d8ff4a]">
+          <span className="font-mono-tech text-[10px] font-bold uppercase tracking-[0.12em] text-[#f15007]">
             Today
           </span>
-          <div className="relative h-3 w-full bg-white/12 overflow-hidden">
+          <div className="relative h-3 w-full bg-[#090909]/10 overflow-hidden">
             <motion.div
               initial={{ scaleX: 0 }}
               animate={{ scaleX: todayFinish }}
               transition={{ duration: 1.9, delay: 0.25, ease: WRAPPED_EASE }}
-              className="h-full w-full origin-left bg-[#d8ff4a]"
+              className="h-full w-full origin-left bg-[#f15007]"
             />
           </div>
         </div>
@@ -428,107 +542,140 @@ export const SlideCompare: React.FC<{ data: WrappedInsightsData }> = ({ data }) 
   );
 };
 
-/* 6. HEART — Dark Plum #14070c + 3D HR Ribbon with real HR_STOPS palette */
+/* 7. HEART — Iconic Hot Crimson #e6193c + 3D HR Ribbon + real-BPM pulse rings + HR curve */
 export const SlideHeart: React.FC<{ data: WrappedInsightsData; paused: boolean }> = ({
   data,
   paused,
 }) => {
   const { hr } = data;
-  const beatSec = Math.max(0.32, Math.min(1.1, hr.beatPeriodMs / 1000));
-
-  const hrPeakMarkers = useMemo<WrappedMapMarker[]>(() => {
-    if (!hr.hasHr || hr.maxHr == null) return EMPTY_MARKERS;
-    return [
-      {
-        id: "hr-peak",
-        idx: data.metrics.peakHrIdx,
-        label: "Peak HR",
-        value: `${hr.maxHr} bpm`,
-        color: "#e11d48",
-        textColor: "#ffffff",
-      },
-    ];
-  }, [hr.hasHr, hr.maxHr, data.metrics.peakHrIdx]);
-
   if (!hr.hasHr || hr.maxHr == null) return null;
 
-  return (
-    <div className="relative h-full w-full overflow-hidden bg-[#14070c]">
-      <WrappedRouteMap
-        segments={data.geometry.segments}
-        isTrack={data.isTrack}
-        metrics={data.metrics}
-        colorMode="hr"
-        variant="interactive"
-        basemap="none"
-        bgHex="#14070c"
-        cameraMotion="orbit"
-        initialPitch={50}
-        initialBearing={-16}
-        fitPadding={HR_FIT_PADDING}
-        markers={hrPeakMarkers}
-        paused={paused}
-        className="border-0"
-      />
+  const beatSec = Math.max(0.32, Math.min(1.1, hr.beatPeriodMs / 1000));
+  const pts = hr.curvePoints;
+  const W = 600;
+  const H = 84;
+  const pathD =
+    pts.length >= 2
+      ? pts
+          .map((p, i) => {
+            const x = (i / (pts.length - 1)) * W;
+            const y = H - 8 - p.norm * (H - 18);
+            return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+          })
+          .join(" ")
+      : "";
 
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-7 sm:px-14 pt-24 pb-[calc(2.4rem+env(safe-area-inset-bottom,0px))]"
-        style={{
-          background:
-            "linear-gradient(to top, rgba(20,7,12,0.97) 30%, rgba(20,7,12,0.55) 70%, rgba(20,7,12,0) 100%)",
-        }}
-      >
-        <div className="max-w-4xl mx-auto flex flex-col gap-1.5">
+  return (
+    <div className="relative h-full w-full overflow-hidden flex flex-col justify-between pt-[calc(4.8rem+env(safe-area-inset-top,0px))] pb-[calc(1.2rem+env(safe-area-inset-bottom,0px))]">
+      <div className="relative px-7 sm:px-14 flex-1 flex flex-col items-center justify-center text-center gap-3 sm:gap-4">
+        {/* Orbiting 3D HR route ribbon matching dashboard HR colors */}
+        <motion.div
+          initial={{ opacity: 0, scale: 0.94 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ ...WRAPPED_SPRING }}
+          className="relative z-10 w-full max-w-[330px] sm:max-w-[460px] h-[25vh] sm:h-[30vh] min-h-[155px]"
+        >
+          <WrappedRouteMap
+            segments={data.geometry.segments}
+            isTrack={data.isTrack}
+            metrics={data.metrics}
+            colorMode="hr"
+            variant="interactive"
+            basemap="none"
+            bgHex="#e6193c"
+            cameraMotion="orbit"
+            initialPitch={50}
+            initialBearing={-16}
+            fitPadding={{ top: 22, bottom: 22, left: 26, right: 26 }}
+            markers={EMPTY_MARKERS}
+            paused={paused}
+            className="border-0"
+          />
+        </motion.div>
+
+        <RibbonScaleLegend
+          title="Heart rate"
+          leftLabel={`${hr.minHr ?? 110} bpm`}
+          rightLabel={`${hr.maxHr} bpm`}
+          gradient={HR_GRADIENT}
+          tone="dark"
+          className="relative z-10"
+        />
+
+        {/* Original iconic centered BPM hero with real-BPM pulse rings */}
+        <div className="relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 mt-2">
+          <motion.span
+            aria-hidden="true"
+            className="absolute w-40 h-40 sm:w-56 sm:h-56 rounded-full border-2 border-[#fff8f5]/25 pointer-events-none"
+            animate={paused ? undefined : { scale: [0.85, 1.42], opacity: [0.38, 0] }}
+            transition={{ duration: beatSec * 2, repeat: Infinity, ease: "easeOut" }}
+          />
+          <motion.span
+            aria-hidden="true"
+            className="absolute w-40 h-40 sm:w-56 sm:h-56 rounded-full border border-[#fff8f5]/20 pointer-events-none"
+            animate={paused ? undefined : { scale: [0.85, 1.42], opacity: [0.3, 0] }}
+            transition={{
+              duration: beatSec * 2,
+              repeat: Infinity,
+              ease: "easeOut",
+              delay: beatSec,
+            }}
+          />
+
           <motion.p
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, ease: WRAPPED_EASE }}
-            className="text-base sm:text-xl font-semibold text-[#fecdd3]/80 inline-flex items-center gap-2.5"
+            className="relative z-10 text-base sm:text-xl font-semibold text-[#fff8f5]/80"
           >
-            <motion.span
-              aria-hidden="true"
-              className="w-2.5 h-2.5 rounded-full bg-[#fb7185] shrink-0"
-              animate={paused ? undefined : { scale: [1, 1.38, 1], opacity: [0.85, 1, 0.85] }}
-              transition={{ duration: beatSec, repeat: Infinity, ease: "easeInOut" }}
-            />
-            <span>Your heart peaked at</span>
+            Your heart peaked at
           </motion.p>
 
-          <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
+          <motion.h2
+            initial={{ opacity: 0, scale: 0.9, y: 18 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-            className="flex items-baseline gap-2.5 sm:gap-3"
+            className="relative z-10 font-display font-extrabold text-[clamp(4.6rem,20vw,10.5rem)] leading-[0.82] tracking-[-0.055em] text-[#fff8f5] tabular-nums"
           >
-            <h2 className="font-display font-extrabold text-[clamp(3.8rem,17vw,9rem)] leading-[0.84] tracking-[-0.05em] text-[#fff8f5] tabular-nums">
-              {hr.maxHr}
-            </h2>
-            <span className="font-display font-extrabold text-2xl sm:text-4xl text-[#fb7185]">
-              bpm
-            </span>
-          </motion.div>
+            {hr.maxHr}
+          </motion.h2>
 
           <motion.p
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45, delay: 0.2, ease: WRAPPED_EASE }}
-            className="text-base sm:text-xl font-semibold text-white/85"
+            transition={{ duration: 0.45, delay: 0.22, ease: WRAPPED_EASE }}
+            className="relative z-10 text-base sm:text-xl font-bold text-[#fff8f5]/85"
           >
-            {hr.peakHrKm != null && hr.avgHr != null
-              ? `Around km ${hr.peakHrKm.toFixed(1)} — average ${hr.avgHr} bpm.`
-              : "Beats per minute."}
+            beats per minute.
           </motion.p>
-
-          <RibbonScaleLegend
-            title="Heart rate"
-            leftLabel={`${hr.minHr ?? 110} bpm`}
-            rightLabel={`${hr.maxHr} bpm`}
-            gradient={HR_GRADIENT}
-            tone="dark"
-            className="mt-1.5"
-          />
         </div>
       </div>
+
+      {pathD && (
+        <motion.div
+          initial={{ clipPath: "inset(0 100% 0 0)" }}
+          animate={{ clipPath: "inset(0 0% 0 0)" }}
+          transition={{ duration: 1.35, ease: WRAPPED_EASE }}
+          className="w-full h-[10vh] sm:h-[13vh] shrink-0"
+          aria-hidden="true"
+        >
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            className="w-full h-full block"
+          >
+            <path
+              d={pathD}
+              fill="none"
+              stroke="rgba(255,248,245,0.52)"
+              strokeWidth="3.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          </svg>
+        </motion.div>
+      )}
     </div>
   );
 };

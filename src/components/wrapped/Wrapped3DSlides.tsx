@@ -160,6 +160,26 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
   const peakSeg = segs[metrics.peakEffortIdx];
   const peakKm = ((peakSeg?.cumDistM ?? 0) / 1000).toFixed(1);
 
+  const avgEffortScore = useMemo(() => {
+    if (metrics.effortScore.length === 0) return 50;
+    const sum = metrics.effortScore.reduce((acc, v) => acc + v, 0);
+    return Math.round(sum / metrics.effortScore.length);
+  }, [metrics.effortScore]);
+
+  const runType = useMemo(() => {
+    const band = data.fitness?.stimulusBand;
+    if (band === "high" || (!band && avgEffortScore >= 72)) {
+      return { title: "Hard push", sub: "High effort from start to finish." };
+    }
+    if (band === "threshold" || (!band && avgEffortScore >= 56)) {
+      return { title: "Threshold", sub: "Strong, controlled, right on the edge." };
+    }
+    if (band === "easy" || (!band && avgEffortScore < 38)) {
+      return { title: "Easy miles", sub: "Light effort, keeping the legs moving." };
+    }
+    return { title: "Steady base", sub: "Solid aerobic work all the way." };
+  }, [data.fitness?.stimulusBand, avgEffortScore]);
+
   const markers = useMemo<WrappedMapMarker[]>(() => {
     if (!showPeakPin) return EMPTY_MARKERS;
     return [
@@ -216,9 +236,9 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
             initial={{ opacity: 0, y: 20 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...WRAPPED_SPRING, delay: 0.08 }}
-            className="font-display font-extrabold text-[clamp(3.6rem,16vw,8.5rem)] leading-[0.84] tracking-[-0.05em] text-[#e4daad] tabular-nums"
+            className="font-display font-extrabold text-[clamp(3.2rem,14vw,7.4rem)] leading-[0.86] tracking-[-0.05em] text-[#e4daad]"
           >
-            km {peakKm}
+            {runType.title}
           </motion.h2>
 
           <motion.p
@@ -227,7 +247,7 @@ export const SlideUnroll: React.FC<{ data: WrappedInsightsData; paused: boolean 
             transition={{ duration: 0.45, delay: 0.2, ease: WRAPPED_EASE }}
             className="text-base sm:text-xl font-semibold text-white/85"
           >
-            Where you pushed the hardest.
+            {runType.sub}
           </motion.p>
 
           <RibbonScaleLegend
@@ -386,14 +406,14 @@ export const SlideWind3D: React.FC<{ data: WrappedInsightsData; paused: boolean 
           eyebrow: "Cool breeze in your face",
           hero: "Headwind",
           heroClass: "text-[#38bdf8]",
-          sub: `Coolest air along km ${bestHead.startKm.toFixed(1)}–${bestHead.endKm.toFixed(1)} — where the breeze helped cool you down.`,
+          sub: `Coolest airflow along km ${bestHead.startKm.toFixed(1)} to ${bestHead.endKm.toFixed(1)}.`,
         }
       : phase === "tailwind" && bestTail
         ? {
             eyebrow: "Breeze at your back",
             hero: "Tailwind",
             heroClass: "text-[#ff5a1f]",
-            sub: `Warmest, stillest stretch along km ${bestTail.startKm.toFixed(1)}–${bestTail.endKm.toFixed(1)} — less airflow to carry heat away.`,
+            sub: `Warmest, stillest air along km ${bestTail.startKm.toFixed(1)} to ${bestTail.endKm.toFixed(1)}.`,
           }
         : {
             eyebrow: "Wind along your route",

@@ -910,12 +910,17 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       // Post-race recovery fortnight (clear drop off peak!)
       volumeScale = 0.56;
       aerobicGain = 0.18;
-    } else {
+    } else if (daysFromEnd >= 12) {
       // Current grounded winter rebuild (~76-84% of peak CTL, NOT stuck flat at peak)
-      const prog = (32 - daysFromEnd) / 32;
+      const prog = (32 - daysFromEnd) / 20;
       volumeScale = 0.78 + prog * 0.12;
       aerobicGain = 0.14 + prog * 0.04;
-      isExtraEasyDay = dayOfWeek === 3 && daysFromEnd <= 14;
+      isExtraEasyDay = dayOfWeek === 3 && daysFromEnd <= 16;
+    } else {
+      // Steady easy taper week right before today's big 10K so today's fitness breakout climbs above the past week
+      volumeScale = 0.64;
+      aerobicGain = 0.18;
+      isExtraEasyDay = false;
     }
 
     // Periodic recovery down-week every 4th week

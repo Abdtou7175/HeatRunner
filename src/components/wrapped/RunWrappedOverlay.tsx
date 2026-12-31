@@ -26,6 +26,7 @@ import {
   SlideNextTime,
   SlidePace,
   SlideRepeats,
+  SlideRouteEffort,
 } from "./WrappedStatSlides";
 import { SlideCardio, SlideFitness } from "./WrappedTrendSlides";
 import { WRAPPED_EASE } from "./WrappedUI";
@@ -277,14 +278,27 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       });
     }
 
+    if (insights.routeHistory?.routePaceEffort) {
+      deck.push({
+        id: "route-effort",
+        bg: "#111216",
+        waveA: "#f15007",
+        waveB: "#f4efe2",
+        intensity: 0.035,
+        isLight: false,
+        durationSec: 5.0,
+        render: (d) => <SlideRouteEffort data={d} mode={mode} />,
+      });
+    }
+
     if (insights.routeHistory?.vsLast) {
       deck.push({
         id: "compare",
-        bg: "#2618c9",
-        waveA: "#d8ff4a",
-        waveB: "#f4efe2",
-        intensity: 0.05,
-        isLight: false,
+        bg: "#ece5d5",
+        waveA: "#090909",
+        waveB: "#f15007",
+        intensity: 0.035,
+        isLight: true,
         durationSec: 4.5,
         render: (d) => <SlideCompare data={d} />,
       });
@@ -293,12 +307,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     if (insights.hr.hasHr && insights.hr.maxHr != null) {
       deck.push({
         id: "heart",
-        bg: "#14070c",
-        waveA: "#fb7185",
-        waveB: "#e11d48",
-        intensity: 0,
+        bg: "#e6193c",
+        waveA: "#fff8f5",
+        waveB: "#fff8f5",
+        intensity: 0.04,
         isLight: false,
-        durationSec: 5.5,
+        durationSec: 5.2,
         render: (d) => <SlideHeart data={d} paused={manualPaused} />,
       });
     }
@@ -311,7 +325,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         waveB: "#f4efe2",
         intensity: 0.04,
         isLight: false,
-        durationSec: 4.8,
+        durationSec: 5.2,
         render: (d) => <SlideFitness data={d} />,
       });
     }

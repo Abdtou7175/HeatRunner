@@ -886,9 +886,10 @@ const LiveMapLibreRoute: React.FC<{
         "w-ribbon": { type: "geojson", data: initData.ribbonFC as GeoDataArg },
         "w-se": { type: "geojson", data: initData.startEndFC as GeoDataArg },
       };
-      const layers: StyleSpecification["layers"] = [
-        { id: "bg", type: "background", paint: { "background-color": bgHex } },
-      ];
+      const layers: StyleSpecification["layers"] =
+        basemap === "none"
+          ? []
+          : [{ id: "bg", type: "background", paint: { "background-color": bgHex } }];
       if (basemap === "dark") {
         sources.esriDarkBase = {
           type: "raster",
@@ -1305,7 +1306,7 @@ const LiveMapLibreRoute: React.FC<{
   return (
     <div
       className={`relative w-full h-full overflow-hidden ${className}`}
-      style={{ backgroundColor: bgHex }}
+      style={{ backgroundColor: basemap === "none" ? "transparent" : bgHex }}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
     >
