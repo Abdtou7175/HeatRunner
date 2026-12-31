@@ -44,6 +44,9 @@ export interface FitnessInputActivity {
   maxHr?: number | null;
   avgCadence?: number | null;
   workoutType?: number | null;
+  startLat?: number | null;
+  startLon?: number | null;
+  startHour?: number | null;
   wbgtC: number;
 }
 
@@ -539,6 +542,10 @@ function scoreActivityFitnessLoad(
       maxHr: act.maxHr != null ? Math.round(act.maxHr) : null,
       avgCadence: act.avgCadence != null ? Math.round(act.avgCadence) : null,
       workoutType: act.workoutType ?? null,
+      startLat: act.startLat ?? null,
+      startLon: act.startLon ?? null,
+      startHour: act.startHour ?? null,
+      avgSpeedMs: act.avgSpeedMs > 0 ? Number(act.avgSpeedMs.toFixed(3)) : null,
       wbgtC: Number(act.wbgtC.toFixed(1)),
       fitnessLoad,
       stimulusBand: classifyStimulusBand(fitnessLoad),

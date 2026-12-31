@@ -35,6 +35,11 @@
   --top-bar-active-bg: #040301;
   --top-bar-active-text: #f5f5f3;
   --top-bar-active-border: #040301;
+  --wrapped-btn-bg: #090909;
+  --wrapped-btn-fg: #f5f5f3;
+  --wrapped-btn-border: #090909;
+  --wrapped-btn-icon: #f8521e;
+  --wrapped-btn-hover-bg: #1e1e1e;
 
   --ctrl-active-bg: #040301;
   --ctrl-active-text: #f5f5f3;
@@ -77,6 +82,11 @@ html.dark {
   --top-bar-active-bg: #2f333d;
   --top-bar-active-text: #ebe8e1;
   --top-bar-active-border: rgba(232, 98, 49, 0.65);
+  --wrapped-btn-bg: #f8521e;
+  --wrapped-btn-fg: #090909;
+  --wrapped-btn-border: #f8521e;
+  --wrapped-btn-icon: #090909;
+  --wrapped-btn-hover-bg: #ff6a38;
 
   /* Raised gunmetal active controls (eliminates blinding inverted white bricks) */
   --ctrl-active-bg: #323640;

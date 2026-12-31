@@ -5,5 +5,8 @@ server.mjs
 .env
 .env.*
 .aistudio
+public/assets/aistudio/
+docs/
+AGENTS.md
 *.log
 .DS_Store

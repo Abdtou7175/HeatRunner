@@ -71,6 +71,17 @@ interface WrappedRouteMapProps {
   metrics: WrappedSegmentMetrics;
   colorMode: WrappedColorMode;
   variant: "card" | "interactive";
+  /** Omit ArcGIS raster tiles for pure floating 3D route sculptures */
+  basemap?: "dark" | "none";
+  /** Background color when basemap === "none" */
+  bgHex?: string;
+  /** Ambient 3D camera choreography */
+  cameraMotion?: "static" | "orbit" | "run3d";
+  run3dDurationSec?: number;
+  onRun3dProgress?: (frac: number) => void;
+  initialPitch?: number;
+  initialBearing?: number;
+  fitPadding?: WrappedMapPadding;
   /** Optional index for the pinned peak/defining marker on flat cards */
   pinIdx?: number | null;
   pinLabel?: string;
@@ -201,7 +212,8 @@ function buildMapLibreData(
   colorMode: WrappedColorMode,
   morphOverride: Array<[number, number]>,
   unrollFactor: number,
-  isTrack: boolean
+  isTrack: boolean,
+  maxSegIdx?: number
 ) {
   const n = segs.length;
   if (n < 2 || morphOverride.length !== n) {
@@ -211,6 +223,8 @@ function buildMapLibreData(
       startEndFC: { type: "FeatureCollection" as const, features: [] },
     };
   }
+  const lastDrawIdx =
+    maxSegIdx != null ? Math.max(1, Math.min(n - 1, Math.floor(maxSegIdx))) : n - 1;
 
   // Smooth extrusion height formula matching ThermalMapViewport.tsx
   const rawHeights = segs.map((seg, i) => {
@@ -233,7 +247,7 @@ function buildMapLibreData(
   const lineFeatures: GeoFeature[] = [];
   const ribbonFeatures: GeoFeature[] = [];
 
-  for (let i = 0; i < n - 1; i++) {
+  for (let i = 0; i < lastDrawIdx; i++) {
     const [aLon, aLat] = morphOverride[i];
     const [bLon, bLat] = morphOverride[i + 1];
     if (
@@ -293,11 +307,17 @@ function buildMapLibreData(
       properties: { kind: "start" },
       geometry: { type: "Point", coordinates: morphOverride[0] },
     },
-    {
-      type: "Feature",
-      properties: { kind: "end" },
-      geometry: { type: "Point", coordinates: morphOverride[n - 1] },
-    },
+    maxSegIdx != null && lastDrawIdx < n - 1
+      ? {
+          type: "Feature",
+          properties: { kind: "runner" },
+          geometry: { type: "Point", coordinates: morphOverride[lastDrawIdx] },
+        }
+      : {
+          type: "Feature",
+          properties: { kind: "end" },
+          geometry: { type: "Point", coordinates: morphOverride[n - 1] },
+        },
   ];
 
   return {
@@ -631,6 +651,14 @@ const LiveMapLibreRoute: React.FC<{
   isTrack?: boolean;
   metrics: WrappedSegmentMetrics;
   colorMode: WrappedColorMode;
+  basemap?: "dark" | "none";
+  bgHex?: string;
+  cameraMotion?: "static" | "orbit" | "run3d";
+  run3dDurationSec?: number;
+  onRun3dProgress?: (frac: number) => void;
+  initialPitch?: number;
+  initialBearing?: number;
+  fitPadding?: WrappedMapPadding;
   markers?: WrappedMapMarker[];
   focusCamera?: WrappedFocusCamera | null;
   windFlow?: { fromDeg: number; speedMs: number; tint?: string } | null;
@@ -643,6 +671,14 @@ const LiveMapLibreRoute: React.FC<{
   isTrack = false,
   metrics,
   colorMode,
+  basemap = "dark",
+  bgHex = "#0e1015",
+  cameraMotion = "static",
+  run3dDurationSec = 4.8,
+  onRun3dProgress,
+  initialPitch,
+  initialBearing = -14,
+  fitPadding,
   markers = [],
   focusCamera = null,
   windFlow = null,
@@ -679,6 +715,10 @@ const LiveMapLibreRoute: React.FC<{
   isTrackRef.current = isTrack;
   const unrolledRef = useRef(unrolled);
   unrolledRef.current = unrolled;
+  const onRun3dProgressRef = useRef(onRun3dProgress);
+  onRun3dProgressRef.current = onRun3dProgress;
+  const baseBearingRef = useRef(initialBearing);
+  baseBearingRef.current = initialBearing;
 
   const syncProjectedMarkers = useCallback(() => {
     const map = mapRef.current;
@@ -686,7 +726,7 @@ const LiveMapLibreRoute: React.FC<{
     const list = markersRef.current;
     const coords = morphCoordsRef.current;
     if (!map || !el || list.length === 0 || coords.length === 0) {
-      setProjectedMarkers([]);
+      setProjectedMarkers((prev) => (prev.length === 0 ? prev : []));
       return;
     }
     const w = el.clientWidth || 1;
@@ -710,7 +750,7 @@ const LiveMapLibreRoute: React.FC<{
   }, []);
 
   const pushSources = useCallback(
-    (coords: Array<[number, number]>, factor: number) => {
+    (coords: Array<[number, number]>, factor: number, maxSegIdx?: number) => {
       const map = mapRef.current;
       if (!map) return;
       const lineSrc = map.getSource("w-line") as GeoJSONSource | undefined;
@@ -721,7 +761,8 @@ const LiveMapLibreRoute: React.FC<{
         colorModeRef.current,
         coords,
         factor,
-        isTrackRef.current
+        isTrackRef.current,
+        maxSegIdx
       );
       try {
         (map.getSource("w-line") as GeoJSONSource | undefined)?.setData(data.lineFC as GeoDataArg);
@@ -753,110 +794,128 @@ const LiveMapLibreRoute: React.FC<{
       colorModeRef.current,
       rolledCoords,
       0,
-      isTrackRef.current
+      isTrackRef.current,
+      cameraMotion === "run3d" ? Math.max(2, Math.floor(rolledCoords.length * 0.04)) : undefined
     );
 
     let map: MapLibreMap | null = null;
     try {
-      const style: StyleSpecification = {
-        version: 8,
-        light: {
-          anchor: "viewport",
-          color: "#ffffff",
-          intensity: 0.48,
-          position: [1.25, 210, 42],
-        },
-        sources: {
-          esriDarkBase: {
-            type: "raster",
-            tiles: [
-              "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-            ],
-            tileSize: 256,
-            maxzoom: 16,
-          },
-          esriDarkRef: {
-            type: "raster",
-            tiles: [
-              "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
-            ],
-            tileSize: 256,
-            maxzoom: 16,
-          },
-          "w-line": { type: "geojson", data: initData.lineFC as GeoDataArg },
-          "w-ribbon": { type: "geojson", data: initData.ribbonFC as GeoDataArg },
-          "w-se": { type: "geojson", data: initData.startEndFC as GeoDataArg },
-        },
-        layers: [
-          { id: "bg", type: "background", paint: { "background-color": "#0e1015" } },
+      const sources: StyleSpecification["sources"] = {
+        "w-line": { type: "geojson", data: initData.lineFC as GeoDataArg },
+        "w-ribbon": { type: "geojson", data: initData.ribbonFC as GeoDataArg },
+        "w-se": { type: "geojson", data: initData.startEndFC as GeoDataArg },
+      };
+      const layers: StyleSpecification["layers"] = [
+        { id: "bg", type: "background", paint: { "background-color": bgHex } },
+      ];
+      if (basemap === "dark") {
+        sources.esriDarkBase = {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          maxzoom: 16,
+        };
+        sources.esriDarkRef = {
+          type: "raster",
+          tiles: [
+            "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}",
+          ],
+          tileSize: 256,
+          maxzoom: 16,
+        };
+        layers.push(
           { id: "esri-base", type: "raster", source: "esriDarkBase" },
           {
             id: "esri-ref",
             type: "raster",
             source: "esriDarkRef",
             paint: { "raster-opacity": 0.85 },
+          }
+        );
+      }
+      layers.push(
+        {
+          id: "w-shadow",
+          type: "line",
+          source: "w-line",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": "#040301",
+            "line-width": 13,
+            "line-opacity": ["*", ["get", "opacity"], basemap === "none" ? 0.82 : 0.9],
           },
-          {
-            id: "w-shadow",
-            type: "line",
-            source: "w-line",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#040301",
-              "line-width": 13,
-              "line-opacity": ["*", ["get", "opacity"], 0.9],
-            },
+        },
+        {
+          id: "w-core",
+          type: "line",
+          source: "w-line",
+          layout: { "line-cap": "round", "line-join": "round" },
+          paint: {
+            "line-color": ["get", "color"],
+            "line-width": 5.2,
+            "line-opacity": ["get", "opacity"],
           },
-          {
-            id: "w-core",
-            type: "line",
-            source: "w-line",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": ["get", "color"],
-              "line-width": 5.2,
-              "line-opacity": ["get", "opacity"],
-            },
+        },
+        {
+          id: "w-extrude",
+          type: "fill-extrusion",
+          source: "w-ribbon",
+          paint: {
+            "fill-extrusion-color": ["get", "color"],
+            "fill-extrusion-base": ["get", "baseM"],
+            "fill-extrusion-height": ["get", "heightM"],
+            "fill-extrusion-opacity": ["get", "opacity"],
+            "fill-extrusion-vertical-gradient": true,
           },
-          {
-            id: "w-extrude",
-            type: "fill-extrusion",
-            source: "w-ribbon",
-            paint: {
-              "fill-extrusion-color": ["get", "color"],
-              "fill-extrusion-base": ["get", "baseM"],
-              "fill-extrusion-height": ["get", "heightM"],
-              "fill-extrusion-opacity": ["get", "opacity"],
-              "fill-extrusion-vertical-gradient": true,
-            },
+        },
+        {
+          id: "w-se-pts",
+          type: "circle",
+          source: "w-se",
+          paint: {
+            "circle-radius": ["case", ["==", ["get", "kind"], "runner"], 7.5, 5],
+            "circle-color": [
+              "case",
+              ["==", ["get", "kind"], "runner"],
+              "#ffffff",
+              ["==", ["get", "kind"], "end"],
+              "#f8521e",
+              "#f5f5f3",
+            ],
+            "circle-stroke-color": [
+              "case",
+              ["==", ["get", "kind"], "runner"],
+              "#ff5a1f",
+              "#040301",
+            ],
+            "circle-stroke-width": ["case", ["==", ["get", "kind"], "runner"], 3, 2],
           },
-          {
-            id: "w-se-pts",
-            type: "circle",
-            source: "w-se",
-            paint: {
-              "circle-radius": 5,
-              "circle-color": [
-                "case",
-                ["==", ["get", "kind"], "end"],
-                "#f8521e",
-                "#f5f5f3",
-              ],
-              "circle-stroke-color": "#040301",
-              "circle-stroke-width": 2,
-            },
-          },
-        ],
+        }
+      );
+
+      const style: StyleSpecification = {
+        version: 8,
+        light: {
+          anchor: "viewport",
+          color: "#ffffff",
+          intensity: 0.52,
+          position: [1.25, 210, 42],
+        },
+        sources,
+        layers,
       };
 
+      const startPitch = initialPitch ?? (isTrackRef.current ? 38 : 50);
       map = new MapLibreMap({
         container: el,
         style,
         bounds: initBounds,
         fitBoundsOptions: {
-          padding: { top: 64, bottom: 132, left: 48, right: 48 },
-          pitch: isTrackRef.current ? 38 : 50,
-          bearing: -14,
+          padding: fitPadding ?? { top: 64, bottom: 132, left: 48, right: 48 },
+          pitch: startPitch,
+          bearing: initialBearing,
           maxZoom: isTrackRef.current ? 17.6 : 15.6,
         },
         attributionControl: false,
@@ -894,9 +953,119 @@ const LiveMapLibreRoute: React.FC<{
 
   // Re-push colors & pins whenever state updates
   useEffect(() => {
-    if (!styleReady) return;
+    if (!styleReady || cameraMotion === "run3d") return;
     pushSources(morphCoordsRef.current, morphFactorRef.current);
-  }, [styleReady, colorMode, markers, isTrack, pushSources]);
+  }, [styleReady, colorMode, markers, isTrack, cameraMotion, pushSources]);
+
+  // Ambient 3D orbit & live progressive 3D Run chase-camera choreography
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!styleReady || !map || cameraMotion === "static") return;
+    const coords = rolledCoords;
+    if (coords.length < 2) return;
+
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+    if (cameraMotion === "orbit") {
+      if (prefersReduced) return;
+      let rafId = 0;
+      let elapsed = 0;
+      let lastTs = performance.now();
+      const startBearing = baseBearingRef.current;
+      const tick = (ts: number) => {
+        const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+        lastTs = ts;
+        elapsed += dt;
+        try {
+          map.setBearing((startBearing + elapsed * 10.5) % 360);
+        } catch {
+          return;
+        }
+        rafId = window.requestAnimationFrame(tick);
+      };
+      rafId = window.requestAnimationFrame(tick);
+      return () => {
+        if (rafId) window.cancelAnimationFrame(rafId);
+      };
+    }
+
+    // cameraMotion === "run3d"
+    const n = coords.length;
+    if (prefersReduced) {
+      pushSources(coords, 0);
+      onRun3dProgressRef.current?.(1);
+      return;
+    }
+
+    let rafId = 0;
+    let elapsed = 0;
+    let lastTs = performance.now();
+    let smoothBearing = baseBearingRef.current;
+    let finished = false;
+    const duration = Math.max(2.0, run3dDurationSec);
+
+    const shortestAngleDiff = (from: number, to: number) => {
+      let d = ((to - from + 540) % 360) - 180;
+      if (d < -180) d += 360;
+      return d;
+    };
+
+    const tick = (ts: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (ts - lastTs) / 1000));
+      lastTs = ts;
+      elapsed = Math.min(duration, elapsed + dt);
+      const frac = Math.max(0.03, Math.min(1, elapsed / duration));
+      const tipIdx = Math.max(1, Math.min(n - 1, Math.floor(frac * (n - 1))));
+
+      pushSources(coords, 0, tipIdx);
+      onRun3dProgressRef.current?.(frac);
+
+      if (frac < 0.995) {
+        const prev = coords[Math.max(0, tipIdx - 3)];
+        const tip = coords[tipIdx];
+        const ahead = coords[Math.min(n - 1, tipIdx + 6)];
+        const dLon = (ahead[0] - prev[0]) * Math.cos((tip[1] * Math.PI) / 180);
+        const dLat = ahead[1] - prev[1];
+        const targetBearing = (Math.atan2(dLon, dLat) * 180) / Math.PI;
+        smoothBearing += shortestAngleDiff(smoothBearing, targetBearing) * Math.min(1, dt * 3.0);
+        const center: [number, number] = [
+          tip[0] * 0.72 + ahead[0] * 0.28,
+          tip[1] * 0.72 + ahead[1] * 0.28,
+        ];
+        try {
+          map.jumpTo({
+            center,
+            bearing: smoothBearing,
+            pitch: 62,
+            zoom: isTrackRef.current ? 17.2 : 15.2,
+          });
+        } catch {
+          return;
+        }
+        rafId = window.requestAnimationFrame(tick);
+      } else if (!finished) {
+        finished = true;
+        pushSources(coords, 0);
+        onRun3dProgressRef.current?.(1);
+        const fullBounds = computeSegBounds(coords, undefined, isTrackRef.current);
+        if (fullBounds) {
+          map.fitBounds(fullBounds, {
+            padding: { top: 96, bottom: 205, left: 48, right: 48 },
+            pitch: isTrackRef.current ? 40 : 48,
+            bearing: -14,
+            maxZoom: isTrackRef.current ? 17.4 : 15.0,
+            duration: 950,
+          });
+        }
+      }
+    };
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [styleReady, cameraMotion, rolledCoords, run3dDurationSec, pushSources]);
 
   // Smooth staggered Start -> Finish UNROLL morph animation (captures current coords to avoid mid-morph snap!)
   useEffect(() => {
@@ -1038,7 +1207,8 @@ const LiveMapLibreRoute: React.FC<{
 
   return (
     <div
-      className={`relative w-full h-full bg-[#0e1015] border border-white/15 overflow-hidden ${className}`}
+      className={`relative w-full h-full overflow-hidden ${className}`}
+      style={{ backgroundColor: bgHex }}
       onPointerDown={(e) => e.stopPropagation()}
       onPointerUp={(e) => e.stopPropagation()}
     >
@@ -1101,6 +1271,14 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
   metrics,
   colorMode,
   variant,
+  basemap = "dark",
+  bgHex = "#0e1015",
+  cameraMotion = "static",
+  run3dDurationSec = 4.8,
+  onRun3dProgress,
+  initialPitch,
+  initialBearing = -14,
+  fitPadding,
   pinIdx = null,
   pinLabel,
   markers,
@@ -1119,6 +1297,14 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
         isTrack={isTrack}
         metrics={metrics}
         colorMode={colorMode}
+        basemap={basemap}
+        bgHex={bgHex}
+        cameraMotion={cameraMotion}
+        run3dDurationSec={run3dDurationSec}
+        onRun3dProgress={onRun3dProgress}
+        initialPitch={initialPitch}
+        initialBearing={initialBearing}
+        fitPadding={fitPadding}
         markers={markers}
         focusCamera={focusCamera}
         windFlow={windFlow}

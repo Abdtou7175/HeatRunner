@@ -41,6 +41,7 @@ import {
   type SavedRouteSlot,
 } from "./utils/routeLibrary";
 import { getTodayLocalIso, getUserTimeZoneInfo } from "./utils/timezone";
+import { getSkipWrappedAuto } from "./utils/wrappedInsights";
 
 function shouldAutoUseMetar(dIso: string): boolean {
   const todayIso = getTodayLocalIso();
@@ -89,6 +90,7 @@ export default function App() {
   const [fitnessSummary, setFitnessSummary] = useState<FitnessSummarySnapshot | null>(null);
   const [acclimReport, setAcclimReport] = useState<HeatAcclimatizationReport | null>(null);
   const [wrappedOpen, setWrappedOpen] = useState(false);
+  const lastAutoWrappedKeyRef = useRef<string | null>(null);
   const [requestedCardFormat, setRequestedCardFormat] = useState<{
     format: "square" | "story" | "wide";
     seq: number;
@@ -808,6 +810,18 @@ export default function App() {
   }, []);
 
   const canOpenWrapped = Boolean(simData && simData.segments.length >= 2);
+
+  // Auto-launch Run Wrapped once per newly loaded route (respects "Skip auto-play on load").
+  // Keyed by route identity so slider tweaks (startHour, targetSpeedMs, date) never re-open it.
+  useEffect(() => {
+    if (!canOpenWrapped || isLoading || !routeName || routeName.startsWith("Loading")) return;
+    const routeKey = `${activeStravaActivity?.id ?? "local"}::${routeName}::${segments.length}`;
+    if (lastAutoWrappedKeyRef.current === routeKey) return;
+    lastAutoWrappedKeyRef.current = routeKey;
+    if (!getSkipWrappedAuto()) {
+      setWrappedOpen(true);
+    }
+  }, [canOpenWrapped, isLoading, routeName, activeStravaActivity?.id, segments.length]);
 
   return (
     <div className="min-h-dvh bg-[var(--white)] md:bg-[var(--page-frame)] text-[var(--black-ink)]">

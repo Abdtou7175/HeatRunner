@@ -572,6 +572,10 @@ async function runAcclimatizationJob(
           avgHr: act.avgHr,
         });
 
+        const parsedHour =
+          act.startDateLocal && act.startDateLocal.length >= 13
+            ? Number(act.startDateLocal.slice(11, 13))
+            : NaN;
         fitnessActivities.push({
           id: act.id,
           name: act.name,
@@ -586,6 +590,9 @@ async function runAcclimatizationJob(
           maxHr: act.maxHr,
           avgCadence: act.avgCadence,
           workoutType: act.workoutType,
+          startLat: act.startLat ?? null,
+          startLon: act.startLon ?? null,
+          startHour: Number.isFinite(parsedHour) ? parsedHour : null,
           wbgtC,
         });
       }
@@ -917,8 +924,22 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       volumeScale *= 0.78;
     }
 
+    // Seed 6 realistic repeat runs on the demo Muscat loop (23.6184, 58.2590, ~10.0 km)
+    const sampleMuscatRepeats: Record<
+      number,
+      { name: string; distanceKm: number; speedMs: number; avgHr: number; maxHr: number; startHour: number; wbgtC: number; airTempC: number }
+    > = {
+      155: { name: "Airport Loop 10K", distanceKm: 10.0, speedMs: 2.90, avgHr: 171, maxHr: 190, startHour: 17, wbgtC: 30.8, airTempC: 36.2 },
+      121: { name: "Airport Loop 10K", distanceKm: 9.9, speedMs: 2.98, avgHr: 168, maxHr: 187, startHour: 6, wbgtC: 25.4, airTempC: 29.8 },
+      94:  { name: "Airport Loop 10K", distanceKm: 10.1, speedMs: 2.94, avgHr: 173, maxHr: 192, startHour: 17, wbgtC: 31.4, airTempC: 35.9 },
+      67:  { name: "Airport Loop 10K", distanceKm: 10.0, speedMs: 3.06, avgHr: 166, maxHr: 185, startHour: 5, wbgtC: 23.1, airTempC: 27.4 },
+      39:  { name: "Airport Loop 10K", distanceKm: 10.0, speedMs: 3.09, avgHr: 165, maxHr: 184, startHour: 18, wbgtC: 26.8, airTempC: 31.2 },
+      12:  { name: "Airport Loop 10K", distanceKm: 10.0, speedMs: 3.12, avgHr: 162, maxHr: 182, startHour: 6, wbgtC: 22.4, airTempC: 26.5 },
+    };
+    const muscatRepeat = sampleMuscatRepeats[daysFromEnd];
+
     const isCoreRunDay = dayOfWeek === 0 || dayOfWeek === 2 || dayOfWeek === 4 || dayOfWeek === 6;
-    if (!forcedWorkout && !isCoreRunDay && !isExtraEasyDay) continue;
+    if (!forcedWorkout && !muscatRepeat && !isCoreRunDay && !isExtraEasyDay) continue;
 
     // Derive true calendar day-of-year so northern-hemisphere summer peaks occur in Jun-Sep
     const month = Number(dateIso.slice(5, 7));
@@ -955,7 +976,27 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
     let workoutType: number;
     let pauseFactor = 1.03;
 
-    if (forcedWorkout) {
+    let startLat = 23.588 + ((offset % 5) - 2) * 0.015;
+    let startLon = 58.382 + ((offset % 7) - 3) * 0.014;
+    let startHour = dayOfWeek === 6 ? 6 : dayOfWeek === 2 ? 17 : offset % 3 === 0 ? 6 : 18;
+    let effectiveAirTempC = airTempC;
+
+    if (muscatRepeat) {
+      name = muscatRepeat.name;
+      distanceKm = muscatRepeat.distanceKm;
+      speedMs = muscatRepeat.speedMs;
+      avgHr = muscatRepeat.avgHr;
+      maxHr = muscatRepeat.maxHr;
+      elevationGainM = 17;
+      avgCadence = 164;
+      workoutType = 0;
+      pauseFactor = 1.02;
+      startLat = 23.6184;
+      startLon = 58.2590;
+      startHour = muscatRepeat.startHour;
+      wbgtC = muscatRepeat.wbgtC;
+      effectiveAirTempC = muscatRepeat.airTempC;
+    } else if (forcedWorkout) {
       name = forcedWorkout.name;
       distanceKm = forcedWorkout.distanceKm;
       speedMs = forcedWorkout.speedMs;
@@ -1029,7 +1070,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
 
     const thermalDose = computeSessionThermalDose({
       wbgtC,
-      airTempC,
+      airTempC: effectiveAirTempC,
       durationMin,
       sport: "running",
       avgSpeedMs: speedMs,
@@ -1043,7 +1084,7 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       dateIso,
       distanceKm,
       durationMin,
-      airTempC,
+      airTempC: effectiveAirTempC,
       wbgtC,
       thermalDose,
       band: classifyHeatBand(wbgtC),
@@ -1064,6 +1105,9 @@ export function buildSampleHeatAcclimatization(endDateIso: string): HeatAcclimat
       maxHr,
       avgCadence,
       workoutType,
+      startLat,
+      startLon,
+      startHour,
       wbgtC,
     });
   }

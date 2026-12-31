@@ -140,7 +140,7 @@ export const SimulationControls: React.FC<SimulationControlsProps> = ({
               }}
               className="w-full sm:w-auto sm:flex-1 sm:min-w-[160px] border border-[var(--input-border)] bg-[var(--white)] px-3 py-2 sm:py-1.5 font-mono-tech text-[16px] sm:text-xs font-bold focus:outline-none focus:border-[var(--orange-safety)]"
             />
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 disabled={!originalDateIso}
