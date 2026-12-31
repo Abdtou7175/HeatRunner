@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowRight, ChevronLeft, ChevronRight, Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Pause, Play, X } from "lucide-react";
 import type {
   DisciplineMode,
   HeatAcclimatizationReport,
@@ -8,11 +8,7 @@ import type {
   RouteSegment,
   SimulateResponse,
 } from "../../types/telemetry";
-import {
-  computeWrappedInsights,
-  getSkipWrappedAuto,
-  setSkipWrappedAuto,
-} from "../../utils/wrappedInsights";
+import { computeWrappedInsights } from "../../utils/wrappedInsights";
 import { SlideEffort } from "./SlideEffort";
 import { SlideFinale } from "./SlideFinale";
 import { SlideFitness } from "./SlideFitness";
@@ -40,8 +36,8 @@ interface RunWrappedOverlayProps {
 }
 
 const TOTAL_SLIDES = 8;
-// Duration (seconds) each slide auto-advances; Slide 8 (index 7) rests cleanly
-const SLIDE_DURATIONS_SEC = [6.0, 7.5, 9.0, 8.0, 9.5, 9.0, 8.5, 999];
+// Calm, cinematic pacing per slide; Slide 8 rests
+const SLIDE_DURATIONS_SEC = [5.5, 6.5, 7.8, 6.8, 9.2, 9.5, 7.2, 999];
 
 function formatDateBadge(iso: string): string {
   if (!iso || iso.length < 10) return iso;
@@ -80,7 +76,7 @@ class WrappedErrorBoundary extends React.Component<
   }
 
   componentDidCatch() {
-    // Prevent slide rendering errors from crashing the dashboard underneath
+    // Keep dashboard safe
   }
 
   render() {
@@ -90,16 +86,13 @@ class WrappedErrorBoundary extends React.Component<
           <p className="font-display font-extrabold text-2xl sm:text-3xl text-white">
             Something hiccuped on this slide.
           </p>
-          <p className="text-sm sm:text-base text-white/75 max-w-sm">
-            Your run data is safe on the main dashboard.
-          </p>
           <button
             type="button"
             onClick={() => {
               this.setState({ hasError: false });
               this.props.onClose();
             }}
-            className="min-h-[44px] px-5 bg-[#f8521e] text-[#090909] font-display text-sm font-extrabold cursor-pointer hover:opacity-90 transition-opacity"
+            className="min-h-[44px] px-5 bg-[#f8521e] text-[#090909] font-display text-sm font-extrabold cursor-pointer"
           >
             Back to Dashboard
           </button>
@@ -129,19 +122,15 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
   const [direction, setDirection] = useState<1 | -1>(1);
   const [progress, setProgress] = useState(0);
   const [manualPaused, setManualPaused] = useState(false);
-  const [skipAuto, setSkipAuto] = useState(() =>
-    typeof window !== "undefined" ? getSkipWrappedAuto() : false
-  );
 
   const progressRef = useRef(0);
   const pointerDownRef = useRef<{ x: number; y: number; ts: number; interactiveTarget: boolean } | null>(
     null
   );
 
-  // Never auto-pause on hover, map interaction, or press-and-hold — only explicit Pause / Space
+  // Only explicit Pause / Space pauses playback
   const isPaused = manualPaused;
 
-  // Compute all real-data insights cleanly once per route/report update
   const insights = useMemo(() => {
     if (!simData || simData.segments.length < 2) return null;
     return computeWrappedInsights({
@@ -171,7 +160,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
   const dateLabel = useMemo(() => formatDateBadge(dateIso), [dateIso]);
 
-  // Reset to Slide 1 each time overlay opens
   useEffect(() => {
     if (open) {
       setSlideIdx(0);
@@ -182,7 +170,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     }
   }, [open, routeName]);
 
-  // Lock background page scroll while story is open
   useEffect(() => {
     if (!open) return;
     const prevOverflow = document.body.style.overflow;
@@ -226,7 +213,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     });
   }, []);
 
-  // Delta-time rAF story progress loop (scales natively across 60/120/144/180Hz+)
+  // Delta-time rAF story progress loop (60/120/144/180Hz identical)
   useEffect(() => {
     if (!open || !insights) return;
     if (slideIdx >= TOTAL_SLIDES - 1) {
@@ -239,7 +226,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     if (prefersReduced || isPaused) return;
 
-    const duration = SLIDE_DURATIONS_SEC[slideIdx] ?? 7.5;
+    const duration = SLIDE_DURATIONS_SEC[slideIdx] ?? 7.0;
     let lastTs = performance.now();
     let rafId = 0;
 
@@ -288,7 +275,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
   const isInteractiveTarget = (el: EventTarget | null) => {
     if (!(el instanceof Element)) return false;
-    return Boolean(el.closest("button, a, input, label, [role='tab'], [role='radio']"));
+    return Boolean(el.closest("button, a, input, label"));
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -298,10 +285,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       ts: performance.now(),
       interactiveTarget: isInteractiveTarget(e.target),
     };
-  };
-
-  const handlePointerMove = () => {
-    // Keep swipe tracking passive; never auto-pause on movement
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -315,14 +298,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     const absX = Math.abs(dx);
     const absY = Math.abs(dy);
 
-    // Horizontal swipe navigation
     if (absX > 52 && absX > absY * 1.25) {
       if (dx < 0) goNext();
       else goPrev();
       return;
     }
 
-    // Tap left/right zones (avoid accidentally advancing past slide 7)
     if (absX < 18 && absY < 18 && performance.now() - start.ts < 350) {
       const ratio = e.clientX / Math.max(1, window.innerWidth);
       if (ratio < 0.28) goPrev();
@@ -330,82 +311,74 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     }
   };
 
-  const handleToggleSkipAuto = () => {
-    setSkipAuto((prev) => {
-      const next = !prev;
-      setSkipWrappedAuto(next);
-      return next;
-    });
-  };
-
-  // Cohesive HeatRunner editorial palettes matching the real map & poster card
+  // Calm, cohesive editorial palettes with subdued background flow
   const palette: SlidePalette = useMemo(() => {
     const accent = insights?.archetype.accentHex ?? "#f8521e";
     switch (slideIdx) {
       case 0:
         return {
-          bg: "#0c0d10",
+          bg: "#0b0c0f",
           waveA: "#f8521e",
           waveB: "#e4daad",
           glowA: "#f8521e",
           glowB: "#1e293b",
-          glowOpacity: 0.22,
-          intensity: 0.1,
+          glowOpacity: 0.14,
+          intensity: 0.05,
           isLight: false,
         };
       case 1:
         return {
-          bg: "#0f1014",
+          bg: "#0e0f12",
           waveA: "#f59e0b",
           waveB: "#f8521e",
           glowA: "#f59e0b",
           glowB: "#7c2d12",
-          glowOpacity: 0.22,
-          intensity: 0.09,
+          glowOpacity: 0.14,
+          intensity: 0.04,
           isLight: false,
         };
       case 2:
         return {
-          bg: "#0a0c12",
+          bg: "#0a0c10",
           waveA: "#f8521e",
           waveB: "#e4daad",
           glowA: "#f8521e",
           glowB: "#7c2d12",
-          glowOpacity: 0.22,
-          intensity: 0.09,
+          glowOpacity: 0.12,
+          intensity: 0.04,
           isLight: false,
         };
       case 3:
         return {
-          bg: "#0e0a0d",
+          bg: "#0d090b",
           waveA: "#e11d48",
           waveB: "#fb7185",
           glowA: "#be123c",
           glowB: "#4c0519",
-          glowOpacity: 0.26,
-          intensity: 0.1,
+          glowOpacity: 0.16,
+          intensity: 0.05,
           isLight: false,
         };
       case 4:
         return {
-          bg: "#0a0c12",
+          bg: "#090b10",
           waveA: "#38bdf8",
           waveB: "#ef4444",
           glowA: "#0284c7",
           glowB: "#b91c1c",
-          glowOpacity: 0.2,
-          intensity: 0.09,
+          glowOpacity: 0.12,
+          intensity: 0.04,
           isLight: false,
         };
       case 5:
         return {
-          bg: "#0c0f16",
+          bg: "#0b0d13",
           waveA: "#f8521e",
-          waveB: "#38bdf8",
+          waveB: "#e4daad",
           glowA: "#f8521e",
-          glowB: "#1d4ed8",
-          glowOpacity: 0.2,
-          intensity: 0.08,
+          glowB: "#1e293b",
+          glowOpacity: 0.12,
+          intensity: 0.04,
           isLight: false,
         };
       case 6:
@@ -415,8 +388,8 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           waveB: "#fb923c",
           glowA: "#fed7aa",
           glowB: "#e4daad",
-          glowOpacity: 0.25,
-          intensity: 0.08,
+          glowOpacity: 0.16,
+          intensity: 0.04,
           isLight: true,
         };
       default:
@@ -426,33 +399,30 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
           waveB: "#e4daad",
           glowA: accent,
           glowB: "#1e293b",
-          glowOpacity: 0.22,
-          intensity: 0.1,
+          glowOpacity: 0.14,
+          intensity: 0.04,
           isLight: false,
         };
     }
   }, [slideIdx, insights?.archetype.accentHex]);
 
-  const topTextClass = palette.isLight ? "text-[#0a0a0a]" : "text-white";
+  const topTextClass = palette.isLight ? "text-[#0a0a0a]/60" : "text-white/60";
   const topBtnClass = palette.isLight
-    ? "border-[#0a0a0a]/25 bg-[#0a0a0a]/[0.07] text-[#0a0a0a] hover:bg-[#0a0a0a]/15"
-    : "border-white/25 bg-white/10 text-white hover:bg-white/20";
+    ? "text-[#0a0a0a]/70 hover:text-[#0a0a0a] hover:bg-[#0a0a0a]/10"
+    : "text-white/70 hover:text-white hover:bg-white/10";
 
   const slideVariants = {
     enter: (dir: 1 | -1) => ({
       opacity: 0,
-      x: dir > 0 ? 48 : -48,
-      scale: 0.985,
+      x: dir > 0 ? 36 : -36,
     }),
     center: {
       opacity: 1,
       x: 0,
-      scale: 1,
     },
     exit: (dir: 1 | -1) => ({
       opacity: 0,
-      x: dir > 0 ? -42 : 42,
-      scale: 0.985,
+      x: dir > 0 ? -32 : 32,
     }),
   };
 
@@ -462,23 +432,22 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
         <motion.div
           role="dialog"
           aria-modal="true"
-          aria-label="Run Wrapped interactive story"
-          initial={{ opacity: 0, clipPath: "inset(0% 0% 100% 0%)" }}
-          animate={{ opacity: 1, clipPath: "inset(0% 0% 0% 0%)" }}
-          exit={{ opacity: 0, clipPath: "inset(100% 0% 0% 0%)" }}
-          transition={{ duration: 0.42, ease: WRAPPED_EASE }}
+          aria-label="Run Wrapped"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.3, ease: WRAPPED_EASE }}
           onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden touch-pan-y"
+          className="fixed inset-0 z-50 h-dvh w-screen overflow-hidden touch-pan-y select-none"
           style={{
             backgroundColor: palette.bg,
             paddingTop: "env(safe-area-inset-top, 0px)",
             paddingBottom: "env(safe-area-inset-bottom, 0px)",
           }}
         >
-          {/* Real-time 60/120/144/180Hz+ fluid dynamics canvas */}
+          {/* Quiet ambient backdrop */}
           <WrappedFluidCanvas
             bgHex={palette.bg}
             waveColorA={palette.waveA}
@@ -494,8 +463,8 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
             paused={isPaused}
           />
 
-          {/* Top Chrome: Segmented Progress Bar + Pause + Clean "Dashboard →" exit */}
-          <header className="absolute top-0 left-0 right-0 z-30 px-4 sm:px-8 pt-[calc(0.55rem+env(safe-area-inset-top,0px))] flex flex-col gap-1.5 max-w-6xl mx-auto pointer-events-none">
+          {/* Whisper-quiet top chrome: thin progress bars + minimal pause & close */}
+          <header className="absolute top-0 left-0 right-0 z-30 px-4 sm:px-8 pt-[calc(0.6rem+env(safe-area-inset-top,0px))] flex flex-col gap-2 max-w-5xl mx-auto pointer-events-none">
             <div className="pointer-events-auto">
               <WrappedProgressBar
                 total={TOTAL_SLIDES}
@@ -506,22 +475,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
               />
             </div>
 
-            <div className="flex items-center justify-between gap-3 pointer-events-auto">
-              <div className={`flex items-center gap-2 font-display font-extrabold text-sm ${topTextClass}`}>
-                <span
-                  className="h-2.5 w-2.5 shrink-0"
-                  style={{
-                    backgroundColor: palette.isLight ? "#0a0a0a" : "#f8521e",
-                  }}
-                  aria-hidden="true"
-                />
-                <span>HeatRunner</span>
-                <span className="font-mono-tech text-[11px] font-bold opacity-65 tabular-nums ml-1">
-                  {slideIdx + 1}/{TOTAL_SLIDES}
-                </span>
-              </div>
+            <div className="flex items-center justify-between pointer-events-auto">
+              <span className={`font-mono-tech text-[11px] font-semibold tabular-nums ${topTextClass}`}>
+                {slideIdx + 1} / {TOTAL_SLIDES}
+              </span>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1">
                 {slideIdx < TOTAL_SLIDES - 1 && (
                   <button
                     type="button"
@@ -529,13 +488,13 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
                       e.stopPropagation();
                       setManualPaused((p) => !p);
                     }}
-                    aria-label={isPaused ? "Resume story" : "Pause story"}
-                    className={`min-h-[38px] sm:min-h-[32px] min-w-[38px] sm:min-w-[32px] inline-flex items-center justify-center border cursor-pointer transition-colors ${topBtnClass}`}
+                    aria-label={isPaused ? "Resume" : "Pause"}
+                    className={`min-h-[38px] min-w-[38px] inline-flex items-center justify-center cursor-pointer transition-colors ${topBtnClass}`}
                   >
                     {isPaused ? (
-                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <Play className="w-4 h-4 fill-current" />
                     ) : (
-                      <Pause className="w-3.5 h-3.5 fill-current" />
+                      <Pause className="w-4 h-4 fill-current" />
                     )}
                   </button>
                 )}
@@ -546,17 +505,17 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
                     e.stopPropagation();
                     onClose();
                   }}
-                  className={`min-h-[38px] sm:min-h-[32px] px-3 inline-flex items-center gap-1.5 border font-mono-tech text-xs font-bold cursor-pointer whitespace-nowrap transition-colors ${topBtnClass}`}
+                  aria-label="Close Wrapped"
+                  className={`min-h-[38px] px-2.5 inline-flex items-center gap-1.5 font-mono-tech text-xs font-semibold cursor-pointer transition-colors ${topBtnClass}`}
                 >
-                  <span>Dashboard</span>
-                  <ArrowRight className="w-3.5 h-3.5 shrink-0" strokeWidth={2.5} />
-                  <span className="hidden sm:inline opacity-55 text-[10px] ml-0.5">ESC</span>
+                  <span className="hidden sm:inline">Dashboard</span>
+                  <X className="w-4 h-4" strokeWidth={2.2} />
                 </button>
               </div>
             </div>
           </header>
 
-          {/* Desktop subtle side arrow buttons */}
+          {/* Subtle desktop side navigation */}
           <button
             type="button"
             aria-label="Previous slide"
@@ -565,9 +524,9 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
               goPrev();
             }}
             disabled={slideIdx === 0}
-            className={`hidden lg:flex fixed left-5 top-1/2 -translate-y-1/2 z-30 w-11 h-11 items-center justify-center border cursor-pointer disabled:opacity-20 disabled:cursor-not-allowed transition-colors ${topBtnClass}`}
+            className={`hidden lg:flex fixed left-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 items-center justify-center cursor-pointer opacity-35 hover:opacity-90 disabled:opacity-0 disabled:pointer-events-none transition-opacity ${topBtnClass}`}
           >
-            <ChevronLeft className="w-5 h-5" strokeWidth={2.5} />
+            <ChevronLeft className="w-6 h-6" strokeWidth={2} />
           </button>
 
           <button
@@ -578,12 +537,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
               goNext();
             }}
             disabled={slideIdx === TOTAL_SLIDES - 1}
-            className={`hidden lg:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 w-11 h-11 items-center justify-center border cursor-pointer disabled:opacity-20 disabled:cursor-not-allowed transition-colors ${topBtnClass}`}
+            className={`hidden lg:flex fixed right-5 top-1/2 -translate-y-1/2 z-30 w-10 h-10 items-center justify-center cursor-pointer opacity-35 hover:opacity-90 disabled:opacity-0 disabled:pointer-events-none transition-opacity ${topBtnClass}`}
           >
-            <ChevronRight className="w-5 h-5" strokeWidth={2.5} />
+            <ChevronRight className="w-6 h-6" strokeWidth={2} />
           </button>
 
-          {/* Animated Slide Stage */}
+          {/* Story Stage */}
           <div className="relative z-10 h-full w-full">
             <WrappedErrorBoundary onClose={onClose}>
               <AnimatePresence mode="wait" custom={direction}>
@@ -594,16 +553,11 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
                   initial="enter"
                   animate="center"
                   exit="exit"
-                  transition={{ duration: 0.34, ease: WRAPPED_EASE }}
+                  transition={{ duration: 0.32, ease: WRAPPED_EASE }}
                   className="h-full w-full"
                 >
                   {slideIdx === 0 && (
-                    <SlideIntro
-                      data={insights}
-                      dateLabel={dateLabel}
-                      paused={isPaused}
-                      onStart={goNext}
-                    />
+                    <SlideIntro data={insights} dateLabel={dateLabel} />
                   )}
                   {slideIdx === 1 && (
                     <SlideEffort data={insights} mode={mode} />
@@ -633,27 +587,20 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
                     />
                   )}
                   {slideIdx === 5 && (
-                    <SlideFitness
-                      data={insights}
-                      paused={isPaused}
-                      onInteractChange={() => {}}
-                    />
+                    <SlideFitness data={insights} paused={isPaused} />
                   )}
                   {slideIdx === 6 && (
                     <SlideVo2Trends
                       data={insights}
                       acclimReport={acclimReport}
                       paused={isPaused}
-                      onInteractChange={() => {}}
                     />
                   )}
                   {slideIdx === 7 && (
                     <SlideFinale
                       data={insights}
+                      mode={mode}
                       dateLabel={dateLabel}
-                      skipAuto={skipAuto}
-                      paused={isPaused}
-                      onToggleSkipAuto={handleToggleSkipAuto}
                       onShareCard={onShareCard}
                       onOpenDashboard={onClose}
                       onReplay={() => goToSlide(0, -1)}

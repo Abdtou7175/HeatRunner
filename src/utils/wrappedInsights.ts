@@ -450,6 +450,9 @@ export interface RunArchetype {
 }
 
 export interface EffortBreakdown {
+  actualSpeedMs: number;
+  coolSpeedMs: number;
+  totalTimeSavedSec: number;
   clockPaceLabel: string;
   coolPaceLabel: string;
   heatDeltaSecKm: number;
@@ -1092,7 +1095,16 @@ export function computeWrappedInsights(params: {
         ? "Mostly tailwind"
         : "Crosswind / mixed";
 
+  const actualTimeSec = distanceM / Math.max(0.5, paceAnalysis.actualSpeedMs);
+  const coolTimeSec = distanceM / Math.max(0.5, paceAnalysis.coolEquivalentSpeedMs);
+  const totalTimeSavedSec = paceAnalysis.isCoolConditions
+    ? 0
+    : Math.max(0, Math.round(actualTimeSec - coolTimeSec));
+
   const effort: EffortBreakdown = {
+    actualSpeedMs: paceAnalysis.actualSpeedMs,
+    coolSpeedMs: paceAnalysis.coolEquivalentSpeedMs,
+    totalTimeSavedSec,
     clockPaceLabel: formatPaceOrSpeedValue(paceAnalysis.actualSpeedMs, mode),
     coolPaceLabel: formatPaceOrSpeedValue(paceAnalysis.coolEquivalentSpeedMs, mode),
     heatDeltaSecKm: paceAnalysis.deltaSecPerKm,

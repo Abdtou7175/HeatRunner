@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Map as MapLibreMap,
   setWorkerUrl,
@@ -67,14 +67,11 @@ interface WrappedRouteMapProps {
   segments: DisplaySegment[];
   unrollSegments?: DisplaySegment[] | null;
   unrolled?: boolean;
+  isTrack?: boolean;
   metrics: WrappedSegmentMetrics;
   colorMode: WrappedColorMode;
   variant: "card" | "interactive";
-  /** Range to outline brightly while dimming the rest of the route */
-  focusRange?: [number, number] | null;
-  /** Color of the bright focus outline halo */
-  focusOutlineColor?: string;
-  /** Optional index for the pinned peak/defining marker */
+  /** Optional index for the pinned peak/defining marker on flat cards */
   pinIdx?: number | null;
   pinLabel?: string;
   /** Projected HTML callout markers on the live MapLibre map */
@@ -129,7 +126,8 @@ function easeOutCubicLocal(t: number): number {
 
 function computeSegBounds(
   coords: Array<[number, number]>,
-  range?: [number, number]
+  range?: [number, number],
+  isTrack = false
 ): [[number, number], [number, number]] | null {
   if (coords.length === 0) return null;
   let wMinLon = Infinity;
@@ -174,11 +172,12 @@ function computeSegBounds(
     ];
   }
 
-  // Keep generous surrounding route context so the camera NEVER slams into giant bars!
-  const wholeLonSpan = Math.max(0.002, wMaxLon - wMinLon);
-  const wholeLatSpan = Math.max(0.002, wMaxLat - wMinLat);
-  const targetMinLonSpan = Math.max(0.0038, wholeLonSpan * 0.5);
-  const targetMinLatSpan = Math.max(0.0038, wholeLatSpan * 0.5);
+  // Keep generous surrounding route context so the camera never slams into giant bars
+  const minFloor = isTrack ? 0.0014 : 0.0038;
+  const wholeLonSpan = Math.max(isTrack ? 0.0008 : 0.002, wMaxLon - wMinLon);
+  const wholeLatSpan = Math.max(isTrack ? 0.0008 : 0.002, wMaxLat - wMinLat);
+  const targetMinLonSpan = Math.max(minFloor, wholeLonSpan * 0.5);
+  const targetMinLatSpan = Math.max(minFloor, wholeLatSpan * 0.5);
 
   if (maxLon - minLon < targetMinLonSpan) {
     const mid = (minLon + maxLon) * 0.5;
@@ -200,22 +199,20 @@ function buildMapLibreData(
   segs: DisplaySegment[],
   metrics: WrappedSegmentMetrics,
   colorMode: WrappedColorMode,
-  focusRange: [number, number] | null,
-  focusOutlineColor: string,
   morphOverride: Array<[number, number]>,
-  unrollFactor: number
+  unrollFactor: number,
+  isTrack: boolean
 ) {
   const n = segs.length;
   if (n < 2 || morphOverride.length !== n) {
     return {
       lineFC: { type: "FeatureCollection" as const, features: [] },
       ribbonFC: { type: "FeatureCollection" as const, features: [] },
-      focusFC: { type: "FeatureCollection" as const, features: [] },
       startEndFC: { type: "FeatureCollection" as const, features: [] },
     };
   }
 
-  // Exact extrusion height formula matching ThermalMapViewport.tsx
+  // Smooth extrusion height formula matching ThermalMapViewport.tsx
   const rawHeights = segs.map((seg, i) => {
     if (colorMode === "wind") {
       return Math.max(14, (6.5 - Math.min(6.0, seg.v_app_ms)) * 15);
@@ -227,15 +224,14 @@ function buildMapLibreData(
   const smoothR = Math.min(6, Math.max(2, Math.floor(n / 28)));
   const smoothH = smoothSeries(rawHeights, smoothR, 2);
 
-  // Boost ribbon width & height gracefully during unroll so 3D bars read clearly
-  const widthMul = 1 + unrollFactor * 0.6;
-  const heightMul = 1 + unrollFactor * 0.4;
-  const halfWidthDeg = 0.000125 * widthMul;
+  // On 400m tracks when rolled, suppress overlapping 3D ribbon walls; fade them in cleanly on unroll
+  const ribbonOpacity = isTrack ? Math.min(0.94, Math.max(0, (unrollFactor - 0.15) * 1.15)) : 0.94;
+  const widthMul = 1 + unrollFactor * 0.58;
+  const heightMul = (isTrack ? 0.55 + unrollFactor * 0.85 : 1 + unrollFactor * 0.4);
+  const halfWidthDeg = (isTrack ? 0.000075 : 0.000125) * widthMul;
 
   const lineFeatures: GeoFeature[] = [];
   const ribbonFeatures: GeoFeature[] = [];
-  const focusCoords: number[][] = [];
-  const hasFocus = Boolean(focusRange);
 
   for (let i = 0; i < n - 1; i++) {
     const [aLon, aLat] = morphOverride[i];
@@ -249,14 +245,12 @@ function buildMapLibreData(
       continue;
     }
 
-    const inFocus = !hasFocus || (i >= focusRange![0] && i <= focusRange![1]);
     const color = getWrappedSegmentColor(segs[i], i, colorMode, metrics);
-    const heightM = Math.max(12, (smoothH[i] ?? 26) * heightMul * (inFocus ? 1.15 : 0.45));
-    const opacity = inFocus ? 0.96 : 0.24;
+    const heightM = Math.max(8, (smoothH[i] ?? 26) * heightMul);
 
     lineFeatures.push({
       type: "Feature",
-      properties: { color, opacity },
+      properties: { color, opacity: 0.96 },
       geometry: {
         type: "LineString",
         coordinates: [
@@ -266,33 +260,30 @@ function buildMapLibreData(
       },
     });
 
-    const cosLat = Math.max(0.2, Math.cos((aLat * Math.PI) / 180));
-    const dx = (bLon - aLon) * cosLat;
-    const dy = bLat - aLat;
-    const len = Math.hypot(dx, dy) || 1e-6;
-    const nx = (-dy / len) * (halfWidthDeg / cosLat);
-    const ny = (dx / len) * halfWidthDeg;
+    if (ribbonOpacity > 0.02) {
+      const cosLat = Math.max(0.2, Math.cos((aLat * Math.PI) / 180));
+      const dx = (bLon - aLon) * cosLat;
+      const dy = bLat - aLat;
+      const len = Math.hypot(dx, dy) || 1e-6;
+      const nx = (-dy / len) * (halfWidthDeg / cosLat);
+      const ny = (dx / len) * halfWidthDeg;
 
-    ribbonFeatures.push({
-      type: "Feature",
-      properties: { color, baseM: 0, heightM, opacity },
-      geometry: {
-        type: "Polygon",
-        coordinates: [
-          [
-            [aLon - nx, aLat - ny],
-            [aLon + nx, aLat + ny],
-            [bLon + nx, bLat + ny],
-            [bLon - nx, bLat - ny],
-            [aLon - nx, aLat - ny],
+      ribbonFeatures.push({
+        type: "Feature",
+        properties: { color, baseM: 0, heightM, opacity: ribbonOpacity },
+        geometry: {
+          type: "Polygon",
+          coordinates: [
+            [
+              [aLon - nx, aLat - ny],
+              [aLon + nx, aLat + ny],
+              [bLon + nx, bLat + ny],
+              [bLon - nx, bLat - ny],
+              [aLon - nx, aLat - ny],
+            ],
           ],
-        ],
-      },
-    });
-
-    if (hasFocus && inFocus) {
-      focusCoords.push([aLon, aLat]);
-      if (i === focusRange![1] || i === n - 2) focusCoords.push([bLon, bLat]);
+        },
+      });
     }
   }
 
@@ -312,25 +303,13 @@ function buildMapLibreData(
   return {
     lineFC: { type: "FeatureCollection" as const, features: lineFeatures },
     ribbonFC: { type: "FeatureCollection" as const, features: ribbonFeatures },
-    focusFC: {
-      type: "FeatureCollection" as const,
-      features:
-        focusCoords.length >= 2
-          ? [
-              {
-                type: "Feature",
-                properties: { color: focusOutlineColor },
-                geometry: { type: "LineString", coordinates: focusCoords },
-              },
-            ]
-          : [],
-    },
     startEndFC: { type: "FeatureCollection" as const, features: startEndFeatures },
   };
 }
 
 /**
- * Crisp flat HeatRunner route SVG matching ShareableCardSection.tsx (used on Slides 1 & 8).
+ * Crisp flat HeatRunner route SVG matching ShareableCardSection.tsx (used on Slides 1 & 8)
+ * with a GPU stroke-draw reveal along the route path.
  */
 const FlatRouteCard: React.FC<{
   segments: DisplaySegment[];
@@ -349,6 +328,13 @@ const FlatRouteCard: React.FC<{
   replayKey,
   className = "",
 }) => {
+  const uid = useId().replace(/:/g, "");
+  const maskId = `hrReveal_${uid}`;
+
+  const prefersReduced =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
   const geom = useMemo(() => {
     const n = segments.length;
     if (n < 2) return null;
@@ -420,9 +406,22 @@ const FlatRouteCard: React.FC<{
     });
     const eleArea = `M16,${eleBottom} L${elePts.join(" L")} L${W - 16},${eleBottom} Z`;
 
-    const activePinIdx = pinIdx ?? metrics.peakEffortIdx;
+    const activePinIdx =
+      pinIdx ??
+      (colorMode === "hr" && metrics.hasHr
+        ? metrics.peakHrIdx
+        : colorMode === "pace"
+          ? metrics.peakPaceIdx
+          : metrics.peakEffortIdx);
     const pinPt = pts[Math.max(0, Math.min(n - 1, activePinIdx))];
-    const pinColor = "#f8521e";
+    const pinColor =
+      colorMode === "hr"
+        ? "#fb7185"
+        : colorMode === "pace"
+          ? "#facc15"
+          : colorMode === "wind"
+            ? "#38bdf8"
+            : "#f8521e";
 
     return {
       W,
@@ -440,73 +439,71 @@ const FlatRouteCard: React.FC<{
   if (!geom) return null;
 
   return (
-    <div className={`relative w-full h-full bg-[#0a0b0d] border border-white/15 overflow-hidden ${className}`}>
+    <div className={`relative w-full h-full bg-[#0a0b0d] overflow-hidden ${className}`}>
       <svg
         key={String(replayKey ?? colorMode)}
         viewBox={`0 0 ${geom.W} ${geom.H}`}
         className="w-full h-full block"
       >
         <defs>
-          <pattern id="hrCardGridV2" width="44" height="44" patternUnits="userSpaceOnUse">
-            <path d="M 44 0 L 0 0 0 44" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="1" />
-          </pattern>
+          <mask id={maskId}>
+            <motion.path
+              d={geom.fullPath}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth="22"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              initial={{ pathLength: prefersReduced ? 1 : 0 }}
+              animate={{ pathLength: 1 }}
+              transition={{ duration: 1.05, ease: WRAPPED_EASE }}
+            />
+          </mask>
         </defs>
-        <rect width={geom.W} height={geom.H} fill="url(#hrCardGridV2)" />
 
-        <path d={geom.eleArea} fill="rgba(228,218,173,0.12)" stroke="rgba(228,218,173,0.28)" strokeWidth="1" />
-        {geom.eleGain >= 10 && (
-          <text
-            x={geom.W - 18}
-            y={geom.H - 16}
-            textAnchor="end"
-            className="fill-[#e4daad]/75 font-mono-tech text-[11px] font-bold"
-          >
-            ↑ {geom.eleGain} m
-          </text>
-        )}
+        {/* Subtle ghost route track */}
+        <path
+          d={geom.fullPath}
+          fill="none"
+          stroke="rgba(255,255,255,0.08)"
+          strokeWidth="5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
 
-        <path d={geom.fullPath} fill="none" stroke="#040301" strokeWidth="13" strokeLinecap="round" strokeLinejoin="round" />
-        <path d={geom.fullPath} fill="none" stroke="rgba(255,255,255,0.34)" strokeWidth="8.5" strokeLinecap="round" strokeLinejoin="round" />
+        {/* Animated stroke-draw colored route */}
+        <g mask={`url(#${maskId})`}>
+          <path d={geom.fullPath} fill="none" stroke="#040301" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
+          {geom.coloredSegs.map((seg, i) => (
+            <line
+              key={i}
+              x1={seg.x1}
+              y1={seg.y1}
+              x2={seg.x2}
+              y2={seg.y2}
+              stroke={seg.color}
+              strokeWidth="5.5"
+              strokeLinecap="round"
+            />
+          ))}
+        </g>
 
-        {geom.coloredSegs.map((seg, i) => (
-          <line
-            key={i}
-            x1={seg.x1}
-            y1={seg.y1}
-            x2={seg.x2}
-            y2={seg.y2}
-            stroke={seg.color}
-            strokeWidth="5.4"
-            strokeLinecap="round"
-          />
-        ))}
-
-        <circle cx={geom.pts[0].x} cy={geom.pts[0].y} r="5.5" fill="#f5f5f3" stroke="#040301" strokeWidth="2.4" />
-        <circle
+        <circle cx={geom.pts[0].x} cy={geom.pts[0].y} r="5" fill="#f5f5f3" stroke="#040301" strokeWidth="2.2" />
+        <motion.circle
           cx={geom.pts[geom.pts.length - 1].x}
           cy={geom.pts[geom.pts.length - 1].y}
-          r="5.5"
+          r="5"
           fill="#f8521e"
           stroke="#040301"
-          strokeWidth="2.4"
+          strokeWidth="2.2"
+          initial={{ opacity: prefersReduced ? 1 : 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ duration: 0.25, delay: prefersReduced ? 0 : 0.85 }}
         />
-
-        <motion.circle
-          cx={geom.pinPt.x}
-          cy={geom.pinPt.y}
-          r="11"
-          fill="none"
-          stroke={geom.pinColor}
-          strokeWidth="2"
-          style={{ transformBox: "fill-box", transformOrigin: "center" }}
-          animate={{ scale: [0.85, 1.55, 0.85], opacity: [0.9, 0.1, 0.9] }}
-          transition={{ duration: 2.0, repeat: Infinity, ease: WRAPPED_EASE }}
-        />
-        <circle cx={geom.pinPt.x} cy={geom.pinPt.y} r="5.5" fill={geom.pinColor} stroke="#ffffff" strokeWidth="2.4" />
       </svg>
 
       {pinLabel && (
-        <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 bg-[#0a0b0d]/90 border border-white/20 font-mono-tech text-[11px] font-bold text-white">
+        <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 bg-[#0a0b0d]/90 font-mono-tech text-[11px] font-bold text-white">
           {pinLabel}
         </div>
       )}
@@ -624,17 +621,16 @@ const WindFlowOverlay: React.FC<{
 
 /**
  * Real MapLibre GL 3D dark route map with reliable Start -> Finish unroll morph,
- * close cinematic camera zoom onto highlights, focus dimming/outlining, live wind
- * streamlines, and projected sharp callout pins.
+ * context-preserving camera zooms, track-safe rendering, live wind streamlines,
+ * and clamped projected callout pins.
  */
 const LiveMapLibreRoute: React.FC<{
   segments: DisplaySegment[];
   unrollSegments?: DisplaySegment[] | null;
   unrolled?: boolean;
+  isTrack?: boolean;
   metrics: WrappedSegmentMetrics;
   colorMode: WrappedColorMode;
-  focusRange?: [number, number] | null;
-  focusOutlineColor?: string;
   markers?: WrappedMapMarker[];
   focusCamera?: WrappedFocusCamera | null;
   windFlow?: { fromDeg: number; speedMs: number; tint?: string } | null;
@@ -644,10 +640,9 @@ const LiveMapLibreRoute: React.FC<{
   segments,
   unrollSegments = null,
   unrolled = false,
+  isTrack = false,
   metrics,
   colorMode,
-  focusRange = null,
-  focusOutlineColor = "#ffffff",
   markers = [],
   focusCamera = null,
   windFlow = null,
@@ -678,23 +673,24 @@ const LiveMapLibreRoute: React.FC<{
   const morphCoordsRef = useRef<Array<[number, number]>>(rolledCoords);
   const markersRef = useRef(markers);
   markersRef.current = markers;
-  const focusRangeRef = useRef(focusRange);
-  focusRangeRef.current = focusRange;
-  const focusOutlineRef = useRef(focusOutlineColor);
-  focusOutlineRef.current = focusOutlineColor;
   const colorModeRef = useRef(colorMode);
   colorModeRef.current = colorMode;
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
+  const isTrackRef = useRef(isTrack);
+  isTrackRef.current = isTrack;
+  const unrolledRef = useRef(unrolled);
+  unrolledRef.current = unrolled;
 
   const syncProjectedMarkers = useCallback(() => {
     const map = mapRef.current;
+    const el = containerRef.current;
     const list = markersRef.current;
     const coords = morphCoordsRef.current;
-    if (!map || list.length === 0 || coords.length === 0) {
+    if (!map || !el || list.length === 0 || coords.length === 0) {
       setProjectedMarkers([]);
       return;
     }
+    const w = el.clientWidth || 1;
+    const h = el.clientHeight || 1;
     const next = list.map((m) => {
       const idx = Math.max(0, Math.min(coords.length - 1, m.idx));
       const pt = coords[idx];
@@ -702,7 +698,13 @@ const LiveMapLibreRoute: React.FC<{
         return { ...m, x: -999, y: -999, visible: false };
       }
       const px = map.project(pt);
-      return { ...m, x: px.x, y: px.y, visible: true };
+      const inView = px.x >= -24 && px.x <= w + 24 && px.y >= 28 && px.y <= h - 72;
+      if (!inView) {
+        return { ...m, x: -999, y: -999, visible: false };
+      }
+      const clampedX = Math.max(76, Math.min(w - 76, px.x));
+      const clampedY = Math.max(54, Math.min(h - 92, px.y));
+      return { ...m, x: clampedX, y: clampedY, visible: true };
     });
     setProjectedMarkers(next);
   }, []);
@@ -717,15 +719,13 @@ const LiveMapLibreRoute: React.FC<{
         segments,
         metrics,
         colorModeRef.current,
-        focusRangeRef.current,
-        focusOutlineRef.current,
         coords,
-        factor
+        factor,
+        isTrackRef.current
       );
       try {
         (map.getSource("w-line") as GeoJSONSource | undefined)?.setData(data.lineFC as GeoDataArg);
         (map.getSource("w-ribbon") as GeoJSONSource | undefined)?.setData(data.ribbonFC as GeoDataArg);
-        (map.getSource("w-focus") as GeoJSONSource | undefined)?.setData(data.focusFC as GeoDataArg);
         (map.getSource("w-se") as GeoJSONSource | undefined)?.setData(data.startEndFC as GeoDataArg);
       } catch {
         // ignore source update during unmount
@@ -744,17 +744,16 @@ const LiveMapLibreRoute: React.FC<{
     morphCoordsRef.current = rolledCoords.slice();
     setStyleReady(false);
 
-    const initBounds = computeSegBounds(rolledCoords);
+    const initBounds = computeSegBounds(rolledCoords, undefined, isTrackRef.current);
     if (!initBounds) return;
 
     const initData = buildMapLibreData(
       segments,
       metrics,
       colorModeRef.current,
-      focusRangeRef.current,
-      focusOutlineRef.current,
       rolledCoords,
-      0
+      0,
+      isTrackRef.current
     );
 
     let map: MapLibreMap | null = null;
@@ -786,7 +785,6 @@ const LiveMapLibreRoute: React.FC<{
           },
           "w-line": { type: "geojson", data: initData.lineFC as GeoDataArg },
           "w-ribbon": { type: "geojson", data: initData.ribbonFC as GeoDataArg },
-          "w-focus": { type: "geojson", data: initData.focusFC as GeoDataArg },
           "w-se": { type: "geojson", data: initData.startEndFC as GeoDataArg },
         },
         layers: [
@@ -816,30 +814,8 @@ const LiveMapLibreRoute: React.FC<{
             layout: { "line-cap": "round", "line-join": "round" },
             paint: {
               "line-color": ["get", "color"],
-              "line-width": 5,
+              "line-width": 5.2,
               "line-opacity": ["get", "opacity"],
-            },
-          },
-          {
-            id: "w-focus-glow",
-            type: "line",
-            source: "w-focus",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": ["get", "color"],
-              "line-width": 22,
-              "line-opacity": 0.62,
-            },
-          },
-          {
-            id: "w-focus-line",
-            type: "line",
-            source: "w-focus",
-            layout: { "line-cap": "round", "line-join": "round" },
-            paint: {
-              "line-color": "#ffffff",
-              "line-width": 5,
-              "line-opacity": 0.98,
             },
           },
           {
@@ -879,9 +855,9 @@ const LiveMapLibreRoute: React.FC<{
         bounds: initBounds,
         fitBoundsOptions: {
           padding: { top: 64, bottom: 132, left: 48, right: 48 },
-          pitch: 50,
+          pitch: isTrackRef.current ? 38 : 50,
           bearing: -14,
-          maxZoom: 15.6,
+          maxZoom: isTrackRef.current ? 17.6 : 15.6,
         },
         attributionControl: false,
         dragRotate: true,
@@ -895,6 +871,7 @@ const LiveMapLibreRoute: React.FC<{
         }
       };
       map.on("move", syncProjectedMarkers);
+      map.on("resize", syncProjectedMarkers);
       map.on("styledata", markReady);
       map.on("load", markReady);
       map.on("error", () => {});
@@ -915,13 +892,13 @@ const LiveMapLibreRoute: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [segments]);
 
-  // Re-push colors / focus highlights / pins whenever state updates
+  // Re-push colors & pins whenever state updates
   useEffect(() => {
     if (!styleReady) return;
     pushSources(morphCoordsRef.current, morphFactorRef.current);
-  }, [styleReady, colorMode, focusRange, focusOutlineColor, markers, pushSources]);
+  }, [styleReady, colorMode, markers, isTrack, pushSources]);
 
-  // Smooth staggered Start -> Finish UNROLL morph animation (guaranteed to run after styleReady!)
+  // Smooth staggered Start -> Finish UNROLL morph animation (captures current coords to avoid mid-morph snap!)
   useEffect(() => {
     const map = mapRef.current;
     if (!styleReady || !map) return;
@@ -935,29 +912,31 @@ const LiveMapLibreRoute: React.FC<{
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
-    const targetBounds = computeSegBounds(unrolled ? unrolledCoords : rolledCoords);
+    const fromCoords = morphCoordsRef.current.slice();
+    const destCoords = unrolled ? unrolledCoords : rolledCoords;
+
+    const targetBounds = computeSegBounds(destCoords, undefined, isTrackRef.current);
     if (targetBounds) {
       map.fitBounds(targetBounds, {
         padding: unrolled
           ? { top: 68, bottom: 136, left: 36, right: 36 }
           : { top: 64, bottom: 132, left: 48, right: 48 },
-        pitch: unrolled ? 54 : 50,
+        pitch: unrolled ? 54 : isTrackRef.current ? 38 : 50,
         bearing: unrolled ? 0 : -14,
-        maxZoom: 15.6,
+        maxZoom: !unrolled && isTrackRef.current ? 17.6 : 15.6,
         duration: prefersReduced ? 0 : 1200,
       });
     }
 
     const applyAt = (tGlobal: number) => {
-      const n = rolledCoords.length;
+      const n = destCoords.length;
       const next = new Array<[number, number]>(n);
       for (let i = 0; i < n; i++) {
         const order = unrolled ? i / Math.max(1, n - 1) : 1 - i / Math.max(1, n - 1);
-        const localT = easeOutCubicLocal((tGlobal - order * 0.36) / 0.64);
-        const mix = unrolled ? localT : 1 - localT;
+        const localT = easeOutCubicLocal((tGlobal - order * 0.34) / 0.66);
         next[i] = [
-          rolledCoords[i][0] + (unrolledCoords[i][0] - rolledCoords[i][0]) * mix,
-          rolledCoords[i][1] + (unrolledCoords[i][1] - rolledCoords[i][1]) * mix,
+          fromCoords[i][0] + (destCoords[i][0] - fromCoords[i][0]) * localT,
+          fromCoords[i][1] + (destCoords[i][1] - fromCoords[i][1]) * localT,
         ];
       }
       morphCoordsRef.current = next;
@@ -968,6 +947,7 @@ const LiveMapLibreRoute: React.FC<{
 
     if (prefersReduced) {
       applyAt(1);
+      morphFactorRef.current = target;
       return;
     }
 
@@ -987,26 +967,28 @@ const LiveMapLibreRoute: React.FC<{
     };
   }, [styleReady, unrolled, unrolledCoords, rolledCoords, pushSources]);
 
-  // Smooth dramatic camera zoom into focused stretch / peak
+  // Smooth camera zoom into focused stretch / peak (resolves against target unrolled/rolled geometry so it NEVER fights morph!)
   useEffect(() => {
     const map = mapRef.current;
     if (!styleReady || !map || !focusCamera) return;
-    const coords = morphCoordsRef.current;
+    const coords = unrolledRef.current ? unrolledCoords : rolledCoords;
     if (coords.length < 2) return;
 
     const prefersReduced =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     const duration = prefersReduced ? 0 : focusCamera.duration ?? 1100;
+    const trackMode = isTrackRef.current && !unrolledRef.current;
+    const defaultMaxZoom = trackMode ? 17.6 : 15.6;
 
     if (focusCamera.fitAll) {
-      const b = computeSegBounds(coords);
+      const b = computeSegBounds(coords, undefined, trackMode);
       if (b) {
         map.fitBounds(b, {
           padding: focusCamera.padding ?? { top: 64, bottom: 132, left: 46, right: 46 },
-          pitch: focusCamera.pitch ?? 50,
-          bearing: focusCamera.bearing ?? 0,
-          maxZoom: focusCamera.maxZoom ?? 15.6,
+          pitch: focusCamera.pitch ?? (trackMode ? 38 : 50),
+          bearing: focusCamera.bearing ?? (unrolledRef.current ? 0 : -14),
+          maxZoom: focusCamera.maxZoom ?? defaultMaxZoom,
           duration,
         });
       }
@@ -1014,13 +996,13 @@ const LiveMapLibreRoute: React.FC<{
     }
 
     if (focusCamera.range) {
-      const b = computeSegBounds(coords, focusCamera.range);
+      const b = computeSegBounds(coords, focusCamera.range, trackMode);
       if (b) {
         map.fitBounds(b, {
           padding: focusCamera.padding ?? { top: 76, bottom: 138, left: 56, right: 56 },
-          pitch: focusCamera.pitch ?? 54,
+          pitch: focusCamera.pitch ?? (trackMode ? 42 : 54),
           bearing: focusCamera.bearing ?? -16,
-          maxZoom: focusCamera.maxZoom ?? 15.8,
+          maxZoom: focusCamera.maxZoom ?? (trackMode ? 17.8 : 15.8),
           duration,
         });
       }
@@ -1030,18 +1012,18 @@ const LiveMapLibreRoute: React.FC<{
     if (focusCamera.idx != null) {
       const i = Math.max(0, Math.min(coords.length - 1, focusCamera.idx));
       const pad = Math.max(5, Math.floor(coords.length * 0.1));
-      const b = computeSegBounds(coords, [i - pad, i + pad]);
+      const b = computeSegBounds(coords, [i - pad, i + pad], trackMode);
       if (b) {
         map.fitBounds(b, {
           padding: focusCamera.padding ?? { top: 76, bottom: 138, left: 56, right: 56 },
-          pitch: focusCamera.pitch ?? 54,
+          pitch: focusCamera.pitch ?? (trackMode ? 42 : 54),
           bearing: focusCamera.bearing ?? -16,
-          maxZoom: focusCamera.maxZoom ?? 15.8,
+          maxZoom: focusCamera.maxZoom ?? (trackMode ? 17.8 : 15.8),
           duration,
         });
       }
     }
-  }, [styleReady, focusCamera]);
+  }, [styleReady, focusCamera, unrolledCoords, rolledCoords]);
 
   if (webglFailed) {
     return (
@@ -1115,11 +1097,10 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
   segments,
   unrollSegments = null,
   unrolled = false,
+  isTrack = false,
   metrics,
   colorMode,
   variant,
-  focusRange = null,
-  focusOutlineColor = "#ffffff",
   pinIdx = null,
   pinLabel,
   markers,
@@ -1135,10 +1116,9 @@ export const WrappedRouteMap: React.FC<WrappedRouteMapProps> = ({
         segments={segments}
         unrollSegments={unrollSegments}
         unrolled={unrolled}
+        isTrack={isTrack}
         metrics={metrics}
         colorMode={colorMode}
-        focusRange={focusRange}
-        focusOutlineColor={focusOutlineColor}
         markers={markers}
         focusCamera={focusCamera}
         windFlow={windFlow}
