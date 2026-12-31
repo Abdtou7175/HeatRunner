@@ -200,7 +200,7 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       bg: "#f15007",
       waveA: "#090909",
       waveB: "#090909",
-      intensity: 0.045,
+      intensity: 0,
       isLight: true,
       durationSec: 4.8,
       render: (d) => <SlideIntro data={d} dateLabel={dateLabel} />,
@@ -333,12 +333,12 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
     if (insights.vo2.current != null) {
       deck.push({
         id: "cardio",
-        bg: "#f5f2eb",
-        waveA: "#090909",
-        waveB: "#f15007",
-        intensity: 0.035,
+        bg: "#f7f5f0",
+        waveA: "#f15007",
+        waveB: "#e4daad",
+        intensity: 0.04,
         isLight: true,
-        durationSec: 4.8,
+        durationSec: 5.0,
         render: (d) => <SlideCardio data={d} acclimReport={acclimReport} />,
       });
     }
