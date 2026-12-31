@@ -5,7 +5,6 @@ import type {
   HeatAcclimatizationReport,
   SimulateResponse,
 } from "../types/telemetry";
-import { computeHeatPaceAnalysis } from "./heatInsights";
 
 export type RaceDistanceKey = "5k" | "10k" | "21k" | "42k";
 
@@ -100,7 +99,8 @@ function solveDanielsTimeSec(vdot: number, distanceM: number): number {
 }
 
 /**
- * Heat-adjusted cool flat running speed from WBGT + elevation gain.
+ * Conservative heat- and grade-adjusted cool flat speed.
+ * Uses restrained caps so easy runs in warm or hilly weather are never inflated into phantom race paces.
  */
 function computeCoolFlatSpeedMs(
   speedMs: number,
@@ -109,18 +109,61 @@ function computeCoolFlatSpeedMs(
   distanceKm: number
 ): number {
   const baseSpeed = Math.max(1.2, speedMs);
-  // Heat adjustment above 14C WBGT (~0.42% slower per degree C, capped at 18%)
+  // Meaningful heat drag starts above ~16C WBGT (~0.28% per C, capped at 8.5%)
   const heatFactor =
-    wbgtC != null && Number.isFinite(wbgtC) && wbgtC > 14
-      ? Math.min(0.18, (wbgtC - 14) * 0.0042)
+    wbgtC != null && Number.isFinite(wbgtC) && wbgtC > 16
+      ? Math.min(0.085, (wbgtC - 16) * 0.0028)
       : 0;
-  // Gentle grade-adjusted boost for hilly courses (avg positive grade * ~2.6, capped at 8%)
+  // Conservative positive-grade adjustment (capped at 4.5%)
   const avgUpGrade =
     eleGainM != null && Number.isFinite(eleGainM) && distanceKm > 0.5
       ? Math.max(0, eleGainM / (distanceKm * 1000))
       : 0;
-  const gradeFactor = Math.min(0.08, avgUpGrade * 2.6);
+  const gradeFactor = Math.min(0.045, avgUpGrade * 1.8);
   return baseSpeed * (1 + heatFactor + gradeFactor);
+}
+
+/**
+ * Maps a training run's relative intensity (%HRmax or workout tag) to a bounded
+ * race-equivalent multiplier on top of raw pace-floor VDOT.
+ * Never extrapolates wildly from low-HR easy jogs (capped at 1.13x per Daniels E-pace ratios).
+ */
+function computeEffortFactor(
+  avgHr: number | null,
+  estHrMaxBpm: number,
+  workoutType: number | null,
+  isRace: boolean
+): { factor: number; weight: number } {
+  if (isRace) {
+    return { factor: 1.0, weight: 2.2 };
+  }
+  if (avgHr != null && Number.isFinite(avgHr) && avgHr >= 105 && estHrMaxBpm >= 155) {
+    const pctMax = avgHr / estHrMaxBpm;
+    if (pctMax >= 0.91) {
+      return { factor: 1.015, weight: 1.6 };
+    }
+    if (pctMax >= 0.86) {
+      // Threshold / tempo zone: 1.015 at 91% down to 1.055 at 86%
+      const t = (0.91 - pctMax) / 0.05;
+      return { factor: 1.015 + t * 0.04, weight: 1.4 };
+    }
+    if (pctMax >= 0.8) {
+      // Steady aerobic / marathon pace zone: 1.055 at 86% down to 1.095 at 80%
+      const t = (0.86 - pctMax) / 0.06;
+      return { factor: 1.055 + t * 0.04, weight: 1.05 };
+    }
+    if (pctMax >= 0.73) {
+      // Easy aerobic zone: 1.095 at 80% down to 1.13 at 73%
+      const t = (0.8 - pctMax) / 0.07;
+      return { factor: 1.095 + t * 0.035, weight: 0.72 };
+    }
+    // Very low HR (< 73% HRmax) can reflect recovery jogs or optical dropouts: keep low weight
+    return { factor: 1.1, weight: 0.35 };
+  }
+  if (workoutType === 3) {
+    return { factor: 1.04, weight: 0.9 };
+  }
+  return { factor: 1.065, weight: 0.75 };
 }
 
 export function formatRaceTime(totalSec: number): string {
@@ -181,6 +224,46 @@ interface RunningEffortSample {
   vo2IsRace: boolean;
 }
 
+/**
+ * Computes a trimmed upper-band weighted mean (skips the extreme top fraction to reject
+ * isolated GPS spikes, then averages the next band of weighted performances).
+ */
+function trimmedUpperWeightedMean(
+  entries: Array<{ value: number; weight: number }>,
+  skipTopFrac: number,
+  takeBandFrac: number
+): number | null {
+  if (entries.length === 0) return null;
+  const sorted = entries.slice().sort((a, b) => b.value - a.value);
+  const totalW = sorted.reduce((s, e) => s + e.weight, 0);
+  if (totalW <= 0) return null;
+
+  // Only trim top extreme when we have enough samples to distinguish a GPS glitch from real fitness
+  const skipW = entries.length >= 6 ? totalW * skipTopFrac : 0;
+  const takeW = Math.max(0.4, totalW * takeBandFrac);
+
+  let seenW = 0;
+  let accW = 0;
+  let accV = 0;
+
+  for (const e of sorted) {
+    const startW = seenW;
+    const endW = seenW + e.weight;
+    seenW = endW;
+
+    const overlapStart = Math.max(startW, skipW);
+    const overlapEnd = Math.min(endW, skipW + takeW);
+    const take = Math.max(0, overlapEnd - overlapStart);
+    if (take > 0) {
+      accW += take;
+      accV += e.value * take;
+    }
+    if (seenW >= skipW + takeW) break;
+  }
+
+  return accW > 0 ? accV / accW : sorted[0].value;
+}
+
 function evaluateSnapshot(params: {
   refDateIso: string;
   ctl: number;
@@ -199,8 +282,15 @@ function evaluateSnapshot(params: {
   let longRuns24Plus180d = 0;
   let longRuns28Plus2y = 0;
 
-  // Track recency-weighted performance VDOT candidates
-  const perfCandidates: Array<{ vdot: number; weight: number; isRace: boolean }> = [];
+  // Distance-weighted mean cool-flat training pace over last 90 days for Tanda (2011) marathon cross-check
+  let tandaDistKm90d = 0;
+  let tandaTimeSec90d = 0;
+  let tandaRuns90d = 0;
+
+  const paceImpliedCandidates: Array<{ value: number; weight: number }> = [];
+  const paceFloorCandidates: Array<{ value: number; weight: number }> = [];
+  let bestRecentRaceVdot: number | null = null;
+  let bestRecentRaceDecay = 1.0;
 
   for (const r of runs) {
     if (r.distanceKm < 1.2 || r.durationMin < 5) continue;
@@ -222,135 +312,172 @@ function evaluateSnapshot(params: {
       km90d += r.distanceKm;
     }
 
-    // Implied race-equivalent VDOT from speed + heat + hills
-    if (r.distanceKm >= 2.5 && r.durationMin >= 10) {
+    // Proven speed evidence from runs in the last 365 days (excluding walks & GPS anomalies)
+    if (
+      ageDays <= 365 &&
+      r.distanceKm >= 2.5 &&
+      r.durationMin >= 10 &&
+      r.avgSpeedMs >= 1.65 &&
+      r.avgSpeedMs <= 6.2
+    ) {
       const coolFlatSpeed = computeCoolFlatSpeedMs(
         r.avgSpeedMs,
         r.wbgtC,
         r.elevationGainM,
         r.distanceKm
       );
+
+      if (ageDays <= 90 && coolFlatSpeed >= 1.85) {
+        tandaDistKm90d += r.distanceKm;
+        tandaTimeSec90d += (r.distanceKm * 1000) / coolFlatSpeed;
+        tandaRuns90d += 1;
+      }
+
       const vMPerMin = coolFlatSpeed * 60;
       const vo2Cost = danielsVo2Cost(vMPerMin);
       const frac = danielsRaceFraction(r.durationMin);
       const paceFloorVdot = vo2Cost / Math.max(0.55, frac);
 
-      // Estimate effort intensity from HR if present so easy runs aren't treated as all-out races
-      let hrBoostedVdot = paceFloorVdot;
-      const isRace = r.vo2IsRace || r.workoutType === 1;
-      if (!isRace && r.avgHr != null && r.avgHr >= 105 && estHrMaxBpm >= 155) {
-        const pctHrr = Math.max(
-          0.55,
-          Math.min(0.99, (r.avgHr - 55) / Math.max(70, estHrMaxBpm - 55))
-        );
-        // Submax runs at e.g. 78% HRR imply higher max aerobic speed than raw pace floor
-        if (pctHrr >= 0.65 && pctHrr <= 0.94) {
-          const hrAdjusted = vo2Cost / Math.max(0.62, Math.min(0.98, pctHrr * 1.03));
-          // Cap submax extrapolation conservatively so easy-run HR noise can't inflate VDOT
-          hrBoostedVdot = Math.min(paceFloorVdot * 1.18, hrAdjusted);
+      if (Number.isFinite(paceFloorVdot) && paceFloorVdot >= 22 && paceFloorVdot <= 82) {
+        const isRace = r.vo2IsRace || r.workoutType === 1;
+        const effort = computeEffortFactor(r.avgHr, estHrMaxBpm, r.workoutType, isRace);
+        const paceImpliedVdot = Math.min(82, paceFloorVdot * effort.factor);
+
+        // 95-day recency half-life + duration reliability weight
+        const recencyW = Math.exp((-Math.LN2 * ageDays) / 95);
+        const durW = Math.min(1.4, Math.max(0.65, r.durationMin / 32));
+        const totalW = recencyW * effort.weight * durW;
+
+        paceImpliedCandidates.push({ value: paceImpliedVdot, weight: totalW });
+        paceFloorCandidates.push({ value: paceFloorVdot, weight: recencyW * durW });
+
+        if (isRace && ageDays <= 150) {
+          const raceDecay = ageDays <= 45 ? 0.99 : Math.max(0.955, 0.99 - ((ageDays - 45) / 105) * 0.035);
+          if (bestRecentRaceVdot == null || paceFloorVdot * raceDecay > bestRecentRaceVdot * bestRecentRaceDecay) {
+            bestRecentRaceVdot = paceFloorVdot;
+            bestRecentRaceDecay = raceDecay;
+          }
         }
       }
-
-      const candidateVdot =
-        r.runVo2Est != null && Number.isFinite(r.runVo2Est)
-          ? Math.max(paceFloorVdot, r.runVo2Est * 0.6 + hrBoostedVdot * 0.4)
-          : Math.max(paceFloorVdot, hrBoostedVdot);
-
-      if (Number.isFinite(candidateVdot) && candidateVdot >= 24 && candidateVdot <= 84) {
-        // Exponential recency weight (90-day half-life) + race/workout boost
-        const recencyW = Math.exp((-Math.LN2 * ageDays) / 95);
-        const typeW = isRace ? 2.4 : r.workoutType === 3 ? 1.5 : r.distanceKm >= 8 ? 1.15 : 0.85;
-        perfCandidates.push({
-          vdot: candidateVdot,
-          weight: recencyW * typeW,
-          isRace,
-        });
-      }
     }
   }
 
-  // Compute top-tier recency-weighted performance VDOT (top 25% of weighted efforts)
-  let perfVdot: number | null = null;
-  let bestRecentRaceVdot: number | null = null;
-  if (perfCandidates.length > 0) {
-    const sorted = perfCandidates.slice().sort((a, b) => b.vdot - a.vdot);
-    const totalW = sorted.reduce((s, c) => s + c.weight, 0);
-    const targetW = Math.max(0.5, totalW * 0.25);
-    let accW = 0;
-    let accV = 0;
-    for (const c of sorted) {
-      const take = Math.min(c.weight, Math.max(0, targetW - accW));
-      if (take <= 0) break;
-      accW += take;
-      accV += c.vdot * take;
-    }
-    if (accW > 0) perfVdot = accV / accW;
+  // Training volume & long-run durability metrics
+  const weekly90d = km90d / (90 / 7);
+  const weekly365d = km365d / (365 / 7);
+  const blendedWeeklyKm = weekly90d * 0.68 + weekly365d * 0.32;
+  const effectiveLongestKm = Math.max(longest180dKm, longest2yKm * 0.82);
 
-    const recentRaces = sorted.filter((c) => c.isRace && c.weight >= 0.35);
-    if (recentRaces.length > 0) {
-      bestRecentRaceVdot = recentRaces[0].vdot;
-    }
-  }
+  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
-  // Blend VO2 envelope curve with 2Y performance VDOT
+  // Proven pace VDOT from actual sustained running speeds (trimmed upper 76th-96th percentile band)
+  const provenPaceVdot = trimmedUpperWeightedMean(paceImpliedCandidates, 0.04, 0.2);
+  // Pure speed floor (zero HR adjustment) used as an anti-hallucination guardrail
+  const provenPaceFloorRef = trimmedUpperWeightedMean(paceFloorCandidates, 0.04, 0.14);
+
+  // Calibrate HR-extrapolated VO2max envelope to Effective Race VDOT (Runalyze / Daniels economy gap):
+  // Upper-envelope HR VO2max typically overstates recreational racing VDOT by 9%-18% depending on volume.
+  const vo2EconomyRatio = 0.82 + 0.09 * clamp01(blendedWeeklyKm / 85);
+  const calibratedVo2Vdot =
+    vo2CurveVal != null && Number.isFinite(vo2CurveVal)
+      ? vo2CurveVal * vo2EconomyRatio
+      : null;
+
   let baseVdot: number;
-  if (vo2CurveVal != null && perfVdot != null) {
-    const clampedPerf = Math.max(vo2CurveVal - 4.5, Math.min(vo2CurveVal + 4.0, perfVdot));
-    baseVdot = vo2CurveVal * 0.72 + clampedPerf * 0.28;
-  } else if (vo2CurveVal != null) {
-    baseVdot = vo2CurveVal;
-  } else if (perfVdot != null) {
-    baseVdot = perfVdot;
+  if (provenPaceVdot != null && calibratedVo2Vdot != null) {
+    // Anchor primarily to actual running speeds; calibrated VO2max refines economy & daily sensitivity
+    const clampedVo2 = Math.max(
+      provenPaceVdot - 5.0,
+      Math.min(provenPaceVdot + 4.5, calibratedVo2Vdot)
+    );
+    const paceWeight = paceImpliedCandidates.length >= 4 ? 0.68 : 0.45;
+    baseVdot = provenPaceVdot * paceWeight + clampedVo2 * (1 - paceWeight);
+  } else if (provenPaceVdot != null) {
+    baseVdot = provenPaceVdot;
+  } else if (calibratedVo2Vdot != null) {
+    baseVdot = calibratedVo2Vdot;
   } else {
     return null;
   }
 
-  if (bestRecentRaceVdot != null && bestRecentRaceVdot > baseVdot) {
-    baseVdot = Math.max(baseVdot, bestRecentRaceVdot * 0.985);
+  // Respect an actual verified recent race result if faster than training estimates
+  if (bestRecentRaceVdot != null) {
+    baseVdot = Math.max(baseVdot, bestRecentRaceVdot * bestRecentRaceDecay);
   }
 
-  // Continuous aerobic-base economy refinement from Banister CTL (42-day chronic load)
-  const ctlRefinement = Math.max(-1.4, Math.min(1.6, (ctl - 38) * 0.036));
-  const effectiveVdot = Math.max(25, Math.min(84, baseVdot + ctlRefinement));
+  // Hard reality guardrail: without a verified faster race, never predict wildly faster than
+  // the runner's actual sustained speeds in training (1.135x covers full easy-to-race gap)
+  if (
+    paceFloorCandidates.length >= 5 &&
+    provenPaceFloorRef != null &&
+    bestRecentRaceVdot == null
+  ) {
+    baseVdot = Math.min(baseVdot, provenPaceFloorRef * 1.135);
+  }
 
-  // Endurance & durability profile from 2-year volume and long-run depth
-  const weekly90d = km90d / (90 / 7);
-  const weekly365d = km365d / (365 / 7);
-  const blendedWeeklyKm = weekly90d * 0.68 + weekly365d * 0.32;
-  const effectiveLongestKm = Math.max(longest180dKm, longest2yKm * 0.85);
+  // Subtle chronic training load refinement so daily progression moves smoothly without inflating race pace
+  const ctlRefinement = Math.max(-0.6, Math.min(0.6, (ctl - 40) * 0.02));
+  const effectiveVdot = Math.max(24, Math.min(82, baseVdot + ctlRefinement));
 
-  const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+  // 1) Calibrated 5K anchor time
+  const ready5k = clamp01(blendedWeeklyKm / 25) * 0.55 + clamp01(ctl / 28) * 0.45;
+  const t5k = Math.round(
+    solveDanielsTimeSec(effectiveVdot, 5000) * (1.0 + (1 - ready5k) * 0.015)
+  );
 
-  // Readiness indices [0..1] for each endurance demand
-  const base5kReady = clamp01(blendedWeeklyKm / 20) * 0.5 + clamp01(ctl / 22) * 0.5;
-  const base10kReady =
-    clamp01(blendedWeeklyKm / 30) * 0.45 +
-    clamp01(effectiveLongestKm / 10) * 0.25 +
-    clamp01(ctl / 30) * 0.3;
-  const baseHalfReady =
-    clamp01(blendedWeeklyKm / 48) * 0.42 +
-    clamp01(effectiveLongestKm / 18) * 0.28 +
-    clamp01(longRuns16Plus180d / 4) * 0.14 +
-    clamp01(ctl / 42) * 0.16;
-  const baseMaraReady =
-    clamp01(blendedWeeklyKm / 72) * 0.4 +
-    clamp01(effectiveLongestKm / 30) * 0.26 +
-    clamp01((longRuns24Plus180d + longRuns28Plus2y * 0.5) / 4) * 0.18 +
-    clamp01(ctl / 58) * 0.16;
+  // 2) Mileage- & long-run-dependent Riegel fatigue exponents (Vickers & Vertosick 2016 + Runalyze Marathon Shape)
+  const ready10k =
+    clamp01(blendedWeeklyKm / 45) * 0.6 +
+    clamp01(effectiveLongestKm / 14) * 0.25 +
+    clamp01(ctl / 40) * 0.15;
+  const k10k = 1.095 - ready10k * 0.035; // [1.060 .. 1.095]
 
-  // Distance-specific fatigue multiplier applied on top of pure Daniels-Gilbert curve
-  const fatigueMult: Record<RaceDistanceKey, number> = {
-    "5k": 1.0 + (1 - base5kReady) * 0.016,
-    "10k": 1.0 + (1 - base10kReady) * 0.032,
-    "21k": 1.005 + (1 - baseHalfReady) * 0.072,
-    "42k": 1.012 + (1 - baseMaraReady) * 0.135,
-  };
+  const readyHalf =
+    clamp01(blendedWeeklyKm / 65) * 0.48 +
+    clamp01(effectiveLongestKm / 21) * 0.28 +
+    clamp01(longRuns16Plus180d / 5) * 0.12 +
+    clamp01(ctl / 52) * 0.12;
+  const k21k = 1.132 - readyHalf * 0.066; // [1.066 .. 1.132]
+
+  const readyMara =
+    clamp01(blendedWeeklyKm / 95) * 0.46 +
+    clamp01(effectiveLongestKm / 33) * 0.26 +
+    clamp01((longRuns24Plus180d + longRuns28Plus2y * 0.45) / 5) * 0.18 +
+    clamp01(ctl / 70) * 0.1;
+  const k42k = 1.168 - readyMara * 0.096; // [1.072 .. 1.168]
+
+  let t10k = Math.round(t5k * Math.pow(10000 / 5000, k10k));
+  let t21k = Math.round(t5k * Math.pow(21097.5 / 5000, k21k));
+  let t42k = Math.round(t5k * Math.pow(42195 / 5000, k42k));
+
+  // 3) Tanda (2011) empirical marathon training-log cross-check when 90d volume & pace history are solid
+  if (tandaRuns90d >= 6 && tandaDistKm90d > 20 && blendedWeeklyKm >= 20) {
+    const meanTrainPaceSecKm = tandaTimeSec90d / tandaDistKm90d;
+    const tandaBaseSecKm =
+      17.1 + 140.0 * Math.exp(-0.0053 * blendedWeeklyKm) + 0.55 * meanTrainPaceSecKm;
+    // Tanda's cohort completed marathon long runs (~28-32 km); add durability fade if longest run is shorter
+    const missingLongRunPenalty =
+      effectiveLongestKm < 28
+        ? 1.0 + clamp01((28 - effectiveLongestKm) / 20) * 0.075
+        : 1.0;
+    const t42kTanda = Math.round(tandaBaseSecKm * 42.195 * missingLongRunPenalty);
+    const boundedTanda = Math.max(
+      Math.round(t42k * 0.92),
+      Math.min(Math.round(t42k * 1.12), t42kTanda)
+    );
+    t42k = Math.round(t42k * 0.75 + boundedTanda * 0.25);
+  }
+
+  // Enforce realistic physiological pace slowdown with distance
+  t10k = Math.max(t10k, Math.round(t5k * 2.045));
+  t21k = Math.max(t21k, Math.round(t10k * 2.165));
+  t42k = Math.max(t42k, Math.round(t21k * 2.085));
 
   const timesSec: Record<RaceDistanceKey, number> = {
-    "5k": Math.round(solveDanielsTimeSec(effectiveVdot, 5000) * fatigueMult["5k"]),
-    "10k": Math.round(solveDanielsTimeSec(effectiveVdot, 10000) * fatigueMult["10k"]),
-    "21k": Math.round(solveDanielsTimeSec(effectiveVdot, 21097.5) * fatigueMult["21k"]),
-    "42k": Math.round(solveDanielsTimeSec(effectiveVdot, 42195) * fatigueMult["42k"]),
+    "5k": t5k,
+    "10k": t10k,
+    "21k": t21k,
+    "42k": t42k,
   };
 
   return {
@@ -468,19 +595,20 @@ export function computeRacePredictions(
   if (activeRun?.simData && activeRun.distanceM >= 1200 && activeRun.durationSec >= 300) {
     const sum = activeRun.simData.summary;
     const effectiveSpeed = sum.mean_speed_ms || activeRun.targetSpeedMs;
-    const paceAnalysis = computeHeatPaceAnalysis(sum, effectiveSpeed, "running");
     const durMin = activeRun.durationSec / 60;
     const distKm = activeRun.distanceM / 1000;
 
-    // Estimate session VO2 from cool-equivalent pace + HR
-    const vCoolMPerMin = paceAnalysis.coolEquivalentSpeedMs * 60;
-    const vo2Cost = danielsVo2Cost(vCoolMPerMin);
+    // Estimate session VO2 consistently with historical timeline samples (conservative heat + effort factor)
+    const coolFlatSpeed = computeCoolFlatSpeedMs(
+      effectiveSpeed,
+      sum.mean_wbgt_c,
+      Math.max(0, sum.ele_gain_m || 0),
+      distKm
+    );
+    const vo2Cost = danielsVo2Cost(coolFlatSpeed * 60);
     const paceFloor = vo2Cost / danielsRaceFraction(durMin);
-    let estVo2 = paceFloor;
-    if (activeRun.avgHr != null && activeRun.avgHr >= 105) {
-      const hrr = Math.max(0.58, Math.min(0.98, (activeRun.avgHr - 55) / Math.max(70, estHrMaxBpm - 55)));
-      estVo2 = Math.min(paceFloor * 1.16, Math.max(paceFloor, vo2Cost / Math.max(0.62, hrr * 1.03)));
-    }
+    const effort = computeEffortFactor(activeRun.avgHr, estHrMaxBpm, null, false);
+    const estVo2 = Math.min(82, paceFloor * effort.factor);
 
     const intensity =
       activeRun.avgHr != null && activeRun.avgHr > 90
@@ -627,11 +755,11 @@ export function computeRacePredictions(
       }
     }
   } else if (activeRunSample) {
-    // Fallback if no 2Y timeline has loaded yet: single-session estimate
+    // Fallback if no 2Y timeline has loaded yet: single-session pace-anchored estimate
     afterSnap = evaluateSnapshot({
       refDateIso: activeRunSample.dateIso,
       ctl: 32,
-      vo2CurveVal: activeRunSample.runVo2Est,
+      vo2CurveVal: null,
       runs: [activeRunSample],
       estHrMaxBpm,
     });

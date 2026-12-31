@@ -31,9 +31,7 @@ import {
 } from "./racePredictions";
 import {
   computeElevationInsights,
-  computeTrackWorkoutSummary,
   type ElevationInsightsSummary,
-  type TrackWorkoutSummary,
 } from "./wrappedAdaptive";
 
 export type WrappedColorMode = "effort" | "pace" | "hr" | "wind" | "wbgt";
@@ -637,7 +635,6 @@ export interface WrappedInsightsData {
   waterBottles: number;
   hourlyWbgt24: number[];
   windRegions: WindRegionsSummary;
-  trackAnalysis: TrackWorkoutSummary | null;
   elevation: ElevationInsightsSummary;
 }
 
@@ -1709,7 +1706,6 @@ export function computeWrappedInsights(params: {
     waterBottles,
     hourlyWbgt24,
     windRegions: detectWindRegions(geometry.segments),
-    trackAnalysis: computeTrackWorkoutSummary(geometry.segments, isTrack, distanceM, mode),
     elevation: computeElevationInsights(
       geometry.segments,
       sum.ele_gain_m,

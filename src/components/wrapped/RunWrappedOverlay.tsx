@@ -20,8 +20,6 @@ import { Slide3DRun, SlideUnroll, SlideWind3D } from "./Wrapped3DSlides";
 import {
   SlideElevationClimb,
   SlideMountain3D,
-  SlideTrackLaps,
-  SlideTrackSplits,
 } from "./WrappedAdaptiveSlides";
 import { WrappedFluidCanvas } from "./WrappedFluidCanvas";
 import { WrappedProgressBar } from "./WrappedProgressBar";
@@ -258,33 +256,6 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
       durationSec: 6.5,
       render: (d) => <SlideUnroll data={d} paused={manualPaused} />,
     });
-
-    // Adaptive Track Workout slides: 400m oval lap counter + lap-by-lap split bars
-    if (insights.isTrack && insights.trackAnalysis) {
-      deck.push({
-        id: "track-laps",
-        bg: "#1a0c08",
-        waveA: "#f15007",
-        waveB: "#d8ff4a",
-        intensity: 0.035,
-        isLight: false,
-        durationSec: 5.0,
-        render: (d) => <SlideTrackLaps data={d} />,
-      });
-
-      if (insights.trackAnalysis.laps.length >= 3) {
-        deck.push({
-          id: "track-splits",
-          bg: "#0c0d11",
-          waveA: "#d8ff4a",
-          waveB: "#f15007",
-          intensity: 0.03,
-          isLight: false,
-          durationSec: 5.4,
-          render: (d) => <SlideTrackSplits data={d} />,
-        });
-      }
-    }
 
     // Adaptive Mountain / Big Elevation slides: topographic skyline + live 3D DEM summit orbit
     if (insights.elevation.isMountain) {
