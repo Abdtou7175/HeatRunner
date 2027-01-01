@@ -608,7 +608,6 @@ export const SlideHeart: React.FC<{ data: WrappedInsightsData; paused: boolean }
         </motion.div>
 
         <RibbonScaleLegend
-          title="Heart rate"
           leftLabel={`${hr.minHr ?? 110} bpm`}
           rightLabel={`${hr.maxHr} bpm`}
           gradient={HR_GRADIENT}

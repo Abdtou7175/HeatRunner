@@ -1,134 +1,94 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
+import type { DisciplineMode } from "../../types/telemetry";
 import { formatElapsedTime } from "../../utils/heatInsights";
-import { applyUnrollGeometry } from "../../utils/routeGeometry";
 import {
   EFFORT_STOPS,
+  HR_STOPS,
+  PACE_STOPS,
+  WIND_STOPS,
   stopsToCssGradient,
   type WrappedInsightsData,
 } from "../../utils/wrappedInsights";
+import {
+  Dashboard3DRunReplay,
+  type ReplayLayerMode,
+} from "./Dashboard3DRunReplay";
 import {
   WrappedRouteMap,
   type WrappedFocusCamera,
   type WrappedMapMarker,
 } from "./WrappedRouteMap";
-import { RibbonScaleLegend, WRAPPED_EASE, WRAPPED_SPRING } from "./WrappedUI";
+import { RibbonScaleLegend, WRAPPED_EASE } from "./WrappedUI";
 
 const EMPTY_MARKERS: WrappedMapMarker[] = [];
-const RUN3D_FIT_PADDING = { top: 104, bottom: 220, left: 56, right: 56 };
-const UNROLL_FIT_PADDING = { top: 94, bottom: 230, left: 42, right: 42 };
 const WIND_FIT_PADDING = { top: 96, bottom: 245, left: 56, right: 56 };
-const EFFORT_GRADIENT = stopsToCssGradient(EFFORT_STOPS);
+const LAYER_LEGENDS: Record<
+  ReplayLayerMode,
+  { title: string; leftLabel: string; rightLabel: string; gradient: string }
+> = {
+  effort: {
+    title: "Effort",
+    leftLabel: "Easy",
+    rightLabel: "Hard",
+    gradient: stopsToCssGradient(EFFORT_STOPS),
+  },
+  pace: {
+    title: "Pace",
+    leftLabel: "Easy",
+    rightLabel: "Fast",
+    gradient: stopsToCssGradient(PACE_STOPS),
+  },
+  hr: {
+    title: "Heart rate",
+    leftLabel: "Low",
+    rightLabel: "Peak",
+    gradient: stopsToCssGradient(HR_STOPS),
+  },
+  wind: {
+    title: "Wind",
+    leftLabel: "Still",
+    rightLabel: "Breeze",
+    gradient: stopsToCssGradient(WIND_STOPS),
+  },
+};
 
-/* 1. LIVE 3D RUN FLYTHROUGH + END UNROLL — Deep Ink #0e1015 */
-export const Slide3DRun: React.FC<{ data: WrappedInsightsData; paused: boolean }> = ({
-  data,
-  paused,
-}) => {
+/* 1. LIVE 3D RUN FLYTHROUGH + END UNROLL (1:1 Dashboard 3D Run Engine) — Deep Ink #181b20 */
+export const Slide3DRun: React.FC<{
+  data: WrappedInsightsData;
+  mode: DisciplineMode;
+  paused: boolean;
+}> = ({ data, mode, paused }) => {
   const { geometry, metrics } = data;
-  const segs = geometry.segments;
   const timeRef = useRef<HTMLHeadingElement | null>(null);
   const totalSec = data.durationSec;
 
-  const [runFinished, setRunFinished] = useState(false);
   const [isUnrolled, setIsUnrolled] = useState(false);
-  const [showPeakPin, setShowPeakPin] = useState(false);
-  const pausedRef = useRef(paused);
-  pausedRef.current = paused;
-
-  const unrolledGeometry = useMemo(() => {
-    try {
-      return applyUnrollGeometry(geometry, true);
-    } catch {
-      return null;
-    }
-  }, [geometry]);
+  const [activeLayer, setActiveLayer] = useState<ReplayLayerMode>("effort");
 
   const handleProgress = useCallback(
     (frac: number) => {
       if (timeRef.current) {
         timeRef.current.textContent = formatElapsedTime(Math.round(totalSec * frac));
       }
-      if (frac >= 0.995) {
-        setRunFinished(true);
-      }
     },
     [totalSec]
   );
 
-  // After the 3D chase camera zooms out at the finish, smoothly unroll the route and drop the peak pin
-  useEffect(() => {
-    if (!runFinished || !unrolledGeometry) return;
-    let elapsedMs = 0;
-    let triggeredUnroll = false;
-    let triggeredPin = false;
-    let lastTs = performance.now();
-    let rafId = 0;
-
-    const tick = (ts: number) => {
-      const dt = Math.min(80, Math.max(0, ts - lastTs));
-      lastTs = ts;
-      if (!pausedRef.current) {
-        elapsedMs += dt;
-        if (!triggeredUnroll && elapsedMs >= 850) {
-          triggeredUnroll = true;
-          setIsUnrolled(true);
-        }
-        if (!triggeredPin && elapsedMs >= 1900) {
-          triggeredPin = true;
-          setShowPeakPin(true);
-          return;
-        }
-      }
-      rafId = window.requestAnimationFrame(tick);
-    };
-    rafId = window.requestAnimationFrame(tick);
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-    };
-  }, [runFinished, unrolledGeometry]);
-
-  const peakSeg = segs[metrics.peakEffortIdx];
-  const peakKm = ((peakSeg?.cumDistM ?? 0) / 1000).toFixed(1);
-
-  const markers = useMemo<WrappedMapMarker[]>(() => {
-    if (!showPeakPin) return EMPTY_MARKERS;
-    return [
-      {
-        id: "run3d-unroll-peak",
-        idx: metrics.peakEffortIdx,
-        label: "Hardest push",
-        value: `km ${peakKm}`,
-        color: "#f15007",
-        textColor: "#090909",
-      },
-    ];
-  }, [showPeakPin, metrics.peakEffortIdx, peakKm]);
+  const legend = LAYER_LEGENDS[activeLayer] ?? LAYER_LEGENDS.effort;
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#0e1015]">
-      <WrappedRouteMap
-        segments={segs}
-        unrollSegments={unrolledGeometry?.segments ?? null}
-        unrolled={isUnrolled}
-        unrollSpanRatio={unrolledGeometry?.unrollSpanRatio ?? 1}
-        isTrack={data.isTrack}
+    <div className="relative h-full w-full overflow-hidden bg-[#181b20]">
+      <Dashboard3DRunReplay
+        geometry={geometry}
         metrics={metrics}
-        colorMode="effort"
-        variant="interactive"
-        basemap="dark"
-        bgHex="#0e1015"
-        enableTerrain={data.elevation.isMountain}
-        terrainExaggeration={1.45}
-        cameraMotion="run3d"
-        run3dDurationSec={6.8}
-        onRun3dProgress={handleProgress}
-        initialPitch={data.elevation.isMountain ? 60 : 54}
-        initialBearing={-14}
-        fitPadding={isUnrolled ? UNROLL_FIT_PADDING : RUN3D_FIT_PADDING}
-        markers={markers}
+        mode={mode}
+        eleGainM={data.eleGainM}
+        windMeanMs={data.windMeanMs}
         paused={paused}
-        className="border-0"
+        onProgress={handleProgress}
+        onUnrollChange={setIsUnrolled}
+        onLayerChange={setActiveLayer}
       />
 
       <div
@@ -169,10 +129,10 @@ export const Slide3DRun: React.FC<{ data: WrappedInsightsData; paused: boolean }
           </motion.p>
 
           <RibbonScaleLegend
-            title="Effort"
-            leftLabel="Easy"
-            rightLabel="Hard"
-            gradient={EFFORT_GRADIENT}
+            title={legend.title}
+            leftLabel={legend.leftLabel}
+            rightLabel={legend.rightLabel}
+            gradient={legend.gradient}
             tone="dark"
             className="mt-1.5"
           />

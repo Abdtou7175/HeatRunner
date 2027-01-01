@@ -10,7 +10,7 @@ export const WRAPPED_SPRING = {
 export const WRAPPED_EASE = [0.16, 1, 0.3, 1] as const;
 
 export const RibbonScaleLegend: React.FC<{
-  title: string;
+  title?: string;
   leftLabel: string;
   rightLabel: string;
   gradient: string;
@@ -24,10 +24,14 @@ export const RibbonScaleLegend: React.FC<{
         isLight ? "text-[#090909]/85" : "text-white/80"
       } ${className}`}
     >
-      <span className={isLight ? "text-[#090909]" : "text-white"}>{title}</span>
-      <span aria-hidden="true" className="opacity-45">
-        ·
-      </span>
+      {title && (
+        <>
+          <span className={isLight ? "text-[#090909]" : "text-white"}>{title}</span>
+          <span aria-hidden="true" className="opacity-45">
+            ·
+          </span>
+        </>
+      )}
       <span className="opacity-80">{leftLabel}</span>
       <span
         aria-hidden="true"

@@ -4260,12 +4260,12 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
         </div>
       </div>
 
-      {/* Slim underline layer tabs (zero heavy boxes) + quiet desktop layout toggles */}
-      <div className="px-3 sm:px-5 border-b border-white/10 bg-[#121213] flex items-center justify-between gap-3 font-mono-tech text-xs">
+      {/* Slim underline layer tabs + prominent Split Lanes / Unroll controls (mobile + desktop) */}
+      <div className="border-b border-white/10 bg-[#121213] flex flex-col sm:flex-row sm:items-center sm:justify-between sm:px-5 sm:gap-3 font-mono-tech text-xs">
         <div
           role="radiogroup"
           aria-label="Map layer"
-          className="grid grid-flow-col auto-cols-fr sm:flex w-full sm:w-auto items-center sm:gap-5"
+          className="px-3 sm:px-0 border-b border-white/10 sm:border-b-0 grid grid-flow-col auto-cols-fr sm:flex w-full sm:w-auto items-center sm:gap-4 md:gap-5"
         >
           {(
             [
@@ -4284,7 +4284,7 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               onClick={() => {
                 setColorMode(modeId);
               }}
-              className={`min-h-[40px] sm:min-h-[38px] px-2 sm:px-0.5 border-b-2 -mb-px text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
+              className={`min-h-[40px] sm:min-h-[42px] px-2 sm:px-0.5 border-b-2 -mb-px text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
                 colorMode === modeId
                   ? "border-[var(--orange-vivid)] text-[var(--fixed-white)] font-bold"
                   : "border-transparent text-[#9ea2a8] font-medium hover:text-[var(--fixed-white)]"
@@ -4302,7 +4302,11 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
           ))}
         </div>
 
-        <div className="hidden sm:flex items-center gap-4 ml-auto pl-4 border-l border-white/10">
+        <div
+          role="group"
+          aria-label="Route layout"
+          className="px-3 py-2 sm:px-0 sm:py-1.5 sm:ml-auto sm:pl-4 sm:border-l sm:border-white/10 grid grid-cols-2 sm:flex items-center gap-2 shrink-0"
+        >
           <button
             type="button"
             aria-pressed={!unrollLanes && splitLanes}
@@ -4312,23 +4316,28 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
                 window.clearTimeout(showcaseRef.current.timeoutId);
                 showcaseRef.current = null;
               }
-              setUnrollLanes(false);
-              setSplitLanes((v) => !v);
+              if (unrollLanes) {
+                setUnrollLanes(false);
+                setSplitLanes(true);
+              } else {
+                setSplitLanes((v) => !v);
+              }
             }}
             title="Offset overlapping going and coming-back tracks into parallel lanes"
-            className={`min-h-[36px] inline-flex items-center gap-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
+            className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-3.5 inline-flex items-center justify-center gap-1.5 border text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
               !unrollLanes && splitLanes
-                ? "text-[var(--fixed-white)] font-bold"
-                : "text-[#8e9298] font-medium hover:text-[var(--fixed-white)]"
+                ? "bg-[#f5f5f3] border-[#f5f5f3] text-[#040301] font-bold hover:bg-white"
+                : "bg-[#1b1c20] border-white/25 text-[#e2e5ea] font-semibold hover:border-white/55 hover:bg-[#25272d] hover:text-[var(--fixed-white)]"
             }`}
           >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 shrink-0 transition-colors ${
-                !unrollLanes && splitLanes ? "bg-[var(--orange-vivid)]" : "bg-white/25"
-              }`}
-            />
             <span>Split Lanes</span>
+            <span
+              className={`text-[10px] uppercase tracking-[0.06em] font-bold ${
+                !unrollLanes && splitLanes ? "text-[#040301]/70" : "text-[#8e9298]"
+              }`}
+            >
+              {!unrollLanes && splitLanes ? "On" : "Off"}
+            </span>
           </button>
 
           <button
@@ -4344,19 +4353,13 @@ export const ThermalMapViewport: React.FC<ThermalMapViewportProps> = ({
               setUnrollLanes((v) => !v);
             }}
             title="Stretch overlapping loops into one continuous non-overlapping 3D line on the map"
-            className={`min-h-[36px] inline-flex items-center gap-1.5 text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
+            className={`min-h-[40px] sm:min-h-[32px] px-3 sm:px-3.5 inline-flex items-center justify-center border text-xs cursor-pointer whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[var(--fixed-white)] ${
               unrollLanes
-                ? "text-[var(--fixed-white)] font-bold"
-                : "text-[#8e9298] font-medium hover:text-[var(--fixed-white)]"
+                ? "bg-[#e4daad] border-[#e4daad] text-[#040301] font-bold hover:bg-[#efe6c0]"
+                : "bg-[#1b1c20] border-white/25 text-[#e2e5ea] font-semibold hover:border-white/55 hover:bg-[#25272d] hover:text-[var(--fixed-white)]"
             }`}
           >
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 shrink-0 transition-colors ${
-                unrollLanes ? "bg-[#e4daad]" : "bg-white/25"
-              }`}
-            />
-            <span>Unroll</span>
+            <span>{unrollLanes ? "Unrolled" : "Unroll"}</span>
           </button>
         </div>
       </div>

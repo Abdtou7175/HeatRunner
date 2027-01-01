@@ -197,13 +197,13 @@ export const RunWrappedOverlay: React.FC<RunWrappedOverlayProps> = ({
 
     deck.push({
       id: "run3d",
-      bg: "#0e1015",
+      bg: "#181b20",
       waveA: "#ff5a1f",
       waveB: "#22d3ee",
       intensity: 0,
       isLight: false,
-      durationSec: 11.8,
-      render: (d) => <Slide3DRun data={d} paused={manualPaused} />,
+      durationSec: 18.8,
+      render: (d) => <Slide3DRun data={d} mode={mode} paused={manualPaused} />,
     });
 
     deck.push({

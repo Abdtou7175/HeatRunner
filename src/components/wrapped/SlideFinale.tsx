@@ -57,7 +57,6 @@ export const SlideFinale: React.FC<SlideFinaleProps> = ({
         </div>
 
         <RibbonScaleLegend
-          title="Effort"
           leftLabel="Easy"
           rightLabel="Hard"
           gradient={EFFORT_GRADIENT}
